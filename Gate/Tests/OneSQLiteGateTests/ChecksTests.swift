@@ -14,6 +14,7 @@ func makeCheckout(in folder: String) throws -> String {
     "Sources/CSQLite/sqlite3.c": "c\n",
     "Sources/CSQLite/include/sqlite3.h": "h\n",
     "Sources/sqlite3/shell.c": "shell\n",
+    ".gitattributes": Repository.vendoredFiles.map { "/\($0) linguist-vendored\n" }.joined(),
   ]
   for (file, text) in files {
     let url = URL(filePath: "\(folder)/\(file)")
@@ -90,6 +91,32 @@ private func append(_ line: String, to file: String) throws {
     }
     #expect(
       refused?.description.contains(#"NOTICE has no line "  shell.c SHA-256 <hex>""#) == true)
+  }
+}
+
+@Test func aVendoredFileNotMarkedIsRefused() throws {
+  try inFolder { folder in
+    let repository = try Repository(root: makeCheckout(in: folder))
+    try repository.refuseMarksOtherThanTheVendoredFiles()
+    try append("/Sources/sqlite3/shell.c -linguist-vendored", to: "\(folder)/.gitattributes")
+    let refused = #expect(throws: Refused.self) {
+      try repository.refuseMarksOtherThanTheVendoredFiles()
+    }
+    #expect(
+      refused?.description.contains(
+        #"write the line "/Sources/sqlite3/shell.c linguist-vendored" there"#) == true)
+  }
+}
+
+@Test func aFileOfOursMarkedVendoredIsRefused() throws {
+  try inFolder { folder in
+    let repository = try Repository(root: makeCheckout(in: folder))
+    try append("/Tests/** linguist-vendored", to: "\(folder)/.gitattributes")
+    let refused = #expect(throws: Refused.self) {
+      try repository.refuseMarksOtherThanTheVendoredFiles()
+    }
+    #expect(
+      refused?.description.contains("Tests/TestSupport/S.swift is not SQLite's own") == true)
   }
 }
 

@@ -40,7 +40,13 @@ public struct Repository: Sendable {
     [
       ("names", refuseNamesThatDifferByCase),
       ("boundary", refuseInternalsInAcceptanceTests), ("manifest", refuseOtherUnsafeFlags),
-      ("vendored", refuseVendoredFilesOtherThanNoted),
+      (
+        "vendored",
+        {
+          try refuseVendoredFilesOtherThanNoted()
+          try refuseMarksOtherThanTheVendoredFiles()
+        }
+      ),
       ("waits", refuseSleepsAndUnboundedWaitsInTests), ("build", build),
     ]
   }
@@ -109,6 +115,28 @@ public struct Repository: Sendable {
           + "scripts/update-sqlite.sh alone: restore them as committed with git checkout HEAD -- NOTICE "
           + "\(Self.vendoredFiles.joined(separator: " ")), or run scripts/update-sqlite.sh, which takes SQLite's "
           + "newest release and writes them all")
+    }
+  }
+
+  /// .gitattributes marks the vendored files and no other linguist-vendored, as a review leaves out what is marked.
+  public func refuseMarksOtherThanTheVendoredFiles() throws {
+    // the answer is <path> NUL <attribute> NUL <value> NUL for each file
+    let fields = try answer(
+      ["git", "check-attr", "-z", "linguist-vendored", "--"]
+        + files(under: ["."], endingIn: "", repository: root), in: root
+    ).split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+    let marked = Set(
+      stride(from: 0, to: fields.count - 2, by: 3).filter { fields[$0 + 2] == "set" }
+        .map { fields[$0] })
+    let unmarked = Self.vendoredFiles.filter { !marked.contains($0) }.map {
+      "\($0) is SQLite's own and .gitattributes does not mark it: write the line \"/\($0) linguist-vendored\" there"
+    }
+    let overmarked = marked.subtracting(Self.vendoredFiles).sorted().map {
+      "\($0) is not SQLite's own and .gitattributes marks it linguist-vendored, so no review would read it: name "
+        + "there only \(Self.vendoredFiles.joined(separator: ", ")), each by its whole path"
+    }
+    guard unmarked.isEmpty, overmarked.isEmpty else {
+      throw Refused((unmarked + overmarked).joined(separator: "\n"))
     }
   }
 

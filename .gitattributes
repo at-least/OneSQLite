@@ -1,0 +1,9 @@
+# What nobody here wrote by hand is marked, so that a review and GitHub's counts leave it out.
+# SQLite's amalgamation, untouched: the gate's check `vendored` holds these marks to the files NOTICE gives a SHA-256.
+/Sources/CSQLite/sqlite3.c linguist-vendored
+/Sources/CSQLite/include/sqlite3.h linguist-vendored
+/Sources/sqlite3/shell.c linguist-vendored
+# Written by scripts/update-sqlite.sh.
+/Tests/OneSQLiteTests/Pinned.swift linguist-generated
+# The dates GRDB wrote and read back, recorded once: no program here writes them again.
+/Tests/TestSupport/Goldens/grdb-dates.tsv linguist-generated
