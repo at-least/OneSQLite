@@ -1,4 +1,4 @@
-# The whole gate on GitHub's own machines, by OneGate's workflow, at each push to main.
+# Every step of the gate on Linux on GitHub's own machine, by OneGate's workflow, at each push to main.
 name: gate
 on:
   push:
@@ -7,8 +7,7 @@ permissions:
   contents: write
 jobs:
   gate:
-    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.33.7
+    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@released
     with:
-      systems: '["Linux", "macOS"]'
-      brew: coreutils
+      systems: '["Linux"]'
       minutes: 30

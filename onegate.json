@@ -1,0 +1,76 @@
+{
+  "systems": ["linux", "macOS"],
+  "parts": [
+    {
+      "part": "onesqlite",
+      "checks": [
+        {
+          "check": "boundary",
+          "refuse-lines": {
+            "pattern": "@testable|import CSQLite",
+            "among": ["Tests/OneSQLiteAcceptanceTests", "Tests/TestSupport"],
+            "endings": [".swift"]
+          },
+          "fix": "it imports OneSQLite's internals (@testable) or SQLite's C API (CSQLite), which only a unit test may: move the test, or the TestSupport helper, that needs the import to Tests/OneSQLiteTests, or write it with OneSQLite's public API and delete the import"
+        },
+        {
+          "check": "manifest",
+          "refuse-lines": {
+            "pattern": "^(?!.*\\.unsafeFlags\\(\\[\"-O2\"\\], \\.when\\(configuration: \\.debug\\)\\)).*unsafeFlags",
+            "among": ["Package.swift"]
+          },
+          "fix": "the one unsafeFlags in Package.swift is .unsafeFlags([\"-O2\"], .when(configuration: .debug)), which SwiftPM and Xcode were seen to build in a package taken by version; no other was: delete the flag, or state it by a setting of SwiftPM's that is no unsafeFlags (.define, .enableUpcomingFeature)"
+        },
+        {
+          "check": "waits",
+          "refuse-lines": { "pattern": "sleep|\\.wait\\(\\)|waitUntilExit", "among": ["Tests"], "endings": [".swift"] },
+          "fix": "a test forces its order and bounds its wait: use TestSupport (Latch, until, waitOffPool, waitFor), each of which throws when patience runs out; a Process is waited for through its terminationHandler"
+        },
+        {
+          "check": "build",
+          "run": ["swift", "build", "--build-tests"],
+          "stops-after": 900,
+          "fix": "mend the errors swift build printed above; when it was stopped past its bound and printed none, another swift process holds the lock of .build: let it end, or end it, and run onegate test again"
+        },
+        {
+          "check": "names",
+          "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["NameTests"] },
+          "stops-after": 300
+        },
+        {
+          "check": "vendored",
+          "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["VendoredTests"] },
+          "stops-after": 300
+        }
+      ],
+      "steps": [
+        {
+          "step": "test",
+          "swift-test": { "package": ".", "targets": ["OneSQLiteAcceptanceTests", "OneSQLiteTests"] },
+          "stops-after": 300,
+          "reads": ["Package.swift", "Sources", "Tests"],
+          "fix": "when the run was stopped past its bound: a test that waits does so through TestSupport (Latch, until, waitOffPool, waitFor), bounded by patience, so give such a wait to each test named above as started and not ended"
+        },
+        {
+          "step": "upstream",
+          "why": "it tests the script itself on a release OSV knows affected; OSV's answer may change while no file does, which onegate test --all meets",
+          "run": ["scripts/upstream-check.sh", "3.43.0"],
+          "must-fail": true,
+          "prints": ["SQLite: newer upstream:", "SQLite: OSV knows, affecting this commit:", "CVE-2023-7104"],
+          "reads": ["scripts/upstream-check.sh"],
+          "fix": "where a source did not answer, named above, run onegate test again once it does; else mend scripts/upstream-check.sh, which has to end with 1 and name CVE-2023-7104 among what OSV knows affecting that commit"
+        },
+        {
+          "step": "news",
+          "why": "a newer SQLite or a vulnerability of the one vendored is said at each run and fails none, as no change brought it",
+          "run": ["scripts/upstream-check.sh"],
+          "says": "SQLite: ",
+          "stops-after": 300,
+          "always-runs": true,
+          "tested-by": ["upstream"],
+          "fix": "mend scripts/upstream-check.sh, which ends with 0 when it is given no release, whatever it learnt"
+        }
+      ]
+    }
+  ]
+}
