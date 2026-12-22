@@ -1,4 +1,3 @@
-import Foundation
 import TestSupport
 import Testing
 
@@ -22,13 +21,14 @@ import Testing
       }
     }
 
-    @Test func namesThatDifferByCaseAreFound() {
-      let manifest = #"""
-        .target(name: "Webp"), .target(name: "OneSQLite"),
-        linkerSettings: [.linkedLibrary("webp")]
-        """#
+    /// swift format breaks a line longer than its limit after `(` and after `name:`.
+    @Test(arguments: ["", "\n      "]) func namesThatDifferByCaseAreFound(lineBreak: String) {
+      let manifest = """
+        .target(name: \(lineBreak)"Webp"), .target(name: \(lineBreak)"OneSQLite"),
+        linkerSettings: [.linkedLibrary(\(lineBreak)"webp", .when(platforms: [.linux]))]
+        """
       let names =
-        namesBuiltAndLinked(manifest: manifest) + namesLinked(modulemap: #"link "onesqlite""#)
+        namesBuiltAndLinked(manifest: manifest) + namesLinked(modulemap: #"link  "onesqlite""#)
       #expect(names == ["Webp", "OneSQLite", "webp", "onesqlite"])
       #expect(caseClashes(names) == ["OneSQLite and onesqlite", "Webp and webp"])
       #expect(caseClashes(["OneSQLite", "OneSQLite", "CSQLite"]) == [])
@@ -39,18 +39,17 @@ import Testing
   /// case alone: on macOS's case-insensitive file system a target `Webp` builds libWebp.a among the -L folders, which
   /// `-lwebp` then finds instead of a system's libwebp.
   private func namesBuiltAndLinked(manifest: String) -> [String] {
-    quoted(after: #"name: ""#, in: manifest) + quoted(after: #"linkedLibrary(""#, in: manifest)
+    quoted(by: #/name:\s*"([^"]*)"/#, in: manifest)
+      + quoted(by: #/linkedLibrary\(\s*"([^"]*)"/#, in: manifest)
   }
 
-  /// The libraries a module map links.
+  /// The libraries a module map links; the frameworks (`link framework "…"`) are not looked for among the -L folders.
   private func namesLinked(modulemap: String) -> [String] {
-    quoted(after: #"link ""#, in: modulemap)
+    quoted(by: #/link\s+"([^"]*)"/#, in: modulemap)
   }
 
-  private func quoted(after opening: String, in text: String) -> [String] {
-    text.components(separatedBy: opening).dropFirst().compactMap { rest in
-      rest.firstIndex(of: "\"").map { String(rest[..<$0]) }
-    }
+  private func quoted(by pattern: Regex<(Substring, Substring)>, in text: String) -> [String] {
+    text.matches(of: pattern).map { String($0.output.1) }
   }
 
   /// Each pair of names that differ only by case, as `A and a`.

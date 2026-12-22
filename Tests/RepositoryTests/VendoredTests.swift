@@ -36,6 +36,17 @@ import Testing
       }
     }
 
+    @Test func aFileNoticeNotesAndNoTestComparesIsRefused() async throws {
+      try await withCheckout { checkout in
+        try append("  sqlite3ext.h SHA-256 abcd", to: checkout.appending(path: "NOTICE"))
+        let refused = await #expect(throws: TestSupportFailure.self) {
+          try await refuseVendoredFilesOtherThanNoted(in: checkout)
+        }
+        #expect(
+          refused?.description.hasPrefix("NOTICE notes a SHA-256 of sqlite3ext.h, which ") == true)
+      }
+    }
+
     @Test func noticeNamesEachFilesHash() {
       let notice = "  SHA-256  aaaa\n  sqlite3.c SHA-256 bbbb\n  shell.c SHA-256 cccc\n"
       #expect(notedSHA256(notice: notice, file: "sqlite3.c") == "bbbb")
@@ -58,9 +69,10 @@ import Testing
       }
     }
 
-    @Test func aFileOfOursMarkedVendoredIsRefused() async throws {
+    @Test(arguments: ["linguist-vendored", "linguist-vendored=true"])
+    func aFileOfOursMarkedVendoredIsRefused(_ mark: String) async throws {
       try await withCheckout { checkout in
-        try append("/Tests/** linguist-vendored", to: checkout.appending(path: ".gitattributes"))
+        try append("/Tests/** \(mark)", to: checkout.appending(path: ".gitattributes"))
         let refused = await #expect(throws: TestSupportFailure.self) {
           try await refuseMarksOtherThanTheVendoredFiles(in: checkout)
         }
@@ -76,6 +88,15 @@ import Testing
 
   private func refuseVendoredFilesOtherThanNoted(in checkout: URL) async throws {
     let notice = try text(of: "NOTICE", in: checkout)
+    let names = vendoredFiles.map { URL(filePath: $0).lastPathComponent }
+    if let unknown = notice.matches(of: #/(?m)^  (\S+) SHA-256 /#).map({ String($0.output.1) })
+      .first(where: { !names.contains($0) })
+    {
+      throw TestSupportFailure(
+        "NOTICE notes a SHA-256 of \(unknown), which vendoredFiles in Tests/RepositoryTests/VendoredTests.swift does not "
+          + "name, so no test compares it: add the file's path there, and its line to .gitattributes"
+      )
+    }
     var differ: [String] = []
     for file in vendoredFiles {
       let name = URL(filePath: file).lastPathComponent
@@ -123,11 +144,14 @@ import Testing
         + filesGitLists(in: checkout, under: ["."]),
       in: checkout, fix: "git's words above say what it lacks; the tests read a git checkout"
     ).split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
-    let marked = Set(
-      stride(from: 0, to: fields.count - 2, by: 3).filter { fields[$0 + 2] == "set" }
-        .map { fields[$0] })
-    let unmarked = vendoredFiles.filter { !marked.contains($0) }.map {
-      "\($0) is SQLite's own and .gitattributes does not mark it: write the line \"/\($0) linguist-vendored\" there"
+    let values = Dictionary(
+      uniqueKeysWithValues: stride(from: 0, to: fields.count - 2, by: 3).map {
+        (fields[$0], fields[$0 + 2])
+      })
+    // GitHub takes the mark given any value but false, as linguist-vendored=true
+    let marked = Set(values.filter { !["unspecified", "unset", "false"].contains($0.value) }.keys)
+    let unmarked = vendoredFiles.filter { values[$0] != "set" }.map {
+      "\($0) is SQLite's own and .gitattributes gives it linguist-vendored \(values[$0] ?? "unspecified"), wanted set: write the line \"/\($0) linguist-vendored\" there"
     }
     let overmarked = marked.subtracting(vendoredFiles).sorted().map {
       "\($0) is not SQLite's own and .gitattributes marks it linguist-vendored, so no review would read it: name "

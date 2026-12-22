@@ -21,5 +21,5 @@ that its user mean well:
 
 Where a lawyer still wants a license, sqlite.org sells a warranty of title; this package needs none.
 
-OneSQLite's own files (everything outside Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and
-Sources/sqlite3/shell.c) are the owner's, and are dedicated to the public domain likewise.
+OneSQLite's own files (every file but the amalgamation's, whose paths stand at the top) are the owner's, and are
+dedicated to the public domain likewise.
