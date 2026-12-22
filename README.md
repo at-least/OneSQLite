@@ -102,7 +102,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file of another kind or an empty one, found by the open unless it was overwritten since) and `isCorrupt` (damaged,
   found by the first statement that meets it).
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
-  those that the statement can break by the schema, its triggers' and its cascades' writes included: often one. Which row
+  those that the statement can break by the schema, its triggers' and its cascades' writes included: often one. A
+  `DEFERRABLE INITIALLY DEFERRED` key may stand among them, which only a commit is refused for. Which row
   it was is told only by `writeWithoutForeignKeys`, and by `PRAGMA foreign_key_check` read at the end of a body whose key
   is `DEFERRABLE INITIALLY DEFERRED`: a row refused at once is there no more.
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
@@ -196,7 +197,8 @@ try executeWithoutSecureDelete("DELETE FROM \"notes\" WHERE \"id\" = \(id)", onD
 ```
 
 `filesHolding` reads the file and its `-wal`, `-shm` and `-journal`. It is for tests, as a process that reads a file and
-closes it gives up the locks its own SQLite holds on that file.
+closes it gives up the locks its own SQLite holds on that file. It does not show that a full-text index is clean: the
+index keeps each word apart, and of some only the end, until it is told not to, as said above.
 
 ## Ask a statement's plan
 

@@ -44,7 +44,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with; nil in any other failure.
   public let busyTimeout: Duration?
   /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
-  /// cascades' writes included: SQLite does not say which it was. Empty for any other failure, and where the schema shows
+  /// cascades' writes included: SQLite does not say which it was, nor in its schema which key is DEFERRABLE INITIALLY
+  /// DEFERRED, so one that is may stand among them and never be it. Empty for any other failure, and where the schema shows
   /// none or could not be read.
   public let foreignKeys: [SQLiteForeignKey]
 

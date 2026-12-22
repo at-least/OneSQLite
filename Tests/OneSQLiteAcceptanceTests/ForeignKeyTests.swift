@@ -28,7 +28,7 @@ import Testing
         "CREATE TABLE \"loans\" (\"member\" INTEGER REFERENCES \"members\" (\"id\")) STRICT",
         "CREATE TABLE \"badges\" (\"club\" INTEGER REFERENCES \"clubs\" (\"id\") ON DELETE SET NULL ON UPDATE RESTRICT) STRICT",
         "CREATE TABLE \"visits\" (\"club\" INTEGER DEFAULT 7 REFERENCES \"clubs\" (\"id\") ON DELETE SET DEFAULT ON UPDATE CASCADE) STRICT",
-        "CREATE TABLE \"seats\" (\"row\" INTEGER, \"number\" INTEGER, PRIMARY KEY (\"row\", \"number\")) STRICT",
+        "CREATE TABLE \"seats\" (\"row\" INTEGER, \"number\" INTEGER, \"code\" TEXT UNIQUE ON CONFLICT REPLACE, PRIMARY KEY (\"row\", \"number\")) STRICT",
         "CREATE TABLE \"tickets\" (\"row\" INTEGER, \"number\" INTEGER, FOREIGN KEY (\"row\", \"number\") REFERENCES \"seats\") STRICT",
         "CREATE TABLE \"log\" (\"line\" TEXT) STRICT",
         "CREATE TRIGGER \"logged\" AFTER INSERT ON \"log\" BEGIN INSERT INTO \"loans\" (\"member\") VALUES (99); END",
@@ -42,7 +42,10 @@ import Testing
         "INSERT INTO \"loans\" (\"member\") VALUES (10)",
         "INSERT INTO \"badges\" (\"club\") VALUES (2)",
         "INSERT INTO \"visits\" (\"club\") VALUES (2)",
-        "INSERT INTO \"seats\" (\"row\", \"number\") VALUES (3, 4)",
+        "INSERT INTO \"seats\" (\"row\", \"number\", \"code\") VALUES (3, 4, 'a')",
+        "CREATE TABLE \"guests\" (\"code\" INTEGER, \"town\" INTEGER AS (\"code\") STORED REFERENCES \"towns\" (\"id\")) STRICT",
+        "CREATE TABLE \"towns\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "INSERT INTO \"guests\" (\"code\") VALUES (NULL)",
         "INSERT INTO \"tickets\" (\"row\", \"number\") VALUES (3, 4)",
       ]
       for statement in statements { try tx.execute(statement) }
@@ -85,6 +88,20 @@ import Testing
       testDescription: "a REPLACE, which deletes the row in its way",
       statement: "REPLACE INTO \"members\" (\"id\", \"club\") VALUES (10, 9)",
       keys: [memberOfLoan, clubOfMember]),
+    Refused(
+      testDescription: "an INSERT into a table whose UNIQUE replaces the row in its way",
+      statement: "INSERT INTO \"seats\" (\"row\", \"number\", \"code\") VALUES (5, 5, 'a')",
+      keys: [seatOfTicket]),
+    Refused(
+      testDescription: "an UPDATE that calls replace(), which deletes no row",
+      statement: "UPDATE \"members\" SET \"club\" = 9, \"name\" = replace('a', 'a', 'b')",
+      keys: [clubOfMember]),
+    Refused(
+      testDescription: "an UPDATE of a key by the name rowid",
+      statement: "UPDATE \"members\" SET rowid = 11", keys: [memberOfLoan, clubOfMember]),
+    Refused(
+      testDescription: "an UPDATE of the column a generated one is computed from",
+      statement: "UPDATE \"guests\" SET \"code\" = 9", keys: ["guests (town) to towns (id)"]),
     Refused(
       testDescription: "a DROP TABLE", statement: "DROP TABLE \"seats\"", keys: [seatOfTicket]),
   ])
@@ -141,6 +158,50 @@ import Testing
         one?.description.contains(
           "a row that is not there, by the foreign key of `tickets` (`row`, `number`) to `seats` (`row`, `number`): insert"
         ) == true, "one key says: \(one.map { "\($0)" } ?? "no SQLiteError")")
+    }
+  }
+
+  /// A statement is kept as it was first parsed: with foreign keys off, when SQLite asks no leave for a cascade's writes,
+  /// or before a trigger was made.
+  @Test func aKeptStatementNamesTheKeysOfTheSchemaAndTheSettingItIsRefusedUnder() async throws {
+    try await withScratch { folder in
+      let db = try await club(folder)
+      let removal: SQL = "DELETE FROM \"clubs\" WHERE \"id\" = 1"
+      struct Undone: Error {}
+      await #expect(throws: Undone.self) {
+        try await db.writeWithoutForeignKeys { tx in
+          try tx.execute(removal)
+          throw Undone()
+        }
+      }
+      let cascaded = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(removal) }
+      }
+      if case .constraint(let failure) = cascaded {
+        #expect(written(failure.foreignKeys) == [Self.memberOfLoan, Self.clubOfVisit])
+      } else {
+        Issue.record(
+          "\(removal.text) threw \(cascaded.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+      }
+
+      let insertion: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1)"
+      try await db.write { tx in
+        try tx.execute(insertion)
+        try tx.execute(
+          "CREATE TRIGGER \"lent\" AFTER INSERT ON \"t\" BEGIN INSERT INTO \"loans\" (\"member\") VALUES (99); END"
+        )
+      }
+      let triggered = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(insertion) }
+      }
+      if case .constraint(let failure) = triggered {
+        #expect(written(failure.foreignKeys) == [Self.memberOfLoan])
+      } else {
+        Issue.record(
+          "\(insertion.text) threw \(triggered.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+      }
     }
   }
 

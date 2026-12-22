@@ -6,6 +6,8 @@ public import OneSQLite
 ///
 /// It looks for the UTF-8 of `text` in one piece, and SQLite writes a row too long for its page in several: look for some
 /// words that stand at the start of the row's text, and first see them found before they are removed.
+/// A full-text index (FTS5) keeps each word apart, and only the end of one that begins as the word before it: a text not
+/// found may still have its words there, unless the index was told `secure-delete` or `optimize`.
 ///
 /// Not for a program: a process that reads a file and closes it gives up the locks its own SQLite holds on that file, so
 /// no other process may have the database open.
