@@ -19,12 +19,64 @@ enum Verdict: Equatable {
   case deny(ParseRefusal?)
 }
 
+/// An INSERT, UPDATE or DELETE that SQLite asked leave for while it parsed a statement: the statement's own, one of a
+/// trigger it fires, or one a foreign key's CASCADE, SET NULL or SET DEFAULT makes.
+private struct AuthorizedWrite: Hashable {
+  let action: Int32
+  let table: String
+  /// The column an UPDATE sets, each asked for apart; nil for an INSERT and a DELETE.
+  let column: String?
+  /// False for one that a foreign key's action makes.
+  let isOfStatementOrTrigger: Bool
+}
+
+/// A foreign key as the schema has it.
+private struct DeclaredKey {
+  let table: String
+  var columns: [String] = []
+  let parent: String
+  var parentColumns: [String] = []
+  let onUpdate: String
+  let onDelete: String
+
+  init(table: String, parent: String, onUpdate: String, onDelete: String) {
+    self.table = table
+    self.parent = parent
+    self.onUpdate = onUpdate
+    self.onDelete = onDelete
+  }
+
+  func canBreak(by writes: [AuthorizedWrite], replacing: Bool) -> Bool {
+    // the case of names is the writer's own, in a REFERENCES as in a statement
+    func are(_ name: String, _ other: String) -> Bool { name.lowercased() == other.lowercased() }
+    func sets(_ write: AuthorizedWrite, oneOf columns: [String]) -> Bool {
+      write.column.map { set in columns.contains { are($0, set) } } ?? false
+    }
+    let toParent = writes.filter { are($0.table, parent) }
+    let deletesParent = toParent.contains { replacing || $0.action == SQLITE_DELETE }
+    let setsParent = toParent.contains { sets($0, oneOf: parentColumns) }
+    let refuses = ["NO ACTION", "RESTRICT"]
+    if deletesParent && refuses.contains(onDelete) || setsParent && refuses.contains(onUpdate) {
+      return true
+    }
+    // the key's own SET NULL or CASCADE, asked leave for as any UPDATE, leaves no row that breaks it
+    let isMended =
+      deletesParent && onDelete == "SET NULL"
+      || setsParent && ["SET NULL", "CASCADE"].contains(onUpdate)
+    return writes.contains { write in
+      guard are(write.table, table) else { return false }
+      if write.action == SQLITE_INSERT { return true }
+      return sets(write, oneOf: columns) && (!isMended || write.isOfStatementOrTrigger)
+    }
+  }
+}
+
 /// A caller's statement as SQLite parsed it.
 private struct Parsed {
   let statement: Statement
   let makesSchema: Bool
   let altersTable: Bool
-  let firstWrite: (action: Int32, table: String)?
+  let writes: [AuthorizedWrite]
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
 
@@ -37,9 +89,8 @@ private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
   var altersTable = false
-  /// The first INSERT, UPDATE or DELETE authorized, with its table: the statement's own, which SQLite authorizes before
-  /// a trigger's.
-  var firstWrite: (action: Int32, table: String)?
+  /// In the order SQLite asked for them, so the statement's own first, each once.
+  var writes: [AuthorizedWrite] = []
 
   mutating func note(_ verdict: Verdict) {
     switch verdict {
@@ -103,7 +154,7 @@ private let authorize:
     UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
-  ) -> Int32 = { box, action, name, argument, schema, _ in
+  ) -> Int32 = { box, action, name, argument, schema, trigger in
     guard let box = unsafe box else { return SQLITE_DENY }
     // the connection holds its authorizer, and SQLite calls this only inside the connection's own calls
     let authorizer = unsafe Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
@@ -118,8 +169,16 @@ private let authorize:
     authorizer.report.note(verdict)
     if action == SQLITE_ALTER_TABLE { authorizer.report.altersTable = true }
     let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
-    if writes, authorizer.report.firstWrite == nil {
-      authorizer.report.firstWrite = unsafe (action, name.map { unsafe String(cString: $0) } ?? "")
+    if writes {
+      let table = unsafe name.map { unsafe String(cString: $0) } ?? ""
+      let isOfStatement =
+        authorizer.report.writes.first.map { $0.action == action && $0.table == table } ?? true
+      let write = unsafe AuthorizedWrite(
+        action: action, table: table,
+        column: action == SQLITE_UPDATE ? argument.map { unsafe String(cString: $0) } : nil,
+        // a foreign key's action is to SQLite a trigger with no name
+        isOfStatementOrTrigger: isOfStatement || trigger != nil)
+      if !authorizer.report.writes.contains(write) { authorizer.report.writes.append(write) }
     }
     if case .deny = verdict { return SQLITE_DENY }
     return SQLITE_OK
@@ -446,7 +505,7 @@ final class ReadLimit: Sendable {
     if let found = insertions[pieces], found.schemaVersion == schemaVersion { return found.made }
     let parsed = try makeStatement(sql, pieces: pieces)
     defer { unsafe parsed.statement.finalize() }
-    guard let write = parsed.firstWrite, write.action == SQLITE_INSERT,
+    guard let write = parsed.writes.first, write.action == SQLITE_INSERT,
       !parsed.returnsRows
     else { throw .notAnInsert(sql: sql) }
     let rowid = try rowidName(of: write.table, sql: sql)
@@ -553,7 +612,7 @@ final class ReadLimit: Sendable {
     func own(_ cause: SQLiteFailure) -> SQLiteFailure {
       SQLiteFailure(
         code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: sql,
-        step: step, busyTimeout: cause.busyTimeout)
+        step: step, busyTimeout: cause.busyTimeout, foreignKeys: cause.foreignKeys)
     }
     return switch error {
     case .busy(let cause): .busy(own(cause))
@@ -779,7 +838,7 @@ final class ReadLimit: Sendable {
     }
     try bind(binds, to: statement, sql: sql)
     let code = statement.step()
-    guard code == SQLITE_DONE else { throw failure(code, for: sql) }
+    guard code == SQLITE_DONE else { throw refusal(code, of: parsed, sql: sql) }
     // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
     // of an ordinary one: what the statement left in the temporary schema shows it
     if parsed.makesSchema {
@@ -826,7 +885,7 @@ final class ReadLimit: Sendable {
     while true {
       let code = statement.step()
       if code == SQLITE_DONE { return rows }
-      guard code == SQLITE_ROW else { throw failure(code, for: sql) }
+      guard code == SQLITE_ROW else { throw refusal(code, of: parsed, sql: sql) }
       if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
       // read once the statement has run: SQLite prepares a kept statement again when the schema changed since, and
       // a `SELECT *` then has the table's columns of now
@@ -874,7 +933,7 @@ final class ReadLimit: Sendable {
         return .success(
           Parsed(
             statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
-            firstWrite: report.firstWrite, length: length))
+            writes: report.writes, length: length))
       }
     return try prepared.get()
   }
@@ -930,6 +989,58 @@ final class ReadLimit: Sendable {
       let code = statement.bind(value, at: Int32(i + 1))
       guard code == SQLITE_OK else { throw failure(code, for: sql) }
     }
+  }
+
+  /// The failure of a caller's statement as it ran: one of a foreign key, which SQLite names no further, with the keys
+  /// that the statement can break.
+  private func refusal(_ code: Int32, of parsed: Parsed, sql: String) -> SQLiteError {
+    let error = failure(code, for: sql)
+    guard case .constraint(let cause) = error, cause.isOfForeignKey else { return error }
+    let keys: [SQLiteForeignKey]
+    do {
+      keys = try foreignKeys(
+        breakableBy: parsed.writes, replacing: sql.lowercased().contains("replace"))
+    } catch {
+      // the schema could not be read: the caller is told why its statement was refused, not that
+      return .constraint(cause)
+    }
+    return .constraint(
+      SQLiteFailure(
+        code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: sql,
+        step: cause.step, foreignKeys: keys))
+  }
+
+  /// By the schema alone, in the order of its tables' names. `replacing`: the statement may be an INSERT or an UPDATE that
+  /// deletes the rows in its way (OR REPLACE), which SQLite asks no leave for.
+  private func foreignKeys(breakableBy writes: [AuthorizedWrite], replacing: Bool)
+    throws(SQLiteError) -> [SQLiteForeignKey]
+  {
+    // a key that names no column of its parent refers to the PRIMARY KEY
+    let sql = """
+      SELECT "child"."name" AS "table", "key"."seq" AS "seq", "key"."from" AS "column", "key"."table" AS "parent", \
+      coalesce("key"."to", (SELECT "name" FROM pragma_table_info("key"."table") WHERE "pk" = "key"."seq" + 1), '') \
+      AS "parentColumn", "key"."on_update" AS "onUpdate", "key"."on_delete" AS "onDelete" \
+      FROM "sqlite_schema" AS "child", pragma_foreign_key_list("child"."name") AS "key" \
+      WHERE "child"."type" = 'table' ORDER BY "child"."name", "key"."id", "key"."seq"
+      """
+    var keys: [DeclaredKey] = []
+    for row in try rows(
+      sql, binding: [], pieces: [sql], readOnly: false, atMostOne: false, oneColumn: false)
+    {
+      if try row["seq"] == 0 {
+        keys.append(
+          DeclaredKey(
+            table: try row["table"], parent: try row["parent"], onUpdate: try row["onUpdate"],
+            onDelete: try row["onDelete"]))
+      }
+      keys[keys.count - 1].columns.append(try row["column"])
+      keys[keys.count - 1].parentColumns.append(try row["parentColumn"])
+    }
+    return keys.filter { $0.canBreak(by: writes, replacing: replacing) }
+      .map {
+        SQLiteForeignKey(
+          table: $0.table, columns: $0.columns, parent: $0.parent, parentColumns: $0.parentColumns)
+      }
   }
 
   private func failure(_ code: Int32, for sql: String) -> SQLiteError {

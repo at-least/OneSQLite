@@ -43,10 +43,14 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let step: SQLiteStep
   /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with; nil in any other failure.
   public let busyTimeout: Duration?
+  /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
+  /// cascades' writes included: SQLite does not say which it was. Empty for any other failure, and where the schema shows
+  /// none or could not be read.
+  public let foreignKeys: [SQLiteForeignKey]
 
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
-    busyTimeout: Duration? = nil
+    busyTimeout: Duration? = nil, foreignKeys: [SQLiteForeignKey] = []
   ) {
     self.code = code
     self.extendedCode = extendedCode
@@ -54,6 +58,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.sql = sql
     self.step = step
     self.busyTimeout = busyTimeout
+    self.foreignKeys = foreignKeys
   }
 
   fileprivate var wholeWait: String {
@@ -66,6 +71,14 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
   /// statement that reads them, so inside `cannotOpen` or `failed`.
   public var isCorrupt: Bool { code == SQLITE_CORRUPT }
+}
+
+/// A foreign key the schema declares: `columns` of `table` refer to `parentColumns` of `parent`.
+public struct SQLiteForeignKey: Hashable, Sendable {
+  public let table: String
+  public let columns: [String]
+  public let parent: String
+  public let parentColumns: [String]
 }
 
 public struct SQLiteForeignKeyViolation: Hashable, Sendable {
@@ -139,7 +152,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       }
     case .constraint(let failure):
       failure.step == .commit
-        ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns"
+        ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns; to see the rows, read tx.rows(\"PRAGMA foreign_key_check\") at the end of the body"
         : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
           + failure.constraintAdvice
     case .failed(let failure):
@@ -329,10 +342,27 @@ extension SQLiteFailure {
     }
   }
 
+  /// SQLite says so of a key that RESTRICTs too, whose code is a trigger's.
+  var isOfForeignKey: Bool { message == "FOREIGN KEY constraint failed" }
+
+  /// Which key, as far as the schema tells: ` by the foreign key of …`.
+  private var byWhichKey: String {
+    func columns(_ names: [String]) -> String { names.map(quoted).joined(separator: ", ") }
+    let keys = foreignKeys.map {
+      "\(quoted($0.table)) (\(columns($0.columns))) to \(quoted($0.parent)) (\(columns($0.parentColumns)))"
+    }
+    return switch keys.count {
+    case 0: ""
+    case 1: ", by the foreign key of \(keys[0])"
+    default:
+      ", by one of these foreign keys, of which SQLite does not say which: \(keys.joined(separator: "; "))"
+    }
+  }
+
   fileprivate var constraintAdvice: String {
-    if message == "FOREIGN KEY constraint failed" {
+    if isOfForeignKey {
       return
-        "; a row would refer to a row that is not there: insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+        "; a row would refer to a row that is not there\(byWhichKey): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
     }
     if extendedCode == Self.refusedByATrigger {
       return

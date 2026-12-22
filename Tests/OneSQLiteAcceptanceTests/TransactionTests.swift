@@ -111,7 +111,8 @@ import Testing
         #expect(words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"))
         #expect(
           words.hasSuffix(
-            "insert the row referred to, or delete the row that refers, before the body returns"),
+            "insert the row referred to, or delete the row that refers, before the body returns; to see the rows, read tx.rows(\"PRAGMA foreign_key_check\") at the end of the body"
+          ),
           "it says: \(words)")
         #expect(!words.contains("`COMMIT`"))
       }

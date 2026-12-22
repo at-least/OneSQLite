@@ -329,7 +329,7 @@ private let checkTheStatement =
         ),
         (
           "INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)",
-          "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)`; a row would refer to a row that is not there: insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+          "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)`; a row would refer to a row that is not there, by the foreign key of `children` (`parent`) to `parents` (`id`): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
         ),
         (
           "DELETE FROM \"t\"",
