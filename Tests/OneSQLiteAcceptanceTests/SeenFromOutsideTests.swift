@@ -419,32 +419,28 @@ extension FileTests {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let latch = Latch()
-      let events = Events()
+      let closed = Counter()
       let holder = Task {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
           try latch.hold()
         }
-        events.add("written")
       }
       try await latch.waitEntered()
       let closing = Task {
         await db.close()
-        events.add("closed")
+        closed.add()
+        // read here, as `holder` may go on later than this task though its write came first
+        return try await rowCountOfT(
+          in: try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .mustExist))
       }
       try await untilCloseBegan(refusing: {
         _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") }
       })
-      #expect(events.list == [])
+      #expect(closed.now == 0)
       latch.release()
       try await holder.value
-      await closing.value
-      #expect(events.list == ["written", "closed"])
-      #expect(
-        try await rowCountOfT(
-          in: try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing)
-        )
-          == 1)
+      #expect(try await closing.value == 1, "the rows in the file once close() returned")
     }
   }
 }

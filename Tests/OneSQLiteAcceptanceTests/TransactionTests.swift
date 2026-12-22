@@ -1,7 +1,6 @@
 import Dispatch
 import Foundation
 import OneSQLite
-import Synchronization
 import TestSupport
 import Testing
 
@@ -38,7 +37,8 @@ import Testing
       let task = Task {
         started.signal()
         // the cancel lands before the write is called
-        try waitFor(go, awaiting: "the test to cancel this task, which then calls db.write")
+        try await waitOffPool(
+          for: go, awaiting: "the test to cancel this task, which then calls db.write")
         try await db.write { tx in
           ran.add()
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")

@@ -9,9 +9,24 @@ enum VFSByFileName {
   /// Opened through "unix-dotfile", which has no shared memory: SQLite keeps a file out of WAL only where it was opened
   /// without it.
   static let withoutSharedMemory = "no-shared-memory.db"
-  /// Opened three times in the life of the process, and refused after: for one test alone.
+  /// Opened three times, and refused after.
   static let refusedFromItsFourthOpen = "refused-from-its-fourth-open.db"
-  static let opensOfTheRefused = Atomic(0)
+  /// The opens of `refusedFromItsFourthOpen`, those refused included, by the name of its folder: SQLite follows the links
+  /// in the path it is given.
+  private static let opensOfTheRefused = Mutex<[String: Int]>([:])
+
+  static func opensOfTheRefused(in folder: URL) -> Int {
+    opensOfTheRefused.withLock { $0[folder.lastPathComponent, default: 0] }
+  }
+
+  private static func countAnOpenOfTheRefused(_ path: String) -> Int {
+    let folder = URL(filePath: path).deletingLastPathComponent().lastPathComponent
+    return opensOfTheRefused.withLock {
+      $0[folder, default: 0] += 1
+      return $0[folder, default: 0]
+    }
+  }
+
   /// What SQLite asks of its log's file, a cut or a sync, is noted in `askedOfTheLog` and done: for one test alone.
   static let notedLog = "noted-log.db"
   static let askedOfTheLog = Events()
@@ -27,7 +42,7 @@ enum VFSByFileName {
     unsafe byName.pointee.xOpen = { _, name, file, flags, flagsOpened in
       let path = unsafe name.map { unsafe String(cString: $0) } ?? ""
       if path.hasSuffix(VFSByFileName.refusedFromItsFourthOpen),
-        VFSByFileName.opensOfTheRefused.add(1, ordering: .relaxed).newValue > 3
+        VFSByFileName.countAnOpenOfTheRefused(path) > 3
       {
         // SQLite closes a file whose methods are set, though its open failed
         unsafe file?.pointee.pMethods = nil
