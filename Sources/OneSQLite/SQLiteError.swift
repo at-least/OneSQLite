@@ -262,7 +262,9 @@ extension SQLiteFailure {
     }
     if message.hasPrefix("cannot VACUUM") { ways.append("call db.vacuum() outside any write") }
     if code == SQLITE_LOCKED {
-      ways.append("this statement cannot run inside a transaction, which every body is")
+      ways.append(
+        "this statement cannot run inside a transaction, which every body is: to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
+      )
     }
     if message.hasPrefix("foreign key mismatch") {
       ways.append(
