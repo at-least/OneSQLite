@@ -41,6 +41,11 @@
           "check": "vendored",
           "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["VendoredTests"] },
           "stops-after": 300
+        },
+        {
+          "check": "scripts",
+          "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["ScriptTests"] },
+          "stops-after": 300
         }
       ],
       "steps": [
@@ -68,7 +73,7 @@
           "stops-after": 300,
           "always-runs": true,
           "tested-by": ["upstream"],
-          "fix": "mend scripts/upstream-check.sh, which ends with 0 when it is given no release, whatever it learnt"
+          "fix": "do what its line above says; with none, mend scripts/upstream-check.sh, which ends with 0 when it is given no release and has read the one vendored, whatever it learnt"
         }
       ]
     }

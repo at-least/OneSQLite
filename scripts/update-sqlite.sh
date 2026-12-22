@@ -3,6 +3,12 @@
 # and Tests/OneSQLiteTests/Pinned.swift, once the zip is the one the page describes. Takes no argument.
 # Needs curl, unzip and openssl 3.x (for sha3-256).
 set -euo pipefail
+[[ $# -eq 0 ]] || {
+  given=$(printf '"%s" ' "$@")
+  echo "scripts/update-sqlite.sh was given ${given% }, and takes no argument: run scripts/update-sqlite.sh alone, which" \
+    "vendors the newest release sqlite.org lists; nothing was fetched and no file was changed" >&2
+  exit 1
+}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/OneSQLite-update.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -45,6 +51,11 @@ header_version=$(sed -n 's/^#define SQLITE_VERSION  *"\(.*\)"$/\1/p' "$from/sqli
   exit 1
 }
 source_id=$(sed -n 's/^#define SQLITE_SOURCE_ID  *"\(.*\)"$/\1/p' "$from/sqlite3.h")
+[[ -n $source_id ]] || {
+  echo "sqlite3.h in $url has no line #define SQLITE_SOURCE_ID \"<id>\", its words parted by spaces; no file was changed:" \
+    "look at how that header writes it, and mend how this script reads it" >&2
+  exit 1
+}
 released=$(curl -sS --fail -m 60 https://sqlite.org/changes.html |
   sed -n "s|.*<h3>\([0-9-]*\) (${version//./\\.})</h3>.*|\1|p" | head -n 1)
 [[ -n $released ]] || {

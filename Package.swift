@@ -63,7 +63,7 @@ let package = Package(
     .testTarget(
       name: "OneSQLiteTests", dependencies: ["OneSQLite", "CSQLite", "TestSupport"],
       swiftSettings: strict),
-    // the rules on this repository's own files
+    // the rules on this repository's own files, and the tests of scripts/
     .testTarget(name: "RepositoryTests", dependencies: ["TestSupport"], swiftSettings: strict),
   ]
 )

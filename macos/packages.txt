@@ -4,8 +4,8 @@
 #   run     what a release loads or reads at run time
 
 # build
-# coreutils: its timeout bounds scripts/upstream-check.sh's ask of SQLite's git mirror; onegate.json's step upstream runs
-# the script
+# coreutils: its timeout bounds scripts/upstream-check.sh's ask of SQLite's git mirror; onegate.json's steps upstream and
+# news and its check scripts run the script
 coreutils
 
 # run

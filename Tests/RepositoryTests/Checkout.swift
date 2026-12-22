@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import TestSupport
+import Testing
 
 // iOS starts no other program.
 #if !os(iOS)
@@ -28,7 +29,29 @@ import TestSupport
   /// What the program prints. Throws its errors and `fix` where it ended with another status than 0, and `NeverHappened`
   /// where it had not ended within `patience`.
   func answer(_ words: [String], in folder: URL, fix: String) async throws -> String {
-    try await withScratch { scratch in
+    let ended = try await runToItsEnd(words, in: folder)
+    guard ended.status == 0 else {
+      throw TestSupportFailure(
+        "\(ended.errors)\(words.prefix(4).joined(separator: " ")) … ended with \(ended.status): \(fix)"
+      )
+    }
+    return ended.printed
+  }
+
+  struct Ended {
+    let status: Int32
+    let printed: String
+    let errors: String
+  }
+
+  /// Starts `words` with `searching` before the folders of PATH. Throws `NeverHappened` where the program had not ended
+  /// within `patience`.
+  func runToItsEnd(_ words: [String], in folder: URL, searching programs: URL? = nil) async throws
+    -> Ended
+  {
+    let path = try #require(
+      ProcessInfo.processInfo.environment["PATH"], "the tests run with no PATH")
+    return try await withScratch { scratch in
       let (printed, errors) = (
         scratch.appending(path: "printed"), scratch.appending(path: "errors")
       )
@@ -38,7 +61,8 @@ import TestSupport
       // a git hook's GIT_DIR and its like would name another repository
       process.arguments =
         ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE"]
-        + ["-u", "GIT_COMMON_DIR", "-u", "GIT_OBJECT_DIRECTORY"] + words
+        + ["-u", "GIT_COMMON_DIR", "-u", "GIT_OBJECT_DIRECTORY"]
+        + ["PATH=\(programs.map { "\($0.path):" } ?? "")\(path)"] + words
       process.currentDirectoryURL = folder
       process.standardInput = FileHandle.nullDevice
       process.standardOutput = try FileHandle(forWritingTo: printed)
@@ -53,12 +77,10 @@ import TestSupport
         process.terminate()
         throw error
       }
-      guard process.terminationStatus == 0 else {
-        throw TestSupportFailure(
-          "\(try String(contentsOf: errors, encoding: .utf8))\(named) … ended with \(process.terminationStatus): \(fix)"
-        )
-      }
-      return try String(contentsOf: printed, encoding: .utf8)
+      return Ended(
+        status: process.terminationStatus,
+        printed: try String(contentsOf: printed, encoding: .utf8),
+        errors: try String(contentsOf: errors, encoding: .utf8))
     }
   }
 #endif

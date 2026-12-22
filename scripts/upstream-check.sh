@@ -6,15 +6,34 @@
 # commit ranges. Each line it says begins "SQLite: ". With x.y.z it ends with 2 when a source (sqlite.org, the mirror,
 # OSV) gave no answer it could read, whatever the others said; else 1 when a newer release is out or a vulnerability is
 # known; else 0. With none it ends with 0 whatever it learnt: of the release vendored it is news, which is said and fails
-# no change, as the change brought none of it.
+# no change, as the change brought none of it. Given what is no x.y.z, or none where Pinned.swift names no release, it
+# asks nobody and ends with 2.
 set -euo pipefail
 folder=$(dirname "$0")
 cd "$folder/.." || exit 2
 mirror=https://github.com/sqlite/sqlite
 
-subject=${1:+checked}
-subject=${subject:-vendored}
-version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneSQLiteTests/Pinned.swift)}
+# a fourth number is a patch of a release's, as in 3.8.11.1
+release='^[0-9]+(\.[0-9]+){2,3}$'
+if [[ $# -eq 0 ]]; then
+  subject=vendored
+  pinned=Tests/OneSQLiteTests/Pinned.swift
+  version=$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned") || version=
+  [[ $version =~ $release ]] || {
+    echo "SQLite: $pinned has no line let pinnedVersion = \"x.y.z\", which names the release vendored: restore it with" \
+      "git checkout HEAD -- $pinned, or mend how this script reads what scripts/update-sqlite.sh writes there"
+    exit 2
+  }
+else
+  subject=checked
+  version=$1
+  [[ $# -eq 1 && $version =~ $release ]] || {
+    given=$(printf '"%s" ' "$@")
+    echo "SQLite: scripts/upstream-check.sh was given ${given% }, and takes one release of SQLite's as x.y.z, or nothing" \
+      "for the one vendored: run scripts/upstream-check.sh 3.43.0, or scripts/upstream-check.sh"
+    exit 2
+  }
+fi
 newest=$(curl -sS --fail -m 60 https://sqlite.org/download.html |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1) || newest=
 mirror_seconds=120
@@ -55,7 +74,8 @@ found=0
   fi
   failed=1
 }
-if [[ -n $newest ]] && [[ $newest != "$version" ]]; then
+later=$(printf '%s\n' "$version" "$newest" | sort -V | tail -n 1)
+if [[ $newest != "$version" ]] && [[ $newest == "$later" ]]; then
   echo "SQLite: newer upstream: $newest"
   found=1
 fi
