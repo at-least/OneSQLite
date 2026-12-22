@@ -207,6 +207,22 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
+extension SQLiteDatabase {
+  /// OneSQLiteTesting's `executeWithoutSecureDelete`, which needs a connection this package gives to nobody: on one of its
+  /// own, opened for the one statement.
+  package static func execute(_ sql: SQL, withoutSecureDeleteOnDatabaseAt path: String)
+    throws(SQLiteError) -> Int
+  {
+    let connection = try Connection(writing: path, file: .mustExist, busyTimeout: .seconds(10))
+    defer { connection.close() }
+    try connection.control("PRAGMA secure_delete = OFF", during: .open)
+    switch try connection.execute(sql.text, binding: sql.binds, pieces: sql.pieces) {
+    case .changed(let rows): return rows
+    case .madeTemporary: throw .connectionSetting(sql: sql.text)
+    }
+  }
+}
+
 public class SQLiteReadTx: ~Sendable {
   private var connection: Connection?
   private let isReadOnly: Bool

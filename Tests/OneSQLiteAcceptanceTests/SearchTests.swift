@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -103,13 +104,15 @@ import Testing
           "INSERT INTO \"notes_fts\" (\"notes_fts\", \"rank\") VALUES ('secure-delete', 1)")
       }
       try await db.emptyWriteAheadLog()
-      let told = try filesHolding("zyxwvutsrq", in: folder)
+      let told = try filesHolding(
+        "zyxwvutsrq", ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(told == ["test.db"], "once the index is told, the removed word is in \(told)")
       try await db.write { tx in
         try tx.execute("INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('optimize')")
       }
       try await db.emptyWriteAheadLog()
-      let optimized = try filesHolding("zyxwvutsrq", in: folder)
+      let optimized = try filesHolding(
+        "zyxwvutsrq", ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(optimized == [], "after the optimize the removed word is in \(optimized)")
       #expect(try await found("stays", in: db) == ["stays"])
       await db.close()

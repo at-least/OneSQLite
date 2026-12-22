@@ -1,5 +1,6 @@
 import CSQLite
 import Foundation
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -46,12 +47,15 @@ import Testing
           after: .milliseconds(50)
         )
       ) { try await db.emptyWriteAheadLog() }
-      #expect(try filesHolding(textToForget, in: folder).contains("test.db-wal"))
+      #expect(
+        try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
+          .contains("test.db-wal"))
 
       reading.release()
       try await read.value
       try await db.emptyWriteAheadLog()
-      #expect(try filesHolding(textToForget, in: folder) == [])
+      #expect(
+        try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
       await db.close()
     }
   }
@@ -74,7 +78,8 @@ import Testing
             after: .milliseconds(50)
           ))
       try await db.emptyWriteAheadLog()
-      #expect(try filesHolding(textToForget, in: folder) == [])
+      #expect(
+        try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
       await db.close()
     }
   }
@@ -122,7 +127,8 @@ import Testing
       reading.release()
       try await read.value
       try await db.emptyWriteAheadLog()
-      #expect(try filesHolding(textToForget, in: folder) == [])
+      #expect(
+        try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
       await db.close()
     }
   }
@@ -246,27 +252,5 @@ import Testing
       busy("H", after: .seconds(10)).description
         == "the write-ahead log was not emptied (5): H; what writes removed may still be read in the log and in the file, and no committed write is lost: call db.emptyWriteAheadLog() again once that has ended, and give a read that may last as long as that wait a shorter limit with db.read(within:)"
     )
-  }
-
-  /// SQLite's own default is no `secure_delete`: a program built so leaves the text of the rows it deletes in the file's
-  /// free space.
-  @Test func aTextAnotherSQLiteRemovedAndLeftInTheFileGoesWithAVacuumAndTheLogEmptied() async throws
-  {
-    try await withScratch { folder in
-      let db = try await databaseHoldingTheText(folder, busyTimeout: .seconds(1))
-      unsafe sqlite3_close_v2(
-        try otherConnection(
-          folder.appending(path: "test.db").path, flags: SQLITE_OPEN_READWRITE,
-          running: "PRAGMA secure_delete = OFF; DELETE FROM \"notes\""))
-      try await db.emptyWriteAheadLog()
-      #expect(
-        try filesHolding(textToForget, in: folder) == ["test.db"],
-        "the other connection was to leave the text in the file: else the vacuum below shows nothing"
-      )
-      try await db.vacuum()
-      try await db.emptyWriteAheadLog()
-      #expect(try filesHolding(textToForget, in: folder) == [])
-      await db.close()
-    }
   }
 }

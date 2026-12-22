@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -50,12 +51,14 @@ extension FileTests {
       try await db.write { tx in
         try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(textToForget)")
       }
-      let before = try filesHolding(textToForget, in: folder)
+      let before = try filesHolding(
+        textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(
         before == ["test.db-wal"],
         "before close() the deleted text is in \(before), want the log file alone")
       await db.close()
-      let after = try filesHolding(textToForget, in: folder)
+      let after = try filesHolding(
+        textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(after == [], "after close() the deleted text is still in \(after), want no file")
     }
   }
@@ -109,7 +112,8 @@ extension FileTests {
         try tx.execute("UPDATE \"notes\" SET \"body\" = 'kept' WHERE \"id\" = 2")
       }
       try await db.write { tx in try tx.execute(removal.statement) }
-      let before = try filesHolding(textToForget, in: folder)
+      let before = try filesHolding(
+        textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(
         before == ["test.db", "test.db-wal"],
         "after the write that removed the text, it is in \(before), want both the file and its log: else the emptying below shows nothing"
@@ -122,7 +126,8 @@ extension FileTests {
 
       try await db.emptyWriteAheadLog()
 
-      let after = try filesHolding(textToForget, in: folder)
+      let after = try filesHolding(
+        textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
       let log = try Data(contentsOf: folder.appending(path: "test.db-wal"))
       #expect(log.isEmpty, "the log has \(log.count) bytes after emptyWriteAheadLog(), want none")
@@ -154,11 +159,12 @@ extension FileTests {
       await running.close()
 
       let db = try SQLiteDatabase(path: left.appending(path: "test.db").path, file: .mustExist)
-      let opened = try filesHolding(textToForget, in: left)
+      let opened = try filesHolding(
+        textToForget, ofDatabaseAt: left.appending(path: "test.db").path)
       #expect(
         opened == ["test.db-wal"], "after the open the text is in \(opened), want the log alone")
       try await db.emptyWriteAheadLog()
-      let after = try filesHolding(textToForget, in: left)
+      let after = try filesHolding(textToForget, ofDatabaseAt: left.appending(path: "test.db").path)
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
       let rows: Int? = try await db.read { tx in try tx.value("SELECT count(*) FROM \"notes\"") }
       #expect(rows == 1, "the rows of notes, whose write was in the log alone")
@@ -183,7 +189,10 @@ extension FileTests {
 
       let emptying = Task { try await db.emptyWriteAheadLog() }
       try await until(
-        { try filesHolding("copied-by-now", in: folder).contains("test.db") },
+        {
+          try filesHolding("copied-by-now", ofDatabaseAt: folder.appending(path: "test.db").path)
+            .contains("test.db")
+        },
         awaiting: "emptyWriteAheadLog() to copy the log into test.db while a read is under way")
       let logPath = folder.appending(path: "test.db-wal")
       let logAtTheWrite = Task {
@@ -195,7 +204,9 @@ extension FileTests {
       }
       #expect(try await rowCountOfT(in: db) == 0, "a read while emptyWriteAheadLog() waits")
       #expect(
-        try filesHolding(textToForget, in: folder) == ["test.db-wal"],
+        try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [
+          "test.db-wal"
+        ],
         "the files holding the text while a read holds the log")
       reading.release()
       try await read.value
@@ -205,7 +216,8 @@ extension FileTests {
         bytes == 0,
         "the log had \(bytes) bytes when the write called after emptyWriteAheadLog() began, want none"
       )
-      let after = try filesHolding(textToForget, in: folder)
+      let after = try filesHolding(
+        textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
       await db.close()
     }

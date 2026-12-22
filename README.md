@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.16.0")   // product "OneSQLite"
+.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.17.0")   // product "OneSQLite"
 
 import OneSQLite
 
@@ -170,6 +170,11 @@ try await db.emptyWriteAheadLog()
 - A text removed by a program whose SQLite does not overwrite it (`secure_delete` off, SQLite's own default) stays in the
   file's free space: `db.vacuum()` rebuilds the file without it, and `db.emptyWriteAheadLog()` after it copies the
   rebuilt pages over the old ones.
+- No call says whether a file holds such a text, as only a read of all its free space could. `PRAGMA freelist_count`, which
+  a body may read, says how many pages a vacuum would give back, and nothing of texts: a page this package freed holds
+  zeros, and a page still in use has free space where a removed text may stand. A program knows it from the file's
+  history: it vacuums and empties the log once for a file that another SQLite wrote to, and then notes that it did, in
+  its `PRAGMA user_version` for one.
 - What the package cannot reach is what no file holds any more. The file system does not overwrite the blocks it is given
   back: those of the cut log, those of a file a vacuum made shorter, and those of SQLite's temporary files, which have no
   name once open and are made for much that is not kept in memory (a large `VACUUM`, sort, DISTINCT or UNION, a statement
@@ -177,6 +182,21 @@ try await db.emptyWriteAheadLog()
   place (ZFS, btrfs, every solid-state drive) keeps the old one for a time, and a snapshot or a backup made before keeps
   what the files held then. Where those are to be unreadable too, the disk is encrypted, or the text is sealed before its
   first write.
+
+A test of a program that removes texts uses the product `OneSQLiteTesting`, a dependency of the test target alone:
+
+```swift
+import OneSQLiteTesting
+
+// a file as another SQLite leaves it, the text of the deleted note in its free space
+try executeWithoutSecureDelete("DELETE FROM \"notes\" WHERE \"id\" = \(id)", onDatabaseAt: path)
+#expect(try filesHolding("words of the note", ofDatabaseAt: path) != [])
+// … the program opens the file and does its work …
+#expect(try filesHolding("words of the note", ofDatabaseAt: path) == [])
+```
+
+`filesHolding` reads the file and its `-wal`, `-shm` and `-journal`. It is for tests, as a process that reads a file and
+closes it gives up the locks its own SQLite holds on that file.
 
 ## Ask a statement's plan
 

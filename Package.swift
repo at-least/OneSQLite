@@ -38,7 +38,11 @@ let sqlite: [CSetting] = [
 let package = Package(
   name: "OneSQLite",
   platforms: [.macOS("15.0"), .iOS("26.0")],
-  products: [.library(name: "OneSQLite", targets: ["OneSQLite"])],
+  products: [
+    .library(name: "OneSQLite", targets: ["OneSQLite"]),
+    // for the tests of a program that removes texts: what its database's files hold
+    .library(name: "OneSQLiteTesting", targets: ["OneSQLiteTesting"]),
+  ],
   targets: [
     .target(name: "CSQLite", cSettings: sqlite),
     // SQLite's own command-line program over the same SQLite: another build of it may choose another plan
@@ -51,6 +55,9 @@ let package = Package(
     .target(
       name: "OneSQLite", dependencies: ["CSQLite"],
       swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
+    .target(
+      name: "OneSQLiteTesting", dependencies: ["OneSQLite"],
+      swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .executableTarget(
       name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),
     .target(
@@ -58,10 +65,12 @@ let package = Package(
       resources: [.copy("Goldens")],
       swiftSettings: strict),
     .testTarget(
-      name: "OneSQLiteAcceptanceTests", dependencies: ["OneSQLite", "TestSupport"],
+      name: "OneSQLiteAcceptanceTests",
+      dependencies: ["OneSQLite", "OneSQLiteTesting", "TestSupport"],
       swiftSettings: strict),
     .testTarget(
-      name: "OneSQLiteTests", dependencies: ["OneSQLite", "CSQLite", "TestSupport"],
+      name: "OneSQLiteTests",
+      dependencies: ["OneSQLite", "OneSQLiteTesting", "CSQLite", "TestSupport"],
       swiftSettings: strict),
     // the rules on this repository's own files, and the tests of scripts/
     .testTarget(name: "RepositoryTests", dependencies: ["TestSupport"], swiftSettings: strict),

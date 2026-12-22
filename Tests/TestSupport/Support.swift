@@ -212,13 +212,6 @@ public func openPaths(file: String = #fileID, line: Int = #line) throws -> [Stri
 
 public let textToForget = "a-text-to-forget-" + String(repeating: "q", count: 40)
 
-/// The names of the files in `folder` whose bytes hold `text`.
-public func filesHolding(_ text: String, in folder: URL) throws -> [String] {
-  try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().filter { name in
-    try Data(contentsOf: folder.appending(path: name)).range(of: Data(text.utf8)) != nil
-  }
-}
-
 public func family(_ folder: URL) async throws -> SQLiteDatabase {
   let db = try await freshDatabase(folder)
   try await db.write { tx in
