@@ -63,7 +63,8 @@ struct Child {
   func nextLine() async -> String? {
     let output = output
     return await withCheckedContinuation { continuation in
-      DispatchQueue.global().async {
+      // its own: it is held until the program prints
+      Thread {
         var bytes: [UInt8] = []
         var byte: UInt8 = 0
         while unsafe read(output, &byte, 1) == 1 {
@@ -73,7 +74,7 @@ struct Child {
           bytes.append(byte)
         }
         continuation.resume(returning: nil)
-      }
+      }.start()
     }
   }
 

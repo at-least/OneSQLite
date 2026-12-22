@@ -142,14 +142,17 @@ public func waitOffPool(
   for semaphore: DispatchSemaphore, awaiting event: String,
   file: String = #fileID, line: Int = #line
 ) async throws {
-  try await withCheckedThrowingContinuation {
-    (continuation: CheckedContinuation<Void, any Error>) in
-    DispatchQueue.global().async {
-      continuation.resume(
-        with: Result {
-          try waitFor(semaphore, awaiting: event, file: file, line: line)
-        })
-    }
+  try await onAThreadOfItsOwn { try waitFor(semaphore, awaiting: event, file: file, line: line) }
+}
+
+/// What `work` gives, run on a thread made for it: for work that holds its thread until something else happens. The tests
+/// have one thread for each core among them all, on Linux the same that DispatchQueue.global() gives, and one held is
+/// missing to every other test meanwhile.
+public func onAThreadOfItsOwn<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws
+  -> T
+{
+  try await withCheckedThrowingContinuation { continuation in
+    Thread { continuation.resume(with: Result { try work() }) }.start()
   }
 }
 

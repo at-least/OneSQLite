@@ -34,7 +34,23 @@ func productsFolder() throws -> URL {
 private final class Anchor {}
 
 #if !os(iOS)
-  func compile(_ body: String, in folder: URL) throws -> Compiled {
+  /// As many compilers at a time as there are cores.
+  private let compilers = DispatchSemaphore(value: ProcessInfo.processInfo.activeProcessorCount)
+  /// Longer than `patience`: many wait, for a compiler to begin and for it to end.
+  private let compilersPatience = DispatchTimeInterval.seconds(180)
+
+  func compile(_ body: String, in folder: URL) async throws -> Compiled {
+    try await onAThreadOfItsOwn {
+      guard compilers.wait(timeout: .now() + compilersPatience) == .success else {
+        throw NeverHappened("the end of another swiftc, to start one", waited: compilersPatience)
+      }
+      defer { compilers.signal() }
+      return try compiled(body, in: folder)
+    }
+  }
+
+  /// Holds its thread until the compiler has ended.
+  private func compiled(_ body: String, in folder: URL) throws -> Compiled {
     let source = """
       import OneSQLite
       import OneSQLiteTesting
@@ -61,11 +77,10 @@ private final class Anchor {}
     let exited = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    // longer than `patience`: a compiler for each plant starts side by side
-    let limit = DispatchTimeInterval.seconds(180)
-    guard exited.wait(timeout: .now() + limit) == .success else {
+    guard exited.wait(timeout: .now() + compilersPatience) == .success else {
       process.terminate()
-      throw NeverHappened("the end of swiftc on the source\n\(source)\n", waited: limit)
+      throw NeverHappened(
+        "the end of swiftc on the source\n\(source)\n", waited: compilersPatience)
     }
     return Compiled(
       exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
@@ -242,9 +257,19 @@ private final class Anchor {}
       ),
     ]
 
+    /// More than the tests have threads and than Dispatch makes for work that blocks: on any of theirs, the wait for each
+    /// to begin would last until the first gave up.
+    @Test func workThatHoldsItsThreadLeavesTheTestsTheirs() async throws {
+      let held = (0..<128).map { _ in Latch() }
+      let holders = held.map { latch in Task { try await onAThreadOfItsOwn { try latch.hold() } } }
+      for latch in held { try await latch.waitEntered() }
+      for latch in held { latch.release() }
+      for holder in holders { try await holder.value }
+    }
+
     @Test func theSameCommandBuildsWhatIsWrittenRight() async throws {
       try await withScratch { folder in
-        let control = try compile(
+        let control = try await compile(
           """
           _ = try await db.write { tx in try tx.execute("DELETE FROM t"); return 1 }
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x").count }
@@ -275,7 +300,7 @@ private final class Anchor {}
     {
       let plant = try #require(Self.plants.first { $0.name == name })
       try await withScratch { folder in
-        let planted = try compile(plant.body, in: folder)
+        let planted = try await compile(plant.body, in: folder)
         #expect(
           planted.exit != 0,
           "swiftc built the plant \"\(name)\", want it refused with: \(plant.refusal)")
