@@ -18,6 +18,7 @@ import Foundation
   }
 
   var writes: Bool { unsafe sqlite3_stmt_readonly(pointer) == 0 }
+  var runs: Int { unsafe Int(sqlite3_stmt_status(pointer, SQLITE_STMTSTATUS_RUN, 0)) }
   var isExplain: Bool { unsafe sqlite3_stmt_isexplain(pointer) != 0 }
 
   var columnCount: Int32 { unsafe sqlite3_column_count(pointer) }

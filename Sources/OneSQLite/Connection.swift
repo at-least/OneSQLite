@@ -103,6 +103,11 @@ private struct TableWrites: Equatable {
 /// What a statement writes, by table and by who writes it.
 private struct Writes {
   private var tables: [FoldedName: [Writer: TableWrites]] = [:]
+  /// How often what is written to a table was looked up, or held against a key: so many times for each key, whatever the
+  /// count of the tables.
+  let looks = LookCount()
+
+  final class LookCount { var count = 0 }
 
   init(_ writes: Set<AuthorizedWrite>) {
     for write in writes {
@@ -112,7 +117,10 @@ private struct Writes {
   }
 
   /// Empty for a table that is not written.
-  func byWriter(to table: FoldedName) -> [Writer: TableWrites] { tables[table] ?? [:] }
+  func byWriter(to table: FoldedName) -> [Writer: TableWrites] {
+    looks.count += 1
+    return tables[table] ?? [:]
+  }
 
   /// Nil for a table that is not written.
   subscript(_ table: FoldedName) -> TableWrites? { Self.together(byWriter(to: table)) }
@@ -176,7 +184,8 @@ private struct DeclaredKey {
 
   /// What the key does to the rows that refer, where a row referred to goes or changes: its ON DELETE, its ON UPDATE,
   /// both or neither.
-  private func actions(on writes: TableWrites?) -> Set<Action> {
+  private func actions(on writes: TableWrites?, counting looks: Writes.LookCount) -> Set<Action> {
+    looks.count += 1
     guard let writes else { return [] }
     var actions: Set<Action> = []
     if writes.deletes { actions.insert(Action(name: onDelete, isOnUpdate: false)) }
@@ -214,7 +223,7 @@ private struct DeclaredKey {
     while let parent = changed.popLast() {
       for key in toParent[parent] ?? [] {
         var writes = started[key.child.table] ?? TableWrites()
-        writes.note(key.effect(of: key.actions(on: started[parent])))
+        writes.note(key.effect(of: key.actions(on: started[parent], counting: written.looks)))
         if writes != started[key.child.table] ?? TableWrites() {
           started[key.child.table] = writes
           changed.append(key.child.table)
@@ -231,13 +240,14 @@ private struct DeclaredKey {
     onParent: [TableWrites], onChild: [TableWrites], in schema: SchemaObjects
   ) -> Bool {
     guard !actions.isEmpty else { return false }
+    let looks = written.looks
     // a trigger of the rows that refer can stop the action's write: RAISE(IGNORE)
     if schema.ignoring.contains(child.table) { return true }
     // what they refer to can change a second time: the action of the first change then goes by what is there no more
     let named = written.byWriter(to: parent.table).filter { $0.key != .action }.map(\.value)
-    let changing = (named + onParent).filter { !self.actions(on: $0).isEmpty }
+    let changing = (named + onParent).filter { !self.actions(on: $0, counting: looks).isEmpty }
     // a row goes once, and only a trigger brings another that this key refers to; its columns can be set again without one
-    if !self.actions(on: started[parent.table]).isEmpty
+    if !self.actions(on: started[parent.table], counting: looks).isEmpty
       ? changing.count > 1 : changing.count(where: { parent.isSet(by: $0) }) > 1
     {
       return true
@@ -276,7 +286,7 @@ private struct DeclaredKey {
   static func breakable(
     among keys: [DeclaredKey], by written: Writes, in schema: SchemaObjects
   ) -> [DeclaredKey] {
-    let actions = keys.map { $0.actions(on: written[$0.parent.table]) }
+    let actions = keys.map { $0.actions(on: written[$0.parent.table], counting: written.looks) }
     let started = startedByTriggers(written, among: keys)
     var effects: [FoldedName: [(key: Int, writes: TableWrites)]] = [:]
     // which keys' actions can have set a column that no statement or trigger set: SQLite does not say
@@ -1345,8 +1355,24 @@ final class ReadLimit: Sendable {
       written.noteWhatRowidIs(in: table, with: try columns(of: table, in: schema, keptIn: &read))
     }
     let keys = try declaredKeys(ofOrTo: written, in: schema, columnsKeptIn: &read)
+    defer { looksAtWrites = written.looks.count }
     return DeclaredKey.breakable(among: keys, by: written, in: schema).map(\.declared)
   }
+
+  /// Of the last statement parsed, for a test: whether its first write is known, and how many writes are kept beside.
+  struct WritesOfAParse: Equatable {
+    let hasFirst: Bool
+    let kept: Int
+  }
+  var writesOfLastParse: WritesOfAParse {
+    WritesOfAParse(
+      hasFirst: authorizer.report.firstWrite != nil, kept: authorizer.report.writes.count)
+  }
+
+  /// How often the last refusal by a foreign key looked at what its statement writes to a table, for a test of its cost.
+  private(set) var looksAtWrites = 0
+  /// How often the statements of the package's own that are kept have run, for the same.
+  var ownRuns: Int { ownKept.values.reduce(0) { $0 + $1.runs } }
 
   /// The foreign keys of the tables `written`, and those that refer to one.
   private func declaredKeys(

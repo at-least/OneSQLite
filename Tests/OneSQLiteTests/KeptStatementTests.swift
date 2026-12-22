@@ -98,6 +98,22 @@ import Testing
       }
       #expect(failure.foreignKeys.map(\.table) == ["c"])
       #expect(connection.keptCount == before + 1)
+      #expect(try connection.foreignKeyViolations() == [])
+      #expect(connection.keptCount == before + 1)
+    }
+  }
+
+  /// Each write is asked for apart, and only the parse of a refused statement keeps more than the first.
+  @Test func anOrdinaryParseKeepsTheFirstWriteAndNoneOfACascades() async throws {
+    try await withScratch { folder in
+      let connection = try writer(in: folder)
+      defer { connection.close() }
+      try run("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT", on: connection)
+      try run(
+        "CREATE TABLE \"c\" (\"p\" INTEGER REFERENCES \"p\" ON DELETE CASCADE) STRICT",
+        on: connection)
+      try run("DELETE FROM \"p\"", on: connection)
+      #expect(connection.writesOfLastParse == .init(hasFirst: true, kept: 0))
     }
   }
 }
