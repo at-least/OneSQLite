@@ -58,11 +58,11 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///   another type than the parent's, or where it sets rows of the very table the statement updates, as that of a table to
   ///   itself does.
   ///
-  /// Empty for any other failure, where the schema shows none, and where SQLite could not read the schema again, which the
-  /// error's words then say.
+  /// Empty for any other failure, where the schema shows none, and where they could not be told, which the error's words
+  /// then say with why.
   public private(set) var foreignKeys: [SQLiteForeignKey] = []
-  /// Why the schema could not be read for `foreignKeys`, by SQLite's words; nil where it was read or had not to be.
-  private(set) var foreignKeysUnread: String?
+  /// Why `foreignKeys` could not be told; nil where they were, or had not to be.
+  private(set) var foreignKeysUnread: ForeignKeysUnread?
 
   /// `busyTimeout` is the connection's wait, whatever the code, so that none of the code SQLITE_BUSY is made without it.
   init(
@@ -98,7 +98,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     return named
   }
 
-  func namingNoForeignKey(because unread: String) -> SQLiteFailure {
+  func namingNoForeignKey(because unread: ForeignKeysUnread) -> SQLiteFailure {
     var unnamed = self
     unnamed.foreignKeysUnread = unread
     return unnamed
@@ -388,11 +388,13 @@ extension SQLiteFailure {
   /// SQLite says so of a key that RESTRICTs too, whose code is a trigger's.
   var isOfForeignKey: Bool { message == "FOREIGN KEY constraint failed" }
 
+  /// SQLite's own words, for a failure told inside the words of another.
+  var words: String { "\(message) (\(extendedCode))" }
+
   /// Which key, as far as the schema tells: ` by the foreign key of …`.
   private var byWhichKey: String {
     if let foreignKeysUnread {
-      return
-        ", by a foreign key that is not known, as SQLite could not read the schema again: \(foreignKeysUnread)"
+      return ", by a foreign key that is not known, as \(foreignKeysUnread.words)"
     }
     func columns(_ names: [String]) -> String { names.map(quoted).joined(separator: ", ") }
     let keys = foreignKeys.map {
@@ -424,3 +426,40 @@ extension SQLiteFailure {
 }
 
 private func quoted(_ text: String) -> String { "`\(text)`" }
+
+/// Why the keys that a refused statement can break are not known.
+enum ForeignKeysUnread: Hashable {
+  /// With SQLite's words.
+  case statementNotParsed(String)
+  /// With SQLite's words.
+  case schemaNotRead(String)
+  /// A column of sqlite_schema where another program wrote what SQLite writes in none.
+  case schemaHolds(SQLiteValue, inColumn: String)
+
+  init(readingSchema error: SQLiteError) {
+    switch error {
+    case .busy(let cause), .constraint(let cause), .failed(let cause):
+      self = .schemaNotRead(cause.words)
+    case .mismatch(let column, _, _, let found): self = .schemaHolds(found, inColumn: column)
+    case .noStatement, .severalStatements, .transactionControl, .connectionSetting, .nulInSQL,
+      .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing, .wrongCall,
+      .writeInRead, .severalRows, .notOneColumn, .nothingInserted, .notAnInsert,
+      .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
+      .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
+      .fileExists, .cannotOpen:
+      fatalError(
+        "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.foreignKeys(breakableBy:of:)"
+      )
+    }
+  }
+
+  fileprivate var words: String {
+    switch self {
+    case .statementNotParsed(let words):
+      "SQLite could not parse the statement again to tell what it writes: \(words)"
+    case .schemaNotRead(let words): "SQLite could not read the schema again: \(words)"
+    case .schemaHolds(let found, let column):
+      "a row of the schema holds \(found.kind) as its \(quoted(column)), which SQLite writes in none and another program did (SELECT * FROM sqlite_schema shows it)"
+    }
+  }
+}

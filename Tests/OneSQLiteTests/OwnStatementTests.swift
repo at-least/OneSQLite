@@ -86,4 +86,27 @@ import Testing
       await db.close()
     }
   }
+
+  /// SQLite opens no file with such a schema. A connection that has read the schema reads it no second time while its
+  /// version stays, which a write of another program to `sqlite_schema` itself leaves as it was.
+  @Test(arguments: ["tbl_name", "rootpage"])
+  func aSchemaThatHoldsWhatSQLiteWritesInNoneIsToldAsThatByARefusal(_ column: String) async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      unsafe sqlite3_close_v2(
+        try otherConnection(
+          folder.appending(path: "test.db").path, flags: SQLITE_OPEN_READWRITE,
+          running:
+            "PRAGMA writable_schema = ON; UPDATE sqlite_schema SET \"\(column)\" = NULL WHERE \"name\" = 'parents'"
+        ))
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("UPDATE \"children\" SET \"parent\" = 9") }
+      }
+      #expect(
+        refused?.description
+          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `UPDATE \"children\" SET \"parent\" = 9`; a row would refer to a row that is not there, by a foreign key that is not known, as a row of the schema holds NULL as its `\(column)`, which SQLite writes in none and another program did (SELECT * FROM sqlite_schema shows it): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+      )
+      await db.close()
+    }
+  }
 }

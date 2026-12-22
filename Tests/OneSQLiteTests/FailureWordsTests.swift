@@ -33,6 +33,18 @@ import Testing
       SQLiteError.failed(failure).description == "SQLite failed (\(code)): M, for `S`; \(way)")
   }
 
+  /// No test can make SQLite refuse the second parse of a statement it has just run.
+  @Test func aRefusedStatementThatDidNotParseAgainSaysThatAndNothingOfTheSchema() {
+    let failure = SQLiteFailure(
+      code: 19, extendedCode: 787, message: "FOREIGN KEY constraint failed", sql: "S",
+      step: .statement, busyTimeout: .seconds(10)
+    ).namingNoForeignKey(because: .statementNotParsed("out of memory (7)"))
+    #expect(
+      SQLiteError.constraint(failure).description
+        == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `S`; a row would refer to a row that is not there, by a foreign key that is not known, as SQLite could not parse the statement again to tell what it writes: out of memory (7): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+    )
+  }
+
   /// The package makes none: a caller's own code can, of the failure of an error it caught.
   @Test func aBusyMadeOfAnotherErrorsFailureSaysThatItHoldsNoWait() {
     let failure = SQLiteFailure(

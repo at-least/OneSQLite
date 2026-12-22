@@ -1144,32 +1144,31 @@ final class ReadLimit: Sendable {
   private func failureReadingForeignKeys(_ code: Int32, for sql: String) -> SQLiteError {
     let error = failure(code, for: sql)
     guard case .constraint(let cause) = error, cause.isOfForeignKey else { return error }
+    // parsed again: a kept statement's writes are of the schema and the foreign_keys it was first parsed with, and SQLite
+    // prepares it again by itself
+    let (parsing, parsed, _, report) = sql.withCString {
+      unsafe parse($0, as: .body, keepingEveryWrite: true)
+    }
+    guard parsing == SQLITE_OK else {
+      return .constraint(
+        cause.namingNoForeignKey(
+          because: .statementNotParsed(sqliteFailure(parsing, for: sql).words)))
+    }
+    unsafe parsed?.finalize()
     do throws(SQLiteError) {
-      return .constraint(cause.naming(try foreignKeys(breakableBy: sql)))
+      return .constraint(cause.naming(try foreignKeys(breakableBy: report.writes, of: sql)))
     } catch {
       // the caller is told why its statement was refused, and beside it that the keys could not be read
-      let reason =
-        switch error {
-        case .busy(let cause), .constraint(let cause), .failed(let cause):
-          "\(cause.message) (\(cause.extendedCode))"
-        default: error.description
-        }
-      return .constraint(cause.namingNoForeignKey(because: reason))
+      return .constraint(cause.namingNoForeignKey(because: ForeignKeysUnread(readingSchema: error)))
     }
   }
 
   /// In the order of their tables' names.
-  private func foreignKeys(breakableBy statement: String) throws(SQLiteError) -> [SQLiteForeignKey]
+  private func foreignKeys(breakableBy writes: Set<AuthorizedWrite>, of statement: String)
+    throws(SQLiteError) -> [SQLiteForeignKey]
   {
-    // parsed again: a kept statement's writes are of the schema and the foreign_keys it was first parsed with, and SQLite
-    // prepares it again by itself
-    let (code, parsed, _, report) = statement.withCString {
-      unsafe parse($0, as: .body, keepingEveryWrite: true)
-    }
-    guard code == SQLITE_OK else { throw failure(code, for: statement) }
-    unsafe parsed?.finalize()
     var written: [String: TableWrites] = [:]
-    for write in report.writes { written[folded(write.table), default: TableWrites()].note(write) }
+    for write in writes { written[folded(write.table), default: TableWrites()].note(write) }
     let schema = try schemaObjects(notingRowsReplacedBy: statement, in: &written)
     let keys = try declaredKeys(ofOrTo: written, in: schema)
     return DeclaredKey.breakable(among: keys, by: written, in: schema).map(\.declared)
@@ -1257,20 +1256,20 @@ final class ReadLimit: Sendable {
   ) throws(SQLiteError) -> SchemaObjects {
     let replace = #/\breplace\b(?!\s*\()/#.ignoresCase().wordBoundaryKind(.simple)
     let sql = """
-      SELECT "rowid", "type" = 'trigger' AS "isTrigger", "rootpage" > 0 AS "hasPage", \
-      CAST("tbl_name" AS BLOB) AS "table", "sql" LIKE '%ignore%' AS "saysIgnore", \
+      SELECT "rowid", "type" = 'trigger' AS "isTrigger", "rootpage" > 0 AS "rootpage", \
+      CAST("tbl_name" AS BLOB) AS "tbl_name", "sql" LIKE '%ignore%' AS "saysIgnore", \
       CASE WHEN "sql" LIKE '%replace%' THEN CAST("sql" AS BLOB) END AS "sayingReplace" \
       FROM "sqlite_schema" WHERE "type" IN ('table', 'trigger')
       """
     var schema = SchemaObjects()
     var replacesAnywhere = statement.contains(replace)
     for row in try rowsOfOwn(sql) {
-      let table = folded(name(try row["table"]))
+      let table = folded(name(try row["tbl_name"]))
       let isTrigger: Bool = try row["isTrigger"]
       if isTrigger {
         schema.triggered.insert(table)
         if try row["saysIgnore"] { schema.ignoring.insert(table) }
-      } else if try row["hasPage"] {
+      } else if try row["rootpage"] {
         schema.tables[table] = try row["rowid"]
       }
       guard written[table] != nil, let made = try row["sayingReplace"] as Data?,
