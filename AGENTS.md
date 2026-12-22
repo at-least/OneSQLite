@@ -4,7 +4,7 @@
   every check and the test steps whose `reads` hold a change. `onegate test --all`, every step of the system it runs on,
   runs at a push to main, Linux's on GitHub's machine (.github/workflows/gate.yml, OneGate's workflow) and macOS's on the
   mini, by its `onegate test-main`, and by hand once before a tag. Each notes the commit's pass, and a tag waits for
-  `onegate passed origin/main` to say so for both. It needs the network. Built and gated on lab (x86_64).
+  `onegate passed origin/main` to say so for both. It needs the network. Built and gated on boss (x86_64).
 - A rule on the repository's own files that no regex over lines says whole is a test in Tests/RepositoryTests, whose
   error says what to write; onegate.json runs each of its suites as a check.
 - NOTICE's first section and Tests/OneSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never
