@@ -205,17 +205,24 @@ import Testing
     }
   }
 
-  @Test func aStatementThatCannotRunInATransactionSaysSo() async throws {
+  /// SQLite runs it in no transaction, which every body is.
+  @Test func aCheckpointWithNoArgumentIsRefusedInAReadAsInAWriteAndToldTheCallThatEmptiesTheLog()
+    async throws
+  {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let refused = await #expect(throws: SQLiteError.self) {
-        _ = try await db.write { tx in try tx.rows("PRAGMA wal_checkpoint") }
+      let checkpoint: SQL = "PRAGMA wal_checkpoint"
+      let inARead = await #expect(throws: SQLiteError.connectionSetting(sql: checkpoint.text)) {
+        _ = try await db.read { tx in try tx.rows(checkpoint) }
       }
+      await #expect(throws: SQLiteError.connectionSetting(sql: checkpoint.text)) {
+        _ = try await db.write { tx in try tx.rows(checkpoint) }
+      }
+      let words = inARead?.description ?? ""
       #expect(
-        refused?.description.contains("cannot run inside a transaction, which every body is")
-          == true,
-        "tx.rows(\"PRAGMA wal_checkpoint\") in a write says: \(refused.map { "\($0)" } ?? "no SQLiteError")"
-      )
+        words.hasSuffix(
+          "; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"),
+        "tx.rows(\"PRAGMA wal_checkpoint\") in a read says: \(words)")
     }
   }
 

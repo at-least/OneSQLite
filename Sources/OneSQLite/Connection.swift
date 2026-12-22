@@ -86,8 +86,10 @@ final class Authorizer {
     guard control || setting || action == SQLITE_PRAGMA, mode != .own else { return .allow }
     if control { return .deny(.transactionControl) }
     if !setting {
-      guard pragmaArgument != nil, let pragmaName else { return .allow }
+      guard let pragmaName else { return .allow }
       let pragma = pragmaName.lowercased()
+      // with no argument it copies the log, which no transaction can
+      guard pragmaArgument != nil || pragma == "wal_checkpoint" else { return .allow }
       // the temporary schema's version would stay on this connection alone
       if pragma == "user_version", schema == "temp" { return .deny(.connectionSetting) }
       if pragmasWithArgument.contains(pragma) { return .allow }

@@ -261,11 +261,6 @@ extension SQLiteFailure {
       ways.append("if a list stands there, write it inside parentheses, as in IN (\\(ids))")
     }
     if message.hasPrefix("cannot VACUUM") { ways.append("call db.vacuum() outside any write") }
-    if code == SQLITE_LOCKED {
-      ways.append(
-        "this statement cannot run inside a transaction, which every body is: to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
-      )
-    }
     if message.hasPrefix("foreign key mismatch") {
       ways.append(
         "a foreign key refers to columns that are not its table's PRIMARY KEY and have no UNIQUE index: refer to the key, or make a UNIQUE index of those columns first"

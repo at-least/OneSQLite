@@ -210,8 +210,8 @@ one place to look when asking where SQL could come from outside a literal.
 At run time, before SQLite runs anything, a call is refused when
 
 - it holds no statement, or more than one;
-- it would begin or end a transaction, or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table,
-  view or trigger);
+- it would begin or end a transaction, change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view or
+  trigger), or copy the log (`PRAGMA wal_checkpoint`);
 - a read's statement would write;
 - `execute` is given a statement that returns rows, or `rows` one that can return none (no SELECT and no RETURNING: a
   `DELETE … RETURNING` that deletes nothing gives an empty list);
