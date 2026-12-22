@@ -41,7 +41,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Empty for every step but `statement`: the package's own statements are not the caller's.
   public let sql: String
   public let step: SQLiteStep
-  /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with; nil in any other failure.
+  /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with, which stands here also for
+  /// the one lock SQLite does not wait for: that of another connection's copy of the log, met by `emptyWriteAheadLog()`.
+  /// Nil in any other failure.
   public let busyTimeout: Duration?
   /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
   /// cascades' writes included: SQLite does not say which it was. Where the schema leaves a doubt a key is named, so these
@@ -77,8 +79,9 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.foreignKeysUnread = foreignKeysUnread
   }
 
-  fileprivate var wholeWait: String {
-    busyTimeout.map { "the whole wait of \($0)" } ?? "its whole wait"
+  /// How long the lock was held at least, to stand after what held it.
+  fileprivate var throughTheWait: String {
+    busyTimeout.map { " for the whole wait of \($0)" } ?? ""
   }
 
   /// The file is of another kind, or empty (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or
@@ -160,11 +163,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .busy(let failure):
       switch failure.step {
       case .beginWrite:
-        "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for \(failure.wholeWait): call again, or end that connection's transaction"
+        "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock\(failure.throughTheWait): call again, or end that connection's transaction"
       case .emptyWriteAheadLog:
         "the write-ahead log was not emptied (\(failure.extendedCode)): \(failure.message); what writes removed may still be read in the log and in the file, and no committed write is lost: call db.emptyWriteAheadLog() again once that has ended, and give a read that may last as long as that wait a shorter limit with db.read(within:)"
       default:
-        "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for \(failure.wholeWait): call again, or end that connection's transaction"
+        "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock\(failure.throughTheWait): call again, or end that connection's transaction"
       }
     case .constraint(let failure):
       failure.step == .commit
@@ -264,7 +267,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.code == SQLITE_BUSY {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock for \(failure.wholeWait): end the program that has the file open, or open again"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock\(failure.throughTheWait): end the program that has the file open, or open again"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
@@ -339,6 +342,9 @@ extension SQLiteFailure {
     // the package's own finding: SQLite's checkpoint gives no such code
     case SQLITE_ERROR where step == .emptyWriteAheadLog:
       "end that program, then close this database and open it again"
+    // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
+    case SQLITE_PROTOCOL:
+      "another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
     default: nil
@@ -346,7 +352,8 @@ extension SQLiteFailure {
   }
 
   fileprivate var adviceOnOpening: String {
-    if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_CORRUPT].contains(code), let way = wayOutsideTheStatement
+    if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_CORRUPT, SQLITE_PROTOCOL].contains(code),
+      let way = wayOutsideTheStatement
     {
       return way
     }

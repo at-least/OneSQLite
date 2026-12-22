@@ -170,6 +170,34 @@ extension TransactionTests {
     }
   }
 
+  /// Less than the ten seconds of an open that names no wait, by half.
+  @Test(arguments: [Duration.zero, .seconds(-1)])
+  func aWaitOfZeroOrLessGivesUpAtOnce(_ busyTimeout: Duration) async throws {
+    try await withScratch { folder in
+      let holding = try await freshDatabase(folder)
+      let waiting = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist, busyTimeout: busyTimeout)
+      let held = Latch()
+      let holder = Task { try await holding.write { _ in try held.hold() } }
+      try await held.waitEntered()
+      var refused: SQLiteError?
+      let time = await ContinuousClock().measure {
+        refused = await #expect(throws: SQLiteError.self) { try await waiting.write { _ in } }
+      }
+      held.release()
+      try await holder.value
+      guard case .busy = refused else {
+        Issue.record(
+          "db.write, called while another connection's write was held, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.busy"
+        )
+        return
+      }
+      #expect(time < .seconds(5), "it waited \(time) for the lock, want none")
+      await waiting.close()
+      await holding.close()
+    }
+  }
+
   /// The words name the wait of the open, so one that ignored its `busyTimeout` fails here.
   @Test func aVacuumThatWaitedItsBusyTimeoutForAnotherConnectionsLockSaysItWasBusyInVacuum()
     async throws

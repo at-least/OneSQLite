@@ -507,8 +507,9 @@ final class ReadLimit: Sendable {
       if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(
         path: path,
-        SQLiteFailure(code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open)
-      )
+        SQLiteFailure(
+          code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
+          busyTimeout: code & 0xff == SQLITE_BUSY ? busyTimeout : nil))
     }
     unsafe handle = unsafe opened
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()

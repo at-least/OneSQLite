@@ -16,14 +16,18 @@ public final class SQLiteDatabase: Sendable {
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty.
   ///
-  /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds before
-  /// `SQLiteError.busy`, whose words name it; zero or less waits for none. For `emptyWriteAheadLog()` a read of this
-  /// database holds one too.
+  /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds: ten seconds
+  /// where it is left out, and zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a failure of the code SQLITE_BUSY (5), and a
+  /// call `SQLiteError.busy`; the words of both name the wait. For `emptyWriteAheadLog()` a read of this database holds a
+  /// lock too. SQLite's own tries for the log's index, up to ten seconds, heed no `busyTimeout` (README, "Use").
   public convenience init(
-    path: String, file: SQLiteFile, busyTimeout: Duration = .seconds(10)
+    path: String, file: SQLiteFile, busyTimeout: Duration = SQLiteDatabase.busyTimeoutLeftOut
   ) throws(SQLiteError) {
     try self.init(path: path, file: file, readers: 4, busyTimeout: busyTimeout)
   }
+
+  /// The wait of an open that names none, and of the package's own connections.
+  @usableFromInline static let busyTimeoutLeftOut: Duration = .seconds(10)
 
   init(path: String, file: SQLiteFile, readers readerCount: Int, busyTimeout: Duration)
     throws(SQLiteError)
@@ -213,7 +217,8 @@ extension SQLiteDatabase {
   package static func execute(_ sql: SQL, withoutSecureDeleteOnDatabaseAt path: String)
     throws(SQLiteError) -> Int
   {
-    let connection = try Connection(writing: path, file: .mustExist, busyTimeout: .seconds(10))
+    let connection = try Connection(
+      writing: path, file: .mustExist, busyTimeout: SQLiteDatabase.busyTimeoutLeftOut)
     defer { connection.close() }
     try connection.control("PRAGMA secure_delete = OFF", during: .open)
     switch try connection.execute(sql.text, binding: sql.binds, pieces: sql.pieces) {

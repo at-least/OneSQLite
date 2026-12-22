@@ -42,9 +42,9 @@ func otherConnection(
   return unsafe opened
 }
 
-/// TestSupport's `freshDatabase(_:)` with the two settings that only the package's internal init takes.
+/// TestSupport's `freshDatabase(_:)` with a count of readers, which only the package's internal init takes, and a wait.
 func freshDatabase(
-  _ folder: URL, readers: Int, busyTimeout: Duration = .seconds(10)
+  _ folder: URL, readers: Int, busyTimeout: Duration = SQLiteDatabase.busyTimeoutLeftOut
 ) async throws -> SQLiteDatabase {
   let db = try SQLiteDatabase(
     path: folder.appending(path: "test.db").path, file: .mustBeNew, readers: readers,

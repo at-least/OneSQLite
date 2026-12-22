@@ -17,6 +17,10 @@ import Testing
     ),
     (26, "something wrote over the file since it was opened: restore it from a copy"),
     (
+      15,
+      "another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
+    ),
+    (
       10,
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
     ),
@@ -50,6 +54,14 @@ import Testing
     #expect(
       SQLiteError.cannotOpen(path: "P", failure).description
         == "SQLite cannot open `P` (11): M; the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+    )
+  }
+
+  @Test func anIndexOfTheLogThatStaysLockedIsToldAsThatOnOpeningToo() {
+    let failure = SQLiteFailure(code: 15, extendedCode: 15, message: "M", sql: "", step: .open)
+    #expect(
+      SQLiteError.cannotOpen(path: "P", failure).description
+        == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
     )
   }
 }
