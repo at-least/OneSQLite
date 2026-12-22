@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.15.0")   // product "OneSQLite"
+.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.16.0")   // product "OneSQLite"
 
 import OneSQLite
 
@@ -61,7 +61,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   transaction, so no body can. It returns whether the file has that size already: false while a read under way still
   needs the log, and then a later write brings it. An error in that copy has the step `vacuumCheckpoint`: the rebuild
   was committed. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
-  included, until `await db.close()`.
+  included, until `db.emptyWriteAheadLog()` cuts it or `db.close()` removes it.
+- `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
+  program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
   `db.pagesWritten()`, the pages written to the log since the file was opened, each `page_size` + 24 bytes there; and,
   inside a `write`, `SELECT total_changes()`, the rows changed, those of triggers and of a full-text index's own tables
@@ -118,16 +120,56 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `WHERE "notes_fts" MATCH \(term)`, the term being FTS5's query syntax. Its index keeps a deleted row's words in the
   file until it is told not to, once, when it is made:
   `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
-- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
-  bytes overwritten with zeros (`secure_delete`, a full-text index apart; the log file beside the database keeps
-  earlier pages until `close()`), a bounded wait for another connection's lock before `SQLiteError.busy`, whose words say how long. A body
-  cannot change them; it sets only `PRAGMA user_version`.
+- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted or replaced
+  value's bytes overwritten with zeros (`secure_delete`, a full-text index apart; "Remove a text from the file
+  and its log" below says when no file holds them any more), a bounded wait for another connection's lock before
+  `SQLiteError.busy`, whose words say how long. A body cannot change them; it sets only `PRAGMA user_version`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
   connection apart, and two reads may run on two connections.
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
+
+## Remove a text from the file and its log
+
+A write that deletes or replaces a text writes zeros where it stood, in its row, in every index and in the further pages
+a long one took, but it writes them into the log. The log still holds the pages as earlier writes left them, and the file
+holds the text until the log is copied into it. So the write is awaited, and then the log is emptied:
+
+```swift
+try await db.write { tx in
+  try tx.execute("UPDATE \"notes\" SET \"text\" = NULL, \"sealed\" = \(sealed) WHERE \"id\" = \(id)")
+}
+try await db.emptyWriteAheadLog()
+```
+
+- When it returns, neither the file nor its log holds what the writes before it removed, and the cut of the log is synced
+  as a commit is. One call serves every write awaited before it. The `-shm` file beside them holds page numbers and no
+  text, and no rollback journal is kept.
+- When it throws, the text may still be in both. `SQLiteError.busy` says what held the log: call again once that has
+  ended. Nothing else is sure to empty the log later: the copy SQLite makes by itself of a log grown long leaves the log
+  its size and its bytes, and `close()` does not say whether it could remove the log, which it cannot while another
+  program has the file open.
+- It waits for the reads under way, of every program that has the file open, and for another program's write, as long as
+  any call waits for a lock. Writes wait behind it meanwhile, those of other programs too; reads go on, and one that
+  starts once the log is copied is not waited for. A read that may last as long as that wait is given a shorter limit
+  with `read(within:)`. Another program that is copying the log itself is not waited for: `SQLiteError.busy` comes at
+  once.
+- Call it after each open too: a program that ended between the write and the call left the text in the log.
+- A full-text index keeps a removed word until it is told not to, as said above. Told only later, it still keeps the
+  words removed before: `INSERT INTO "notes_fts" ("notes_fts") VALUES ('optimize')` takes them out, and then the log is
+  emptied.
+- A text removed by a program whose SQLite does not overwrite it (`secure_delete` off, SQLite's own default) stays in the
+  file's free space: `db.vacuum()` rebuilds the file without it, and `db.emptyWriteAheadLog()` after it copies the
+  rebuilt pages over the old ones.
+- What the package cannot reach is what no file holds any more. The file system does not overwrite the blocks it is given
+  back: those of the cut log, those of a file a vacuum made shorter, and those of SQLite's temporary files, which have no
+  name once open and are made for much that is not kept in memory (a large `VACUUM`, sort, DISTINCT or UNION, a statement
+  that replaces much in many rows or through a trigger). A file system or a drive that writes a changed block to a new
+  place (ZFS, btrfs, every solid-state drive) keeps the old one for a time, and a snapshot or a backup made before keeps
+  what the files held then. Where those are to be unreadable too, the disk is encrypted, or the text is sealed before its
+  first write.
 
 ## Ask a statement's plan
 

@@ -1,8 +1,9 @@
 import CSQLite
 import Foundation
 import Synchronization
+import TestSupport
 
-/// A VFS (SQLite's layer over the file system) that treats two file names apart and opens every other file through
+/// A VFS (SQLite's layer over the file system) that treats the files named below apart and opens every other through
 /// "unix". `Connection.init` names no VFS, so this one is made the process's default.
 enum VFSByFileName {
   /// Opened through "unix-dotfile", which has no shared memory: SQLite keeps a file out of WAL only where it was opened
@@ -11,6 +12,9 @@ enum VFSByFileName {
   /// Opened three times in the life of the process, and refused after: for one test alone.
   static let refusedFromItsFourthOpen = "refused-from-its-fourth-open.db"
   static let opensOfTheRefused = Atomic(0)
+  /// What SQLite asks of its log's file, a cut or a sync, is noted in `askedOfTheLog` and done: for one test alone.
+  static let notedLog = "noted-log.db"
+  static let askedOfTheLog = Events()
 
   /// The first read registers the VFS as the default of the whole test process, for good. False where SQLite has no VFS
   /// named "unix", or refused to register this one.
@@ -35,10 +39,36 @@ enum VFSByFileName {
       guard let vfs = unsafe isWithoutSharedMemory ? dotfile : posix,
         let open = unsafe vfs.pointee.xOpen
       else { return SQLITE_CANTOPEN }
-      return unsafe open(vfs, name, file, flags, flagsOpened)
+      let code = unsafe open(vfs, name, file, flags, flagsOpened)
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.notedLog + "-wal"), let file = unsafe file
+      {
+        unsafe file.pointee.pMethods = unsafe notingMethods(as: file.pointee.pMethods)
+      }
+      return code
     }
     return unsafe sqlite3_vfs_register(byName, 1) == SQLITE_OK
   }()
+}
+
+/// Where `notingMethods(as:)` keeps the methods it was given, for one connection alone.
+nonisolated(unsafe) private let methodsNoted: UnsafeMutablePointer<sqlite3_io_methods> =
+  .allocate(capacity: 1)
+
+private func notingMethods(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  unsafe methodsNoted.initialize(to: methods.pointee)
+  let noting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe noting.initialize(to: methods.pointee)
+  unsafe noting.pointee.xTruncate = { file, size in
+    VFSByFileName.askedOfTheLog.add("cut to \(size) bytes")
+    return unsafe methodsNoted.pointee.xTruncate(file, size)
+  }
+  unsafe noting.pointee.xSync = { file, flags in
+    VFSByFileName.askedOfTheLog.add("sync")
+    return unsafe methodsNoted.pointee.xSync(file, flags)
+  }
+  return unsafe UnsafePointer(noting)
 }
 
 nonisolated(unsafe) private let posix: UnsafeMutablePointer<sqlite3_vfs>? =

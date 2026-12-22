@@ -87,4 +87,32 @@ import Testing
       #expect(holdsIt != secure, "the file holds the deleted word: \(holdsIt)")
     }
   }
+
+  @Test func aWordRemovedBeforeTheIndexWasToldLeavesTheFileWithAnOptimizeAndTheLogEmptied()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabaseWithNotesIndex(folder)
+      try await db.write { tx in
+        try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('zyxwvutsrq')")
+        try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('stays')")
+      }
+      try await db.write { tx in try tx.execute("DELETE FROM \"notes\" WHERE \"id\" = 1") }
+      try await db.write { tx in
+        try tx.execute(
+          "INSERT INTO \"notes_fts\" (\"notes_fts\", \"rank\") VALUES ('secure-delete', 1)")
+      }
+      try await db.emptyWriteAheadLog()
+      let told = try filesHolding("zyxwvutsrq", in: folder)
+      #expect(told == ["test.db"], "once the index is told, the removed word is in \(told)")
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('optimize')")
+      }
+      try await db.emptyWriteAheadLog()
+      let optimized = try filesHolding("zyxwvutsrq", in: folder)
+      #expect(optimized == [], "after the optimize the removed word is in \(optimized)")
+      #expect(try await found("stays", in: db) == ["stays"])
+      await db.close()
+    }
+  }
 }

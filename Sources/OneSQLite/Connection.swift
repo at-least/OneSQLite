@@ -86,8 +86,10 @@ final class Authorizer {
     guard control || setting || action == SQLITE_PRAGMA, mode != .own else { return .allow }
     if control { return .deny(.transactionControl) }
     if !setting {
-      guard pragmaArgument != nil, let pragmaName else { return .allow }
+      guard let pragmaName else { return .allow }
       let pragma = pragmaName.lowercased()
+      // with no argument it copies the log, which no transaction can
+      guard pragmaArgument != nil || pragma == "wal_checkpoint" else { return .allow }
       // the temporary schema's version would stay on this connection alone
       if pragma == "user_version", schema == "temp" { return .deny(.connectionSetting) }
       if pragmasWithArgument.contains(pragma) { return .allow }
@@ -594,6 +596,63 @@ final class ReadLimit: Sendable {
     } catch {
       throw Self.naming(.vacuumCheckpoint, in: error)
     }
+  }
+
+  /// SQLite's TRUNCATE holds the write lock while it waits, through the busy handler, for the reads under way: no write
+  /// adds to the log meanwhile, and a read that starts once the log is copied reads the file alone, so the wait ends
+  /// with the reads that were there. Through the C call, as its PRAGMA tells a log held back in a row, with no error.
+  func emptyWriteAheadLog() throws(SQLiteError) {
+    func notEmptied(_ code: Int32, _ message: String) -> SQLiteFailure {
+      SQLiteFailure(
+        code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog)
+    }
+    let wait = "for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds"
+    do throws(SQLiteError) {
+      // SQLite opens the log of a file just made, or just put in WAL, at its first transaction: where that one fails
+      // inside the checkpoint below, SQLite copies nothing and answers SQLITE_OK
+      _ = try answerOfOwn("PRAGMA schema_version")
+    } catch .busy(let cause) {
+      throw .busy(
+        notEmptied(cause.extendedCode, "another connection held the whole file locked \(wait)"))
+    } catch {
+      throw Self.naming(.emptyWriteAheadLog, in: error)
+    }
+    var frames: Int32 = 0
+    let code = unsafe sqlite3_wal_checkpoint_v2(
+      handle, "main", SQLITE_CHECKPOINT_TRUNCATE, &frames, nil)
+    if code & 0xff == SQLITE_BUSY {
+      // -1 where the lock of a checkpoint itself was taken, the one lock SQLite does not wait for
+      let holder =
+        frames < 0
+        ? "another connection was copying the log into the file, or recovering the log after a crash, which SQLite does not wait for"
+        : "a read under way, of this database or of another connection, or another connection's write held the log \(wait)"
+      throw .busy(notEmptied(code, holder))
+    }
+    guard code == SQLITE_OK else {
+      throw Self.naming(.emptyWriteAheadLog, in: failure(code, for: ""))
+    }
+    guard frames == 0 else {
+      throw .failed(
+        notEmptied(
+          SQLITE_ERROR,
+          "another program took the file out of WAL mode, so there is no log to empty"
+        ))
+    }
+    let synced = syncLog()
+    guard synced == SQLITE_OK else {
+      throw .failed(notEmptied(synced, unsafe String(cString: sqlite3_errstr(synced))))
+    }
+  }
+
+  /// SQLite leaves the cut of the log to the sync of a later write: a power cut before that would bring the old log back.
+  private func syncLog() -> Int32 {
+    var log: UnsafeMutablePointer<sqlite3_file>?
+    let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_JOURNAL_POINTER, &log)
+    guard code == SQLITE_OK, let log = unsafe log,
+      let sync = unsafe log.pointee.pMethods?.pointee.xSync
+    else { preconditionFailure("SQLite gave no open file for its log (\(code))") }
+    // the kind of sync a commit has
+    return unsafe sync(log, SQLITE_SYNC_NORMAL)
   }
 
   /// Its failure holds `sql`, for a crash's words; one that reaches a caller loses it in `naming`.

@@ -36,6 +36,24 @@ import Testing
     )
   }
 
+  @Test func aStatementThatCannotRunInATransactionIsToldThatEveryBodyIsOne() {
+    let failure = SQLiteFailure(
+      code: 6, extendedCode: 6, message: "database table is locked", sql: "S", step: .statement)
+    #expect(
+      SQLiteError.failed(failure).description
+        == "SQLite failed (6): database table is locked, for `S`; this statement cannot run inside a transaction, which every body is"
+    )
+  }
+
+  @Test func aFailureToEmptyTheLogIsToldWhatTheFilesStillHold() {
+    let failure = SQLiteFailure(
+      code: 10, extendedCode: 1546, message: "disk I/O error", sql: "", step: .emptyWriteAheadLog)
+    #expect(
+      SQLiteError.failed(failure).description
+        == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
+    )
+  }
+
   @Test func aDamagedFileIsToldAsDamagedOnOpeningToo() {
     let failure = SQLiteFailure(code: 11, extendedCode: 11, message: "M", sql: "", step: .open)
     #expect(

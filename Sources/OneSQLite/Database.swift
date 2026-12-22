@@ -99,10 +99,21 @@ public final class SQLiteDatabase: Sendable {
 
   /// Rebuilds the file to the size its rows need, with SQLite's VACUUM. Returns whether the file has its new size
   /// already: not while a read under way still needs the log, and then a later write brings it. Needs free disk
-  /// space of about the file's size; the `-wal` file keeps its size until `close()`.
+  /// space of about the file's size; the `-wal` file keeps its size until `emptyWriteAheadLog()` cuts it or `close()` removes it.
   @discardableResult
   public func vacuum() async throws -> Bool {
     try await writer.perform { connection in try connection.vacuum() }
+  }
+
+  /// Copies the write-ahead log (the `-wal` file) into the database file and cuts the log to no bytes: neither file
+  /// holds after it what the writes called before it deleted or replaced (a full-text index apart). It returns once
+  /// that is done and synced, and throws where it is not.
+  ///
+  /// It waits for the reads under way, and the writes called after it wait behind it, those of other connections too;
+  /// reads go on. A read, or another connection's write, that lasts past the wait every lock has ends it with
+  /// `SQLiteError.busy`: call again. Cancelled before it starts, it throws `CancellationError` and empties nothing.
+  public func emptyWriteAheadLog() async throws {
+    try await writer.perform { connection in try connection.emptyWriteAheadLog() }
   }
 
   /// The pages this database's writes put into the log since it was opened, those of the writes called before this

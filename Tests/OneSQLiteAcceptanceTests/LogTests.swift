@@ -43,27 +43,171 @@ extension FileTests {
   @Test func aDeletedRowsTextStaysInTheLogUntilCloseAndIsInNoFileAfter() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let secret = "a-text-to-forget-" + String(repeating: "q", count: 40)
-      #expect(!folder.path.contains(secret))
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT NOT NULL) STRICT")
-        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(secret))")
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
       }
       try await db.write { tx in
-        try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(secret)")
+        try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(textToForget)")
       }
-      func filesHolding(_ text: String) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().filter { name in
-          try Data(contentsOf: folder.appending(path: name)).range(of: Data(text.utf8)) != nil
-        }
-      }
-      let before = try filesHolding(secret)
+      let before = try filesHolding(textToForget, in: folder)
       #expect(
         before == ["test.db-wal"],
         "before close() the deleted text is in \(before), want the log file alone")
       await db.close()
-      let after = try filesHolding(secret)
+      let after = try filesHolding(textToForget, in: folder)
       #expect(after == [], "after close() the deleted text is still in \(after), want no file")
+    }
+  }
+}
+
+/// How a text leaves its row, and where else than in the row's own page it stood.
+struct Removal: Sendable, CustomTestStringConvertible {
+  let testDescription: String
+  /// How many times the text to forget is written after itself: 400 make it longer than five pages.
+  let times: Int
+  let index: SQL?
+  let statement: SQL
+
+  static let all: [Removal] = {
+    let replaced: SQL =
+      "UPDATE \"notes\" SET \"body\" = NULL, \"sealed\" = zeroblob(length(\"body\") + 28) WHERE \"id\" = 1"
+    let deleted: SQL = "DELETE FROM \"notes\" WHERE \"id\" = 1"
+    let index: SQL = "CREATE INDEX \"notes_body\" ON \"notes\" (\"body\")"
+    return [
+      Removal(testDescription: "a short text replaced", times: 1, index: nil, statement: replaced),
+      Removal(testDescription: "a long text replaced", times: 400, index: nil, statement: replaced),
+      Removal(testDescription: "a long text deleted", times: 400, index: nil, statement: deleted),
+      Removal(
+        testDescription: "a short indexed text replaced", times: 1, index: index,
+        statement: replaced),
+      Removal(
+        testDescription: "a long indexed text deleted", times: 400, index: index, statement: deleted
+      ),
+    ]
+  }()
+}
+
+extension FileTests {
+  @Test(arguments: Removal.all)
+  func aRemovedTextIsInNoFileOnceTheLogIsEmptiedWithTheDatabaseOpen(_ removal: Removal)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"notes\" (\"id\" INTEGER PRIMARY KEY, \"body\" TEXT, \"sealed\" BLOB) STRICT"
+        )
+        if let index = removal.index { try tx.execute(index) }
+        let body = String(repeating: textToForget, count: removal.times)
+        try tx.execute("INSERT INTO \"notes\" (\"id\", \"body\") VALUES (1, \(body)), (2, 'other')")
+      }
+      try await db.emptyWriteAheadLog()
+      // the page the text begins in is written again, so the log holds it too
+      try await db.write { tx in
+        try tx.execute("UPDATE \"notes\" SET \"body\" = 'kept' WHERE \"id\" = 2")
+      }
+      try await db.write { tx in try tx.execute(removal.statement) }
+      let before = try filesHolding(textToForget, in: folder)
+      #expect(
+        before == ["test.db", "test.db-wal"],
+        "after the write that removed the text, it is in \(before), want both the file and its log: else the emptying below shows nothing"
+      )
+      // each reader has read, and none reads now
+      try await withThrowingTaskGroup { group in
+        for _ in 0..<8 { group.addTask { _ = try await rowCountOfT(in: db) } }
+        try await group.waitForAll()
+      }
+
+      try await db.emptyWriteAheadLog()
+
+      let after = try filesHolding(textToForget, in: folder)
+      #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
+      let log = try Data(contentsOf: folder.appending(path: "test.db-wal"))
+      #expect(log.isEmpty, "the log has \(log.count) bytes after emptyWriteAheadLog(), want none")
+      let kept: [String] = try await db.read { tx in
+        try tx.values("SELECT \"body\" FROM \"notes\" WHERE \"body\" IS NOT NULL")
+      }
+      #expect(kept == ["kept"])
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      #expect(try await rowCountOfT(in: db) == 1, "the rows of t after a write into the empty log")
+      await db.close()
+    }
+  }
+
+  /// Copied while it is open, the file and its log are what a program that is killed leaves.
+  @Test func theLogAProgramLeftIsEmptiedAfterTheNextOpen() async throws {
+    try await withScratch { folder in
+      let left = folder.appending(path: "left")
+      try FileManager.default.createDirectory(at: left, withIntermediateDirectories: false)
+      let running = try await freshDatabase(folder)
+      try await running.write { tx in
+        try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT) STRICT")
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
+      }
+      try await running.write { tx in try tx.execute("UPDATE \"notes\" SET \"body\" = NULL") }
+      for name in ["test.db", "test.db-wal"] {
+        try FileManager.default.copyItem(
+          at: folder.appending(path: name), to: left.appending(path: name))
+      }
+      await running.close()
+
+      let db = try SQLiteDatabase(path: left.appending(path: "test.db").path, file: .mustExist)
+      let opened = try filesHolding(textToForget, in: left)
+      #expect(
+        opened == ["test.db-wal"], "after the open the text is in \(opened), want the log alone")
+      try await db.emptyWriteAheadLog()
+      let after = try filesHolding(textToForget, in: left)
+      #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
+      let rows: Int? = try await db.read { tx in try tx.value("SELECT count(*) FROM \"notes\"") }
+      #expect(rows == 1, "the rows of notes, whose write was in the log alone")
+      await db.close()
+    }
+  }
+
+  /// The read has the newest rows, so the log is copied at once and only its cut waits: the new row's text in the file
+  /// says that the call is waiting.
+  @Test(.timeLimit(.minutes(1)))
+  func emptyingTheLogWaitsForAReadUnderWayAndTheNextWriteWaitsForItWhileReadsGoOn() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT) STRICT")
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
+      }
+      try await db.write { tx in try tx.execute("UPDATE \"notes\" SET \"body\" = 'copied-by-now'") }
+      let reading = Latch()
+      let read = Task { try await db.read { _ in try reading.hold() } }
+      try await reading.waitEntered()
+
+      let emptying = Task { try await db.emptyWriteAheadLog() }
+      try await until(
+        { try filesHolding("copied-by-now", in: folder).contains("test.db") },
+        awaiting: "emptyWriteAheadLog() to copy the log into test.db while a read is under way")
+      let logPath = folder.appending(path: "test.db-wal")
+      let logAtTheWrite = Task {
+        try await db.write { tx in
+          let bytes = try Data(contentsOf: logPath).count
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+          return bytes
+        }
+      }
+      #expect(try await rowCountOfT(in: db) == 0, "a read while emptyWriteAheadLog() waits")
+      #expect(
+        try filesHolding(textToForget, in: folder) == ["test.db-wal"],
+        "the files holding the text while a read holds the log")
+      reading.release()
+      try await read.value
+      try await emptying.value
+      let bytes = try await logAtTheWrite.value
+      #expect(
+        bytes == 0,
+        "the log had \(bytes) bytes when the write called after emptyWriteAheadLog() began, want none"
+      )
+      let after = try filesHolding(textToForget, in: folder)
+      #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
+      await db.close()
     }
   }
 }

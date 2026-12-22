@@ -404,6 +404,7 @@ extension FileTests {
         _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") }
       }
       await #expect(throws: SQLiteError.closed) { try await db.vacuum() }
+      await #expect(throws: SQLiteError.closed) { try await db.emptyWriteAheadLog() }
       await #expect(throws: SQLiteError.closed) {
         try await db.writeWithoutForeignKeys { tx in try tx.execute("DELETE FROM \"t\"") }
       }

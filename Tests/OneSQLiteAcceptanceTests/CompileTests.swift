@@ -93,6 +93,11 @@ private final class Anchor {}
         "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
+        "the log emptied inside the write",
+        "try await db.write { tx in try tx.execute(\"DELETE FROM t\"); try await db.emptyWriteAheadLog() }",
+        "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
+      ),
+      (
         "an await in a read",
         "_ = try await db.read { tx in await Task.yield(); return try tx.rows(\"SELECT 1 AS x\").count }",
         "a body is synchronous: inside it read and write with the tx it was given"
@@ -244,6 +249,7 @@ private final class Anchor {}
             return found.compactMap { $0 }
           }
           _ = ids
+          try await db.emptyWriteAheadLog()
           let part: SQL = "x = \\(1)"
           let version = 3
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE \\(sql: part) LIMIT \\(literal: version)") }

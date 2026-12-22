@@ -10,6 +10,8 @@ public enum SQLiteStep: Hashable, Sendable {
   case vacuum
   /// The copy of the rebuilt file from the log after `vacuum()`'s VACUUM, which was committed.
   case vacuumCheckpoint
+  /// Inside `SQLiteError.busy`, `SQLiteFailure.message` is the package's own words for what held the log.
+  case emptyWriteAheadLog
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
   /// file holds no database and SQLITE_MISUSE (21) otherwise.
@@ -25,6 +27,8 @@ public enum SQLiteStep: Hashable, Sendable {
     case .vacuum: "in vacuum()"
     case .vacuumCheckpoint:
       "in vacuum()'s copy of the rebuilt file from the log, after the rebuild was committed: a later write copies it"
+    case .emptyWriteAheadLog:
+      "in emptyWriteAheadLog(): the log and the file may still hold what writes removed"
     case .open, .openCheck: "while opening the file"
     }
   }
@@ -107,9 +111,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   public var description: String {
     switch self {
     case .busy(let failure):
-      failure.step == .beginWrite
-        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
-        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+      switch failure.step {
+      case .beginWrite:
+        "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+      case .emptyWriteAheadLog:
+        "the write-ahead log was not emptied (\(failure.extendedCode)): \(failure.message); what writes removed may still be read in the log and in the file, and no committed write is lost: call db.emptyWriteAheadLog() again once that has ended, and give a read that may last as long as that wait a shorter limit with db.read(within:)"
+      default:
+        "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+      }
     case .constraint(let failure):
       failure.step == .commit
         ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns"
@@ -125,7 +134,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .transactionControl(let sql):
       "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); the transaction ends with the body, and a throw rolls it back"
     case .connectionSetting(let sql):
-      "this statement would change a setting the package fixes, or keep data outside the file: \(quoted(sql)); a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys"
+      "this statement would change a setting the package fixes, or keep data outside the file: \(quoted(sql)); a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
     case .notANumber(let sql, let valueNumber):
@@ -283,6 +292,9 @@ extension SQLiteFailure {
       "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_NOTADB:
       "something wrote over the file since it was opened: restore it from a copy"
+    // the package's own finding: SQLite's checkpoint gives no such code
+    case SQLITE_ERROR where step == .emptyWriteAheadLog:
+      "end that program, then close this database and open it again"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
     default: nil
