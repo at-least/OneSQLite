@@ -45,30 +45,33 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// stands here also for the one lock SQLite does not wait for: that of another connection's copy of the log, met by
   /// `emptyWriteAheadLog()`. Nil in any other failure.
   public let busyTimeout: Duration?
-  /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
-  /// cascades' writes included: SQLite does not say which it was. Where the schema leaves a doubt a key is named, so these
-  /// may stand among them and not be the one:
-  /// - every key of a table the statement inserts into, also where it leaves the key's column out;
+  /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. The one that
+  /// refused is always among them, and often it is the only one. They are told by the schema alone, from what the
+  /// statement, its triggers and the keys' own actions can write, so one that no row broke may stand among them:
+  /// - a key whose columns are set, or whose table is inserted into, also where the INSERT leaves the key's column out;
   /// - a key that is DEFERRABLE INITIALLY DEFERRED, which only a commit is refused for unless its action is RESTRICT;
-  /// - a key with a generated column, for an UPDATE of any column of its table;
-  /// - a key to a table whose rows a REPLACE may delete, where the word stands in the statement, in a trigger of a table
-  ///   written or in the table's own text, though it is a name or a value there or belongs to another write;
-  /// - where a table has an INTEGER PRIMARY KEY and a column named ROWID, in capitals, the keys of both and to both, for an
-  ///   UPDATE that sets that column, or the rowid by its name oid or _rowid_: SQLite has one word for the two;
-  /// - a key whose action mends the rows that refer, where
-  ///   - a trigger of their table holds the word IGNORE,
-  ///   - a trigger, or an action that its write starts, deletes rows of the table referred to or sets the columns referred
-  ///     to, and the statement, another trigger or an action does too,
-  ///   - two of the statement, its triggers and the keys' actions each set columns referred to,
-  ///   - a trigger, or another key's action that a trigger's write starts, sets the PRIMARY KEY of the rows that refer, or a
-  ///     trigger their rowid,
-  ///   - a trigger updates their table and a REPLACE may delete rows of it, by the word as above,
-  ///   - its CASCADE sets a column declared with another type than the parent's, or both are ANY and one table alone is
-  ///     STRICT, or
-  ///   - it sets rows of the very table the statement updates, as that of a table to itself does.
+  /// - a key to rows that go, or whose columns referred to are set, with NO ACTION or RESTRICT;
+  /// - such a key with CASCADE, SET NULL or SET DEFAULT too, unless the schema shows that the action mends every row
+  ///   that refers, which it does where all of these hold:
+  ///   - the action deletes the rows, leaves a NULL in the key, or by ON UPDATE CASCADE sets columns declared with the
+  ///     types of those referred to, ANY being one type in STRICT tables and another in the rest,
+  ///   - no trigger of the table that refers holds the word IGNORE,
+  ///   - nothing else sets the PRIMARY KEY or the rowid of that table, and neither the statement nor a trigger updates
+  ///     it where a REPLACE may delete rows of it,
+  ///   - what is referred to only goes, by a DELETE, a REPLACE or an action that sets NULL, or it is changed by one
+  ///     alone: by the statement, by one trigger, or by the action of one key of which the same holds.
   ///
-  /// Empty for any other failure, where the schema shows none, and where they could not be told, which the error's words
-  /// then say with why.
+  /// Four things are taken for more than they may be, as neither SQLite nor the package tells them apart:
+  /// - the word REPLACE, in the statement, in a trigger of a table written or in the table's own text, is taken to
+  ///   delete rows of each table that the statement and its triggers write, or of that table, though it is a name or a
+  ///   value there or belongs to another write;
+  /// - an UPDATE of any column of a table is taken to set each generated one, where a key holds it or refers to it;
+  /// - a column that an action sets in the very table that the statement updates or inserts into is taken for one that
+  ///   the statement sets too, so that the key of that action is named, and a key to that column, as changed by two;
+  /// - where a table has an INTEGER PRIMARY KEY and a column named ROWID, in capitals, an UPDATE that sets that column,
+  ///   or the rowid by its name oid or _rowid_, is taken to set both.
+  ///
+  /// Empty for any other failure, and where they could not be told, which the error's words then say with why.
   public private(set) var foreignKeys: [SQLiteForeignKey] = []
   /// Why `foreignKeys` could not be told; nil where they were, or had not to be.
   private(set) var foreignKeysUnread: ForeignKeysUnread?

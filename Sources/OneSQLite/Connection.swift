@@ -34,8 +34,9 @@ private enum Writer: Hashable {
   case statement
   /// By the bytes of its name.
   case trigger([UInt8])
-  /// SQLite says no name: a foreign key's action, without which key's it is or whether a trigger's write started it, and
-  /// the DELETE of a DROP TABLE.
+  /// A foreign key's, for which SQLite says no name: not which key's it is, nor what started it. The DELETE of a DROP TABLE
+  /// is told so too, for which no key is found: it overtakes no action, as nothing starts it and it fires no trigger of
+  /// its table, so each row is gone before what follows from it begins, and that has ended before the next goes.
   case action
 }
 
@@ -50,21 +51,16 @@ private struct FoldedName: Hashable {
 }
 
 /// What a statement writes to one table, its triggers' writes and those of the foreign keys' actions included.
-private struct TableWrites: Equatable {
+private struct TableWrites {
   var inserts = false
   /// Rows of the table may go: by a DELETE, or by a REPLACE.
   var deletes = false
   /// They may go by a REPLACE, for whose DELETE SQLite asks no leave.
   var replaces = false
-  /// The columns an UPDATE sets: true for one that the statement or a trigger sets, false for one that only foreign keys'
-  /// actions do.
-  var columns: [FoldedName: Bool] = [:]
+  /// Those an UPDATE sets.
+  var columns: Set<FoldedName> = []
   /// By a name of the rowid, also where the table has no INTEGER PRIMARY KEY.
   var setsRowid = false
-
-  mutating func noteUpdate(of column: FoldedName, isOfAction: Bool) {
-    columns[column, default: false] = columns[column, default: false] || !isOfAction
-  }
 
   mutating func note(_ write: AuthorizedWrite) {
     if write.action == SQLITE_INSERT { inserts = true }
@@ -73,7 +69,7 @@ private struct TableWrites: Equatable {
     if column == Self.wordForRowid, write.writer != .action {
       setsRowid = true
     } else {
-      noteUpdate(of: FoldedName(column), isOfAction: write.writer == .action)
+      columns.insert(FoldedName(column))
     }
   }
 
@@ -82,7 +78,7 @@ private struct TableWrites: Equatable {
     deletes = deletes || other.deletes
     replaces = replaces || other.replaces
     setsRowid = setsRowid || other.setsRowid
-    columns.merge(other.columns) { $0 || $1 }
+    columns.formUnion(other.columns)
   }
 
   /// SQLite's word for each name of the rowid (rowid, oid and _rowid_), and also the name of a column declared so in
@@ -90,8 +86,8 @@ private struct TableWrites: Equatable {
   static let wordForRowid = Array("ROWID".utf8)
   mutating func noteWhatRowidIs(in table: TableColumns) {
     guard setsRowid else { return }
-    if let rowid = table.rowid { noteUpdate(of: rowid, isOfAction: false) }
-    if table.declaresROWID { noteUpdate(of: FoldedName(Self.wordForRowid), isOfAction: false) }
+    if let rowid = table.rowid { columns.insert(rowid) }
+    if table.declaresROWID { columns.insert(FoldedName(Self.wordForRowid)) }
   }
 
   mutating func noteRowsReplaced() {
@@ -116,27 +112,16 @@ private struct Writes {
     }
   }
 
-  /// Empty for a table that is not written.
-  func byWriter(to table: FoldedName) -> [Writer: TableWrites] {
-    looks.count += 1
-    return tables[table] ?? [:]
-  }
-
   /// Nil for a table that is not written.
-  subscript(_ table: FoldedName) -> TableWrites? { Self.together(byWriter(to: table)) }
-
-  /// The part that triggers write, without what foreign keys' actions do for that.
-  var ofTriggers: [FoldedName: TableWrites] {
-    tables.compactMapValues { writers in
-      Self.together(
-        writers.filter { writer, _ in
-          if case .trigger = writer { true } else { false }
-        })
-    }
+  subscript(_ table: FoldedName) -> TableWrites? {
+    looks.count += 1
+    return tables[table].map { $0.values.reduce(into: TableWrites()) { $0.note($1) } }
   }
 
-  private static func together(_ writers: [Writer: TableWrites]) -> TableWrites? {
-    writers.isEmpty ? nil : writers.values.reduce(into: TableWrites()) { $0.note($1) }
+  /// What the statement writes to a table, and each trigger, without the foreign keys' actions.
+  func byStatementAndTriggers(to table: FoldedName) -> [TableWrites] {
+    looks.count += 1
+    return (tables[table] ?? [:]).filter { $0.key != .action }.map(\.value)
   }
 
   var tablesOfRowidsSet: [FoldedName] {
@@ -172,7 +157,7 @@ private struct DeclaredKey {
     var isGenerated: Bool { !found.generated.isDisjoint(with: columns) }
 
     func isSet(by writes: TableWrites) -> Bool {
-      isGenerated && !writes.columns.isEmpty || columns.contains { writes.columns[$0] != nil }
+      isGenerated && !writes.columns.isEmpty || !writes.columns.isDisjoint(with: columns)
     }
   }
 
@@ -198,87 +183,154 @@ private struct DeclaredKey {
     let isOnUpdate: Bool
   }
 
-  /// What its `actions` write to the rows that refer.
-  private func effect(of actions: Set<Action>) -> TableWrites {
+  /// What a key's actions write to the rows that refer.
+  private struct Effect {
+    let key: Int
     var writes = TableWrites()
+    /// Of the columns it sets, those that it may give a value: it empties the others.
+    var given: Set<FoldedName> = []
+  }
+
+  private func effect(of actions: Set<Action>, at key: Int) -> Effect {
+    var effect = Effect(key: key)
     for action in actions {
       switch action.name {
-      case "CASCADE" where !action.isOnUpdate: writes.deletes = true
-      case "CASCADE", "SET NULL", "SET DEFAULT":
-        for column in child.columns { writes.noteUpdate(of: column, isOfAction: true) }
+      case "CASCADE" where !action.isOnUpdate: effect.writes.deletes = true
+      case "CASCADE":
+        effect.writes.columns.formUnion(child.columns)
+        effect.given.formUnion(child.columns)
+      case "SET DEFAULT":
+        effect.writes.columns.formUnion(child.columns)
+        effect.given.formUnion(child.columns.filter { !child.found.withNullDefault.contains($0) })
+      case "SET NULL": effect.writes.columns.formUnion(child.columns)
       default: break
       }
     }
-    return writes
+    return effect
   }
 
-  /// The part of `written` that triggers write, with what foreign keys' actions do for it.
-  private static func startedByTriggers(
-    _ written: Writes, among keys: [DeclaredKey]
-  ) -> [FoldedName: TableWrites] {
-    var started = written.ofTriggers
-    guard !started.isEmpty else { return started }
-    let toParent = Dictionary(grouping: keys, by: \.parent.table)
-    var changed = Array(started.keys)
-    while let parent = changed.popLast() {
-      for key in toParent[parent] ?? [] {
-        var writes = started[key.child.table] ?? TableWrites()
-        writes.note(key.effect(of: key.actions(on: started[parent], counting: written.looks)))
-        if writes != started[key.child.table] ?? TableWrites() {
-          started[key.child.table] = writes
-          changed.append(key.child.table)
+  /// What the statement, its triggers and the keys' actions do to the rows that keys refer to, and from.
+  private struct Changes {
+    let keys: [DeclaredKey]
+    let written: Writes
+    let actions: [Set<Action>]
+    /// Of the keys with an action, by the table that it writes to.
+    private var effects: [FoldedName: [Effect]] = [:]
+    /// The answers of `isChangedByOneAlone`, so that each key is asked for once, however many follow from it.
+    private var byOneAlone: [Int: Bool] = [:]
+
+    init(of keys: [DeclaredKey], by written: Writes) {
+      self.keys = keys
+      self.written = written
+      actions = keys.map { $0.actions(on: written[$0.parent.table], counting: written.looks) }
+      for (n, key) in keys.enumerated() where !actions[n].isEmpty {
+        effects[key.child.table, default: []].append(key.effect(of: actions[n], at: n))
+      }
+    }
+
+    func effects(on table: FoldedName, butOf key: Int) -> [Effect] {
+      (effects[table] ?? []).filter { $0.key != key }
+    }
+
+    /// What starts an action of the key: the writes of the statement and of each trigger, and the effects of the keys.
+    private func causes(of this: Int) -> (named: [TableWrites], effects: [Effect]) {
+      func starts(_ writes: TableWrites) -> Bool {
+        !keys[this].actions(on: writes, counting: written.looks).isEmpty
+      }
+      let table = keys[this].parent.table
+      return (
+        written.byStatementAndTriggers(to: table).filter(starts),
+        (effects[table] ?? []).filter { starts($0.writes) }
+      )
+    }
+
+    /// Whether the rows that the key refers to only go, or have a column that it refers to emptied.
+    func onlyGoes(whatIsReferredToBy this: Int) -> Bool {
+      let parent = keys[this].parent
+      let (named, effects) = causes(of: this)
+      return !named.contains(where: parent.isSet)
+        // a column computed from one that is emptied may hold a value
+        && !effects.contains {
+          parent.isGenerated && parent.isSet(by: $0.writes)
+            || !$0.given.isDisjoint(with: parent.columns)
         }
-      }
     }
-    return started
+
+    /// Whether what the key refers to is changed by one alone, which never starts again before it has ended: the statement,
+    /// a trigger, as SQLite starts none inside itself, or the action of a key of which the same holds.
+    mutating func isChangedByOneAlone(whatIsReferredToBy this: Int) -> Bool {
+      if let known = byOneAlone[this] { return known }
+      // the answer for a key met again on the way from itself, whose action then starts inside itself
+      byOneAlone[this] = false
+      let (named, effects) = causes(of: this)
+      guard named.count + effects.count == 1 else { return false }
+      let isAlone =
+        effects.isEmpty || isChangedByOneAlone(whatIsReferredToBy: effects[0].key)
+      byOneAlone[this] = isAlone
+      return isAlone
+    }
   }
 
-  /// Whether the key can refuse where its own `actions` run. `started` is what triggers write, or start; `onParent` what
-  /// each key's actions write to the table referred to, and `onChild` what each other key's write to the one that refers.
-  private func isLeftBroken(
-    by actions: Set<Action>, on written: Writes, started: [FoldedName: TableWrites],
-    onParent: [TableWrites], onChild: [TableWrites], in schema: SchemaObjects
+  /// Whether its actions surely leave no row that refers to what is there no more. What this does not show is taken for
+  /// broken: a schema nobody thought of costs a key too many, and never leaves out the one that refused.
+  ///
+  /// SQLite runs an action right after each change of a row referred to: it looks up the rows that refer to what was there,
+  /// then writes one after the other. So it is enough that what it writes breaks nothing, that it writes every row it looked
+  /// up, that nothing puts back what it took away, and that what it writes a reference to is there still.
+  private static func isMended(
+    _ this: Int, among changes: inout Changes, in schema: SchemaObjects
   ) -> Bool {
-    guard !actions.isEmpty else { return false }
-    let looks = written.looks
-    // a trigger of the rows that refer can stop the action's write: RAISE(IGNORE)
-    if schema.ignoring.contains(child.table) { return true }
-    // what they refer to can change a second time: the action of the first change then goes by what is there no more
-    let named = written.byWriter(to: parent.table).filter { $0.key != .action }.map(\.value)
-    let changing = (named + onParent).filter { !self.actions(on: $0, counting: looks).isEmpty }
-    // a row goes once, and only a trigger brings another that this key refers to; its columns can be set again without one
-    if !self.actions(on: started[parent.table], counting: looks).isEmpty
-      ? changing.count > 1 : changing.count(where: { parent.isSet(by: $0) }) > 1
-    {
-      return true
-    }
-    if let writes = started[child.table] {
-      // or move them out of the action's way
-      if writes.setsRowid
-        || child.found.primaryKey.contains(where: { name in
-          let column = FoldedName(name)
-          return writes.columns[column] == true
-            || writes.columns[column] != nil && onChild.contains { $0.columns[column] != nil }
-        })
-      {
-        return true
-      }
-      // or, by an UPDATE that replaces a row in its way, write its own row whole after that, over what the action set in it
-      if writes.replaces, writes.columns.values.contains(true) { return true }
-    }
-    return actions.contains { action in
+    let key = changes.keys[this]
+    let child = key.child
+    let writes = changes.written.byStatementAndTriggers(to: child.table)
+    // What an action writes refers to nothing, as it holds a NULL, or to the row that was changed. RESTRICT and NO ACTION
+    // write nothing.
+    let writesWhatHolds = changes.actions[this].allSatisfy { action in
       switch action.name {
-      case "SET NULL": false
-      // a key with a NULL in it refers to nothing
-      case "SET DEFAULT": child.found.withNullDefault.isDisjoint(with: child.columns)
+      case "SET NULL": true
+      case "SET DEFAULT": !child.found.withNullDefault.isDisjoint(with: child.columns)
       case "CASCADE":
         // a column of another type may keep another value than its parent has
-        action.isOnUpdate
-          && child.columns.map { child.found.types[$0] }
-            != parent.columns.map { parent.found.types[$0] }
-      default: true
+        !action.isOnUpdate
+          || child.columns.map { child.found.types[$0] }
+            == key.parent.columns.map { key.parent.found.types[$0] }
+      default: false
       }
     }
+    // It passes over a row that it looked up in two cases alone: a trigger of the row's table says RAISE(IGNORE), or the
+    // row is no longer at its rowid or PRIMARY KEY. A row that the action itself moves is written by then.
+    let primaryKey = Set(child.found.primaryKey.map { FoldedName($0) })
+    let writesEachRow =
+      !schema.ignoring.contains(child.table)
+      && !writes.contains { $0.setsRowid || !$0.columns.isDisjoint(with: primaryKey) }
+      && !changes.effects(on: child.table, butOf: this).contains {
+        !$0.given.isDisjoint(with: primaryKey)
+      }
+    // An UPDATE writes its row whole, so it can put back what the action took away. SQLite reads the row again after the
+    // BEFORE triggers, and between that and the write only the deletion of a row that it replaces starts anything.
+    let isNotPutBack = !writes.contains { $0.replaces && !$0.columns.isEmpty }
+    // Where what is referred to only goes, each value that goes has its own action look up every row that refers to it, and
+    // no action writes a reference that a later one could break, whatever comes inside what. Else an action writes the new
+    // value, which must not change again before the last row has it: so the one that changed it has to wait for the action,
+    // and no other may change it.
+    let isNotOvertaken =
+      changes.onlyGoes(whatIsReferredToBy: this)
+      || changes.isChangedByOneAlone(whatIsReferredToBy: this)
+    return writesWhatHolds && writesEachRow && isNotPutBack && isNotOvertaken
+  }
+
+  /// Whether a row can be made to refer to another by what is written to the table that refers, but by the key's own
+  /// actions.
+  private static func isGivenAValue(_ this: Int, among changes: Changes) -> Bool {
+    let child = changes.keys[this].child
+    return changes.written.byStatementAndTriggers(to: child.table).contains {
+      $0.inserts || child.isSet(by: $0)
+    }
+      || changes.effects(on: child.table, butOf: this).contains {
+        !$0.given.isDisjoint(with: child.columns)
+          // a column computed from one that is emptied may hold a value
+          || child.isGenerated && !$0.writes.columns.isSubset(of: child.columns)
+      }
   }
 
   /// Those of `keys` that a statement can break by what it writes to each table, by the schema alone. A key too many
@@ -286,47 +338,10 @@ private struct DeclaredKey {
   static func breakable(
     among keys: [DeclaredKey], by written: Writes, in schema: SchemaObjects
   ) -> [DeclaredKey] {
-    let actions = keys.map { $0.actions(on: written[$0.parent.table], counting: written.looks) }
-    let started = startedByTriggers(written, among: keys)
-    var effects: [FoldedName: [(key: Int, writes: TableWrites)]] = [:]
-    // which keys' actions can have set a column that no statement or trigger set: SQLite does not say
-    var makers: [FoldedName: [FoldedName: [Int]]] = [:]
-    for (n, key) in keys.enumerated() where !actions[n].isEmpty {
-      effects[key.child.table, default: []].append((n, key.effect(of: actions[n])))
-      for column in key.child.columns {
-        makers[key.child.table, default: [:]][column, default: []].append(n)
-      }
-    }
+    var changes = Changes(of: keys, by: written)
     return keys.indices.filter { this in
-      let key = keys[this]
-      if key.isLeftBroken(
-        by: actions[this], on: written, started: started,
-        onParent: (effects[key.parent.table] ?? []).map(\.writes),
-        onChild: (effects[key.child.table] ?? []).filter { $0.key != this }.map(\.writes),
-        in: schema)
-      {
-        return true
-      }
-      guard let writes = written[key.child.table] else { return false }
-      if writes.inserts { return true }
-      return writes.columns.contains { column, isOfStatementOrTrigger in
-        let isHeld = key.child.columns.contains(column)
-        guard isHeld || key.child.isGenerated else { return false }
-        if isOfStatementOrTrigger { return true }
-        return makers[key.child.table, default: [:]][column, default: []].contains { maker in
-          maker != this
-            && actions[maker].contains { action in
-              switch action.name {
-              case "CASCADE": action.isOnUpdate
-              // empties a column this key holds, but one computed from it may then hold a value
-              case "SET NULL": !isHeld
-              case "SET DEFAULT":
-                !isHeld || !keys[maker].child.found.withNullDefault.contains(column)
-              default: false
-              }
-            }
-        }
-      }
+      isGivenAValue(this, among: changes)
+        || !changes.actions[this].isEmpty && !isMended(this, among: &changes, in: schema)
     }.map { keys[$0] }
   }
 }
