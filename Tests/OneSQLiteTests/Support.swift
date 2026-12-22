@@ -43,9 +43,9 @@ func otherConnection(
 }
 
 /// TestSupport's `freshDatabase(_:)` with the two settings that only the package's internal init takes.
-func freshDatabase(_ folder: URL, readers: Int, busyTimeout: Duration = .seconds(10)) async throws
-  -> SQLiteDatabase
-{
+func freshDatabase(
+  _ folder: URL, readers: Int, busyTimeout: Duration = .seconds(SQLiteDatabase.busyTimeoutSeconds)
+) async throws -> SQLiteDatabase {
   let db = try SQLiteDatabase(
     path: folder.appending(path: "test.db").path, file: .mustBeNew, readers: readers,
     busyTimeout: busyTimeout)

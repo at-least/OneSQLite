@@ -148,22 +148,6 @@ import Testing
     }
   }
 
-  @Test func aValueInATriggersOrAViewsBodyIsRefusedWithItsFix() async throws {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder)
-      let n = 5
-      for sql: SQL in [
-        "CREATE TRIGGER \"g\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\" WHERE \"x\" = \(n); END",
-        "CREATE VIEW \"v\" AS SELECT \"x\" FROM \"t\" WHERE \"x\" = \(n)",
-      ] {
-        let refused = await #expect(throws: SQLiteError.self) {
-          try await db.write { tx in try tx.execute(sql) }
-        }
-        #expect(refused?.description.contains("write an integer there as \\(literal:)") == true)
-      }
-    }
-  }
-
   @Test func aValueInsideQuotesOrInANamesPlaceIsRefusedWithItsFix() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

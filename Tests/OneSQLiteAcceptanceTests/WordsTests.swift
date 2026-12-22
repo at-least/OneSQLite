@@ -179,6 +179,10 @@ private let checkTheStatement =
           "trigger cannot use variables"
         ),
         (
+          "CREATE TRIGGER \"g\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\" WHERE \"x\" = \(limit); END",
+          "trigger cannot use variables"
+        ),
+        (
           "CREATE VIEW \"large\" AS SELECT \"x\" FROM \"t\" WHERE \"x\" > \(limit)",
           "parameters are not allowed in views"
         ),

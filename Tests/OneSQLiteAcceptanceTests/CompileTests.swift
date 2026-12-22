@@ -195,6 +195,11 @@ private final class Anchor {}
         "SQL is a string literal at the call, each value written in it as \\(value)"
       ),
       (
+        "a String given to values",
+        "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in let ns: [Int64] = try tx.values(sql); return ns }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
         "a String given to prepare",
         "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in try tx.prepare(sql) }",
         "SQL is a string literal at the call, each value written in it as \\(value)"
