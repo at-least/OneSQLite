@@ -21,6 +21,6 @@
 
 ## On macOS
 
-The mini's checkout is /Volumes/projects/OneSQLite: `ask-mini OneSQLite "<message>"` reaches its session. It runs
-the same gate (arm64) and builds for iOS:
-`xcodebuild -scheme OneSQLite -destination 'generic/platform=iOS' build`.
+Run from the checkout on boss with `on-mini` (dotfiles bin/on-mini), on what that checkout holds, a change not committed yet
+too: the same gate (arm64), `on-mini onegate test`, and a build for iOS,
+`on-mini xcodebuild -scheme OneSQLite -destination 'generic/platform=iOS' build`.
