@@ -6,11 +6,11 @@ import Testing
 @testable import OneSQLite
 
 @Suite(.timeLimit(.minutes(1))) struct EmptyWriteAheadLogTests {
-  private func busy(_ whatHeldTheLog: String) -> SQLiteError {
+  private func busy(_ whatHeldTheLog: String, after busyTimeout: Duration) -> SQLiteError {
     .busy(
       SQLiteFailure(
         code: SQLITE_BUSY, extendedCode: SQLITE_BUSY, message: whatHeldTheLog, sql: "",
-        step: .emptyWriteAheadLog))
+        step: .emptyWriteAheadLog, busyTimeout: busyTimeout))
   }
 
   /// `textToForget` stands in a row of its table `notes`, and in its log alone.
@@ -42,7 +42,8 @@ import Testing
 
       await #expect(
         throws: busy(
-          "a read under way, of this database or of another connection, or another connection's write held the log for the whole wait of 10 seconds"
+          "a read under way, of this database or of another connection, or another connection's write held the log for the whole wait of 0.05 seconds",
+          after: .milliseconds(50)
         )
       ) { try await db.emptyWriteAheadLog() }
       #expect(try filesHolding(textToForget, in: folder).contains("test.db-wal"))
@@ -69,7 +70,8 @@ import Testing
       #expect(
         refused
           == busy(
-            "a read under way, of this database or of another connection, or another connection's write held the log for the whole wait of 10 seconds"
+            "a read under way, of this database or of another connection, or another connection's write held the log for the whole wait of 0.05 seconds",
+            after: .milliseconds(50)
           ))
       try await db.emptyWriteAheadLog()
       #expect(try filesHolding(textToForget, in: folder) == [])
@@ -110,7 +112,8 @@ import Testing
 
       await #expect(
         throws: busy(
-          "another connection was copying the log into the file, or recovering the log after a crash, which SQLite does not wait for"
+          "another connection was copying the log into the file, or recovering the log after a crash, which SQLite does not wait for",
+          after: .seconds(120)
         )
       ) { try await db.emptyWriteAheadLog() }
 
@@ -211,7 +214,8 @@ import Testing
         running: "PRAGMA locking_mode = EXCLUSIVE; CREATE TABLE \"held\" (\"x\")")
       await #expect(
         throws: busy(
-          "another connection held the whole file locked for the whole wait of 10 seconds")
+          "another connection held the whole file locked for the whole wait of 0.05 seconds",
+          after: .milliseconds(50))
       ) { try await db.emptyWriteAheadLog() }
       unsafe sqlite3_close_v2(other)
       try await db.emptyWriteAheadLog()
@@ -239,7 +243,7 @@ import Testing
 
   @Test func aLogNotEmptiedIsToldWhatItMayHoldAndWhatToDo() {
     #expect(
-      busy("H").description
+      busy("H", after: .seconds(10)).description
         == "the write-ahead log was not emptied (5): H; what writes removed may still be read in the log and in the file, and no committed write is lost: call db.emptyWriteAheadLog() again once that has ended, and give a read that may last as long as that wait a shorter limit with db.read(within:)"
     )
   }

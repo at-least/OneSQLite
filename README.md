@@ -122,8 +122,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted or replaced
   value's bytes overwritten with zeros (`secure_delete`, a full-text index apart; "Remove a text from the file
-  and its log" below says when no file holds them any more), a bounded wait for another connection's lock before
-  `SQLiteError.busy`, whose words say how long. A body cannot change them; it sets only `PRAGMA user_version`.
+  and its log" below says when no file holds them any more). A body cannot change them; it sets only
+  `PRAGMA user_version`.
+- A lock another connection holds is waited for, and then the call throws `SQLiteError.busy`, whose words say how long it
+  waited. The wait is one for every call and is set at the open, `SQLiteDatabase(path:file:busyTimeout:)`: a test of what
+  a program does with `busy` opens its file with a short one, `.milliseconds(50)`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
@@ -152,10 +155,10 @@ try await db.emptyWriteAheadLog()
   its size and its bytes, and `close()` does not say whether it could remove the log, which it cannot while another
   program has the file open.
 - It waits for the reads under way, of every program that has the file open, and for another program's write, as long as
-  any call waits for a lock. Writes wait behind it meanwhile, those of other programs too; reads go on, and one that
-  starts once the log is copied is not waited for. A read that may last as long as that wait is given a shorter limit
-  with `read(within:)`. Another program that is copying the log itself is not waited for: `SQLiteError.busy` comes at
-  once.
+  any call waits for a lock (the `busyTimeout` of the open). Writes wait behind it meanwhile, those of other programs
+  too; reads go on, and one that starts once the log is copied is not waited for. A read that may last as long as that
+  wait is given a shorter limit with `read(within:)`. Another program that is copying the log itself is not waited for:
+  `SQLiteError.busy` comes at once.
 - Call it after each open too: a program that ended between the write and the call left the text in the log.
 - A full-text index keeps a removed word until it is told not to, as said above. Told only later, it still keeps the
   words removed before: `INSERT INTO "notes_fts" ("notes_fts") VALUES ('optimize')` takes them out, and then the log is

@@ -137,7 +137,7 @@ extension TransactionTests {
     }
   }
 
-  /// Ten seconds: the busy timeout is fixed, and only another connection's lock held through it gives `busy`.
+  /// Ten seconds: what an open that names no `busyTimeout` waits, and only a lock held through it gives `busy`.
   @Test func aWriteThatWaitedTenSecondsForAnotherConnectionsLockIsBusyAndToldSo() async throws {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
@@ -162,7 +162,7 @@ extension TransactionTests {
       let words = refused?.description ?? ""
       #expect(
         words
-          == "the write could not start (5): database is locked; another connection, of this process or another, held this file's write lock for the whole wait of 10 seconds: call again, or end that connection's transaction",
+          == "the write could not start (5): database is locked; another connection, of this process or another, held this file's write lock for the whole wait of 10.0 seconds: call again, or end that connection's transaction",
         "a write that waited out the lock says: \(words)")
       #expect(try await rowCountOfT(in: waiting) == 0, "the busy write's row is there")
       await waiting.close()
@@ -170,13 +170,15 @@ extension TransactionTests {
     }
   }
 
-  @Test func aVacuumThatWaitedTenSecondsForAnotherConnectionsLockSaysItWasBusyInVacuum()
+  /// The words name the wait of the open, so one that ignored its `busyTimeout` fails here.
+  @Test func aVacuumThatWaitedItsBusyTimeoutForAnotherConnectionsLockSaysItWasBusyInVacuum()
     async throws
   {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
       let waiting = try SQLiteDatabase(
-        path: folder.appending(path: "test.db").path, file: .madeIfMissing)
+        path: folder.appending(path: "test.db").path, file: .madeIfMissing,
+        busyTimeout: .milliseconds(50))
       let held = Latch()
       let holder = Task {
         try await holding.write { tx in
@@ -191,7 +193,7 @@ extension TransactionTests {
       let words = refused?.description ?? ""
       #expect(
         words
-          == "SQLite is busy (5): database is locked, in vacuum(); another connection held the lock for the whole wait of 10 seconds: call again, or end that connection's transaction",
+          == "SQLite is busy (5): database is locked, in vacuum(); another connection held the lock for the whole wait of 0.05 seconds: call again, or end that connection's transaction",
         "a vacuum that waited out the lock says: \(words)")
       await waiting.close()
       await holding.close()

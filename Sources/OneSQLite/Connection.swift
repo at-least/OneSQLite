@@ -553,7 +553,7 @@ final class ReadLimit: Sendable {
     func own(_ cause: SQLiteFailure) -> SQLiteFailure {
       SQLiteFailure(
         code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: sql,
-        step: step)
+        step: step, busyTimeout: cause.busyTimeout)
     }
     return switch error {
     case .busy(let cause): .busy(own(cause))
@@ -612,9 +612,10 @@ final class ReadLimit: Sendable {
   func emptyWriteAheadLog() throws(SQLiteError) {
     func notEmptied(_ code: Int32, _ message: String) -> SQLiteFailure {
       SQLiteFailure(
-        code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog)
+        code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog,
+        busyTimeout: code & 0xff == SQLITE_BUSY ? busyWait.timeout : nil)
     }
-    let wait = "for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds"
+    let wait = "for the whole wait of \(busyWait.timeout)"
     do throws(SQLiteError) {
       // SQLite opens the log of a file just made, or just put in WAL, at its first transaction: where that one fails
       // inside the checkpoint below, SQLite copies nothing and answers SQLITE_OK
@@ -936,7 +937,8 @@ final class ReadLimit: Sendable {
     let extended = unsafe sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(
       code: extended & 0xff, extendedCode: extended,
-      message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement)
+      message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement,
+      busyTimeout: code & 0xff == SQLITE_BUSY ? busyWait.timeout : nil)
     switch code & 0xff {
     case SQLITE_BUSY: return .busy(failure)
     case SQLITE_CONSTRAINT: return .constraint(failure)

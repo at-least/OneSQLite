@@ -41,6 +41,24 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Empty for every step but `statement`: the package's own statements are not the caller's.
   public let sql: String
   public let step: SQLiteStep
+  /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with; nil in any other failure.
+  public let busyTimeout: Duration?
+
+  init(
+    code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
+    busyTimeout: Duration? = nil
+  ) {
+    self.code = code
+    self.extendedCode = extendedCode
+    self.message = message
+    self.sql = sql
+    self.step = step
+    self.busyTimeout = busyTimeout
+  }
+
+  fileprivate var wholeWait: String {
+    busyTimeout.map { "the whole wait of \($0)" } ?? "its whole wait"
+  }
 
   /// The file is of another kind, or empty (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or
   /// inside `failed` where the file was overwritten since.
@@ -113,11 +131,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .busy(let failure):
       switch failure.step {
       case .beginWrite:
-        "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+        "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for \(failure.wholeWait): call again, or end that connection's transaction"
       case .emptyWriteAheadLog:
         "the write-ahead log was not emptied (\(failure.extendedCode)): \(failure.message); what writes removed may still be read in the log and in the file, and no committed write is lost: call db.emptyWriteAheadLog() again once that has ended, and give a read that may last as long as that wait a shorter limit with db.read(within:)"
       default:
-        "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+        "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for \(failure.wholeWait): call again, or end that connection's transaction"
       }
     case .constraint(let failure):
       failure.step == .commit
@@ -217,7 +235,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.code == SQLITE_BUSY {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: end the program that has the file open, or open again"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock for \(failure.wholeWait): end the program that has the file open, or open again"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }

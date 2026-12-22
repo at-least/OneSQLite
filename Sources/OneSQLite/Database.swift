@@ -15,13 +15,15 @@ public final class SQLiteDatabase: Sendable {
 
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty.
-  public convenience init(path: String, file: SQLiteFile) throws(SQLiteError) {
-    try self.init(
-      path: path, file: file, readers: 4, busyTimeout: .seconds(Self.busyTimeoutSeconds))
+  ///
+  /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds before
+  /// `SQLiteError.busy`, whose words name it; zero or less waits for none. For `emptyWriteAheadLog()` a read of this
+  /// database holds one too.
+  public convenience init(
+    path: String, file: SQLiteFile, busyTimeout: Duration = .seconds(10)
+  ) throws(SQLiteError) {
+    try self.init(path: path, file: file, readers: 4, busyTimeout: busyTimeout)
   }
-
-  /// How long a statement waits for another connection's lock before `SQLiteError.busy`, whose words name it.
-  static let busyTimeoutSeconds = 10
 
   init(path: String, file: SQLiteFile, readers readerCount: Int, busyTimeout: Duration)
     throws(SQLiteError)
@@ -110,8 +112,8 @@ public final class SQLiteDatabase: Sendable {
   /// that is done and synced, and throws where it is not.
   ///
   /// It waits for the reads under way, and the writes called after it wait behind it, those of other connections too;
-  /// reads go on. A read, or another connection's write, that lasts past the wait every lock has ends it with
-  /// `SQLiteError.busy`: call again. Cancelled before it starts, it throws `CancellationError` and empties nothing.
+  /// reads go on. A read, or another connection's write, that lasts past the `busyTimeout` of the open ends it
+  /// with `SQLiteError.busy`: call again. Cancelled before it starts, it throws `CancellationError` and empties nothing.
   public func emptyWriteAheadLog() async throws {
     try await writer.perform { connection in try connection.emptyWriteAheadLog() }
   }
