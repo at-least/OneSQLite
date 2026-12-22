@@ -53,10 +53,19 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// - a key with a generated column, for an UPDATE of any column of its table;
   /// - a key to a table whose rows a REPLACE may delete, where the word stands in the statement, in a trigger of a table
   ///   written or in the table's own text, though it is a name or a value there or belongs to another write;
-  /// - a key whose action mends the rows that refer, where a trigger of their table holds the word IGNORE, where their
-  ///   table has a trigger and some trigger writes to the table referred to, where its CASCADE sets a column declared with
-  ///   another type than the parent's, or where it sets rows of the very table the statement updates, as that of a table to
-  ///   itself does.
+  /// - where a table has an INTEGER PRIMARY KEY and a column named ROWID, in capitals, the keys of both and to both, for an
+  ///   UPDATE that sets that column, or the rowid by its name oid or _rowid_: SQLite has one word for the two;
+  /// - a key whose action mends the rows that refer, where
+  ///   - a trigger of their table holds the word IGNORE,
+  ///   - a trigger, or an action that its write starts, deletes rows of the table referred to or sets the columns referred
+  ///     to, and the statement, another trigger or an action does too,
+  ///   - two of the statement, its triggers and the keys' actions each set columns referred to,
+  ///   - a trigger, or another key's action that a trigger's write starts, sets the PRIMARY KEY of the rows that refer, or a
+  ///     trigger their rowid,
+  ///   - a trigger updates their table and a REPLACE may delete rows of it, by the word as above,
+  ///   - its CASCADE sets a column declared with another type than the parent's, or both are ANY and one table alone is
+  ///     STRICT, or
+  ///   - it sets rows of the very table the statement updates, as that of a table to itself does.
   ///
   /// Empty for any other failure, where the schema shows none, and where they could not be told, which the error's words
   /// then say with why.
