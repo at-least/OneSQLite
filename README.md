@@ -102,23 +102,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file of another kind or an empty one, found by the open unless it was overwritten since) and `isCorrupt` (damaged,
   found by the first statement that meets it).
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
-  those that the statement can break by the schema, its triggers' and its cascades' writes included: often one. Where
-  the schema leaves a doubt a key is named, so one that cannot be the one may stand among them: every key of a table
-  that the statement inserts into, also where it leaves the key's column out; a `DEFERRABLE INITIALLY DEFERRED` key,
-  which only a commit is refused for unless its action is `RESTRICT`; a key with a generated column, for an `UPDATE`
-  of any column of its table; a key to a table whose rows a `REPLACE` may delete, where that word stands in the
-  statement, in a trigger of a table written or in the table's own text, though as a name or a value, or for another
-  write; where a table has an `INTEGER PRIMARY KEY` and a column named `ROWID`, in capitals, the keys of both and to
-  both, for an `UPDATE` that sets that column, or the rowid by its name `oid` or `_rowid_`; and a key whose action
-  mends the rows that refer, where a trigger of their table holds the word `IGNORE`, where a trigger, or an action
-  that its write starts, deletes rows of the table referred to or sets the columns referred to, and the statement,
-  another trigger or an action does so too, where two of the statement, its triggers and the keys' actions each set
-  columns referred to, where a trigger, or another key's action that a trigger's write starts, sets the `PRIMARY KEY`
-  of the rows that refer, or a trigger their rowid, where a trigger updates their table and a `REPLACE` may delete
-  rows of it, where its `CASCADE` sets a column declared with another type than the parent's, or both are `ANY` and
-  one table alone is `STRICT`, or where it sets rows of the very table the statement updates, as that of a table to
-  itself does. Which row it was is told only by `writeWithoutForeignKeys`, and by `PRAGMA foreign_key_check` read at
-  the end of a body whose key is `DEFERRABLE INITIALLY DEFERRED`: a row refused at once is there no more.
+  those that can have, by the schema: the one that refused is always among them, and often it is the only one. One that
+  cannot be it for the rows there are may stand among them; the documentation of `foreignKeys` says of which kinds. Which
+  row it was is told only by `writeWithoutForeignKeys`, and by `PRAGMA foreign_key_check` read at the end of a body whose
+  key is `DEFERRABLE INITIALLY DEFERRED`: a row refused at once is there no more.
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`
