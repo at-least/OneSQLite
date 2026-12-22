@@ -457,7 +457,11 @@ final class ReadLimit: Sendable {
     // what follows a value is the last piece's, and a `;` follows every value of the one statement
     let last = Array(pieces[pieces.count - 1].utf8)
     let lastPieceEnd = end - (utf8.count - last.count)
-    precondition(lastPieceEnd >= 0, "the statement of \(sql) ends before its last value")
+    guard lastPieceEnd >= 0 else {
+      fatalError(
+        "a fault of OneSQLite: tx.insert found the end that SQLite gives `\(sql)` before its last interpolated value, where a value past the end is refused earlier; look at Connection.insertion(of:pieces:)"
+      )
+    }
     var made = pieces
     made[made.count - 1] =
       String(decoding: last.prefix(lastPieceEnd), as: UTF8.self)
@@ -579,7 +583,11 @@ final class ReadLimit: Sendable {
     var pages: Int64 = 0
     var highest: Int64 = 0
     let code = unsafe sqlite3_db_status64(handle, SQLITE_DBSTATUS_CACHE_WRITE, &pages, &highest, 0)
-    precondition(code == SQLITE_OK, "SQLite has no count of the pages written (\(code))")
+    guard code == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite answered db.pagesWritten() with code \(code) and no count, wanted SQLITE_OK (0); look at whether the SQLite carried still has SQLITE_DBSTATUS_CACHE_WRITE"
+      )
+    }
     return pages
   }
 
@@ -650,7 +658,11 @@ final class ReadLimit: Sendable {
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_JOURNAL_POINTER, &log)
     guard code == SQLITE_OK, let log = unsafe log,
       let sync = unsafe log.pointee.pMethods?.pointee.xSync
-    else { preconditionFailure("SQLite gave no open file for its log (\(code))") }
+    else {
+      fatalError(
+        "a fault of OneSQLite: db.emptyWriteAheadLog() cut the write-ahead log, and SQLite then gave no open file of it to sync (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_JOURNAL_POINTER"
+      )
+    }
     // the kind of sync a commit has
     return unsafe sync(log, SQLITE_SYNC_NORMAL)
   }
@@ -678,9 +690,17 @@ final class ReadLimit: Sendable {
       let code = statement.step()
       // a PRAGMA that answers nothing is the package's mistake, not SQLite's failure
       guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
-      guard code == SQLITE_ROW else { preconditionFailure("\(sql) gave no answer") }
+      guard code == SQLITE_ROW else {
+        fatalError(
+          "a fault of OneSQLite: its own statement `\(sql)` ended with no row, wanted one; look at what the SQLite carried answers to it"
+        )
+      }
       return try (0..<statement.columnCount).map { column throws(SQLiteError) in
-        precondition(!statement.isNull(at: column), "\(sql) answered NULL")
+        guard !statement.isNull(at: column) else {
+          fatalError(
+            "a fault of OneSQLite: its own statement `\(sql)` answered NULL in column \(column), wanted a value; look at what the SQLite carried answers to it"
+          )
+        }
         guard let text = statement.text(at: column) else {
           throw failure(SQLITE_NOMEM, for: sql)
         }
@@ -693,8 +713,12 @@ final class ReadLimit: Sendable {
     guard isInTransaction else { return }
     // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
     var refusal = ""
-    do { try runOwn("ROLLBACK") } catch { refusal = ": \(error)" }
-    precondition(!isInTransaction, "SQLite kept a transaction open after ROLLBACK\(refusal)")
+    do { try runOwn("ROLLBACK") } catch { refusal = ", which failed: \(error)" }
+    guard !isInTransaction else {
+      fatalError(
+        "SQLite kept a transaction open after OneSQLite's ROLLBACK\(refusal.isEmpty ? ", which it answered with no error" : refusal): stopped here, as the next call on this connection would run inside that transaction; nothing of it is committed"
+      )
+    }
   }
 
   /// Crashes where SQLite does not turn enforcement back on: the connection would take every later broken reference
@@ -705,9 +729,15 @@ final class ReadLimit: Sendable {
       try runOwn("PRAGMA foreign_keys = ON")
       state = try answerOfOwn("PRAGMA foreign_keys")[0]
     } catch {
-      preconditionFailure("foreign keys could not be turned back on: \(error)")
+      fatalError(
+        "SQLite did not turn foreign keys back on after db.writeWithoutForeignKeys: \(error): stopped here, as every later write would take a broken reference in silence; the write itself has ended, committed or rolled back whole"
+      )
     }
-    precondition(state == "1", "SQLite left foreign keys off")
+    guard state == "1" else {
+      fatalError(
+        "SQLite left foreign keys off after db.writeWithoutForeignKeys: PRAGMA foreign_keys answers \(state) after it was set ON, wanted 1: stopped here, as every later write would take a broken reference in silence; the write itself has ended, committed or rolled back whole"
+      )
+    }
   }
 
   func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {

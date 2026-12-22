@@ -39,7 +39,9 @@ final class Lane: Sendable {
     for (i, connection) in connections.enumerated() {
       let thread = Thread { [self] in
         guard let connection = connection.take() else {
-          preconditionFailure("a connection is handed to one thread alone, once")
+          fatalError(
+            "a fault of OneSQLite: thread \(i) of its \(name)s found its connection taken already, wanted it for itself alone; look at who else calls take() on the Handover given to Lane.init"
+          )
         }
         serve(connection)
       }
@@ -169,7 +171,10 @@ private final class Job<T: Sendable>: Sendable {
       case .refusedEarly(let error):
         state = .finished
         return error
-      case .queued, .running, .finished: preconditionFailure("a job is armed once")
+      case .queued, .running, .finished:
+        fatalError(
+          "a fault of OneSQLite: a call of the database was queued a second time (its Job is \(state)), wanted once; look at Lane.perform, which alone calls arm"
+        )
       }
     }
     if let refusal { continuation.resume(throwing: refusal) }
@@ -201,7 +206,11 @@ private final class Job<T: Sendable>: Sendable {
     }
     guard let continuation else { return }
     let result = Result<T, any Error> {
-      guard let work else { preconditionFailure("a queued job holds its work") }
+      guard let work else {
+        fatalError(
+          "a fault of OneSQLite: a queued call of the database had no body to run; look at Job.run, which takes the body with the continuation"
+        )
+      }
       return try work(connection)
     }
     work = nil

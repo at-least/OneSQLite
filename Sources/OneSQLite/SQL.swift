@@ -10,8 +10,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   let pieces: [String]
 
   init(pieces: [String], binds: [(any SQLiteConvertible)?]) {
-    precondition(
-      pieces.count == binds.count + 1, "a statement has one piece more than it has values")
+    guard pieces.count == binds.count + 1 else {
+      fatalError(
+        "a fault of OneSQLite: a SQL value was made of \(pieces.count) pieces of text and \(binds.count) values, wanted one piece more than values; look at the code that called SQL.init(pieces:binds:): \(pieces)"
+      )
+    }
     self.pieces = pieces
     self.binds = binds
     text = Self.text(of: pieces)
