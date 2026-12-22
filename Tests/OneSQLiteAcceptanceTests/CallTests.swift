@@ -402,7 +402,7 @@ extension StatementTests {
       let words = setting?.description ?? ""
       #expect(
         words.hasPrefix(
-          "this statement would change a setting the package fixes, or keep data outside the file: `PRAGMA defer_foreign_keys = ON`; a body sets only PRAGMA user_version, "
+          "this statement would change a setting the package fixes, copy the write-ahead log, or keep data outside the file: `PRAGMA defer_foreign_keys = ON`; a body sets only PRAGMA user_version, "
         ), "a refused setting says: \(words)")
     }
   }

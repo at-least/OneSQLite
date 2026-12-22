@@ -134,7 +134,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .transactionControl(let sql):
       "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); the transaction ends with the body, and a throw rolls it back"
     case .connectionSetting(let sql):
-      "this statement would change a setting the package fixes, or keep data outside the file: \(quoted(sql)); a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
+      "this statement would change a setting the package fixes, copy the write-ahead log, or keep data outside the file: \(quoted(sql)); a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
     case .notANumber(let sql, let valueNumber):

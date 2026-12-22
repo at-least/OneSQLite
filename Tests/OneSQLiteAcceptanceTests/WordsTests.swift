@@ -15,7 +15,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .connectionSetting(sql: "S"),
-    "this statement would change a setting the package fixes, or keep data outside the file: `S`; a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
+    "this statement would change a setting the package fixes, copy the write-ahead log, or keep data outside the file: `S`; a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys; to empty the write-ahead log, call db.emptyWriteAheadLog() outside any body"
   ),
   (
     .nulInSQL(sql: "S"),
