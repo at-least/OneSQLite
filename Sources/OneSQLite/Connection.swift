@@ -424,43 +424,49 @@ final class ReadLimit: Sendable {
   private var timedOutError: SQLiteError?
 
   private static func refusedToOpen(
-    _ path: String, code: Int32 = SQLITE_MISUSE, saying words: String
+    _ path: String, code: Int32 = SQLITE_MISUSE, saying words: String, busyTimeout: Duration
   ) -> SQLiteError {
     .cannotOpen(
       path: path,
-      SQLiteFailure(code: code, extendedCode: code, message: words, sql: "", step: .openCheck))
+      SQLiteFailure(
+        code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
+        busyTimeout: busyTimeout))
   }
 
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    try Self.refuseNonFilePath(path)
+    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
     // never removed where the open then fails: another process may have opened it and written by then
-    if file == .mustBeNew { try Self.makeFile(at: path) }
+    if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
   }
 
   convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
-    try Self.refuseNonFilePath(path)
+    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
     try self.init(path: path, writer: false, file: .mustExist, busyTimeout: busyTimeout)
   }
 
-  private static func refuseNonFilePath(_ path: String) throws(SQLiteError) {
+  private static func refuseNonFilePath(_ path: String, busyTimeout: Duration)
+    throws(SQLiteError)
+  {
     // `:memory:` and the empty path would give each connection a database of its own
     guard !path.isEmpty, path != ":memory:" else {
       throw Self.refusedToOpen(
-        path, saying: "the path names no file: give the path of a file on disk")
+        path, saying: "the path names no file: give the path of a file on disk",
+        busyTimeout: busyTimeout)
     }
     // C would end the path at a NUL, and open the file named by what stands before it
     guard !path.utf8.contains(0) else {
       throw Self.refusedToOpen(
-        path, saying: "the path holds a NUL character: give the path of a file on disk")
+        path, saying: "the path holds a NUL character: give the path of a file on disk",
+        busyTimeout: busyTimeout)
     }
   }
 
   /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
   /// permissions SQLite gives a file it makes.
-  private static func makeFile(at path: String) throws(SQLiteError) {
+  private static func makeFile(at path: String, busyTimeout: Duration) throws(SQLiteError) {
     let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
     let reason = errno
     guard made >= 0 else {
@@ -469,7 +475,8 @@ final class ReadLimit: Sendable {
         path: path,
         SQLiteFailure(
           code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
-          message: unsafe String(cString: strerror(reason)), sql: "", step: .open))
+          message: unsafe String(cString: strerror(reason)), sql: "", step: .open,
+          busyTimeout: busyTimeout))
     }
     _ = Foundation.close(made)
   }
@@ -485,8 +492,8 @@ final class ReadLimit: Sendable {
       path, code: SQLITE_NOTADB,
       saying: isEmpty
         ? "the file is empty, so no database, and .mustExist makes none: give the path the database is at, or open it as .madeIfMissing to make one there"
-        : "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there"
-    )
+        : "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
+      busyTimeout: busyWait.timeout)
   }
 
   private init(path: String, writer: Bool, file: SQLiteFile, busyTimeout: Duration)
@@ -509,7 +516,7 @@ final class ReadLimit: Sendable {
         path: path,
         SQLiteFailure(
           code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
-          busyTimeout: code & 0xff == SQLITE_BUSY ? busyTimeout : nil))
+          busyTimeout: busyTimeout))
     }
     unsafe handle = unsafe opened
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
@@ -524,14 +531,15 @@ final class ReadLimit: Sendable {
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
         guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
           throw Self.refusedToOpen(
-            path, saying: "this process may read the file but not write it: make the file writable")
+            path, saying: "this process may read the file but not write it: make the file writable",
+            busyTimeout: busyTimeout)
         }
         guard mode == "wal" else {
           throw Self.refusedToOpen(
             path,
             saying:
-              "the file stays in journal mode \(mode) after asking for WAL: give a writable file on a local disk"
-          )
+              "the file stays in journal mode \(mode) after asking for WAL: give a writable file on a local disk",
+            busyTimeout: busyTimeout)
         }
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
@@ -736,16 +744,10 @@ final class ReadLimit: Sendable {
   private static func naming(_ step: SQLiteStep, sql: String = "", in error: SQLiteError)
     -> SQLiteError
   {
-    func own(_ cause: SQLiteFailure) -> SQLiteFailure {
-      SQLiteFailure(
-        code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: sql,
-        step: step, busyTimeout: cause.busyTimeout, foreignKeys: cause.foreignKeys,
-        foreignKeysUnread: cause.foreignKeysUnread)
-    }
-    return switch error {
-    case .busy(let cause): .busy(own(cause))
-    case .constraint(let cause): .constraint(own(cause))
-    case .failed(let cause): .failed(own(cause))
+    switch error {
+    case .busy(let cause): .busy(cause.told(as: step, sql: sql))
+    case .constraint(let cause): .constraint(cause.told(as: step, sql: sql))
+    case .failed(let cause): .failed(cause.told(as: step, sql: sql))
     default: error
     }
   }
@@ -800,7 +802,7 @@ final class ReadLimit: Sendable {
     func notEmptied(_ code: Int32, _ message: String) -> SQLiteFailure {
       SQLiteFailure(
         code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog,
-        busyTimeout: code & 0xff == SQLITE_BUSY ? busyWait.timeout : nil)
+        busyTimeout: busyWait.timeout)
     }
     let wait = "for the whole wait of \(busyWait.timeout)"
     do throws(SQLiteError) {
@@ -1146,7 +1148,13 @@ final class ReadLimit: Sendable {
       return .constraint(cause.naming(try foreignKeys(breakableBy: sql)))
     } catch {
       // the caller is told why its statement was refused, and beside it that the keys could not be read
-      return .constraint(cause.namingNoForeignKey(because: error))
+      let reason =
+        switch error {
+        case .busy(let cause), .constraint(let cause), .failed(let cause):
+          "\(cause.message) (\(cause.extendedCode))"
+        default: error.description
+        }
+      return .constraint(cause.namingNoForeignKey(because: reason))
     }
   }
 
@@ -1276,15 +1284,19 @@ final class ReadLimit: Sendable {
 
   private func failure(_ code: Int32, for sql: String) -> SQLiteError {
     if code & 0xff == SQLITE_INTERRUPT, let limit { return stop(limit, at: sql) }
-    let extended = unsafe sqlite3_extended_errcode(handle)
-    let failure = SQLiteFailure(
-      code: extended & 0xff, extendedCode: extended,
-      message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement,
-      busyTimeout: code & 0xff == SQLITE_BUSY ? busyWait.timeout : nil)
+    let failure = sqliteFailure(code, for: sql)
     switch code & 0xff {
     case SQLITE_BUSY: return .busy(failure)
     case SQLITE_CONSTRAINT: return .constraint(failure)
     default: return .failed(failure)
     }
+  }
+
+  /// `code` as the call that failed gave it: an extended one, by SQLITE_OPEN_EXRESCODE.
+  private func sqliteFailure(_ code: Int32, for sql: String) -> SQLiteFailure {
+    SQLiteFailure(
+      code: code & 0xff, extendedCode: code,
+      message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement,
+      busyTimeout: busyWait.timeout)
   }
 }

@@ -18,7 +18,7 @@ import Testing
     (26, "something wrote over the file since it was opened: restore it from a copy"),
     (
       15,
-      "another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
+      "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     ),
     (
       10,
@@ -27,13 +27,26 @@ import Testing
   ])
   func aFailureOfTheFileOrTheMemoryIsToldWhatToDoThere(_ code: Int32, _ way: String) {
     let failure = SQLiteFailure(
-      code: code, extendedCode: code, message: "M", sql: "S", step: .statement)
+      code: code, extendedCode: code, message: "M", sql: "S", step: .statement,
+      busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description == "SQLite failed (\(code)): M, for `S`; \(way)")
   }
 
+  /// The package makes none: a caller's own code can, of the failure of an error it caught.
+  @Test func aBusyMadeOfAnotherErrorsFailureSaysThatItHoldsNoWait() {
+    let failure = SQLiteFailure(
+      code: 13, extendedCode: 13, message: "M", sql: "S", step: .statement,
+      busyTimeout: .seconds(10))
+    #expect(
+      SQLiteError.busy(failure).description
+        == "SQLite is busy (13): M, for `S`; another connection held the lock for a wait it does not hold, as its code is 13 and not SQLITE_BUSY (5): call again, or end that connection's transaction"
+    )
+  }
+
   @Test func aFailureOfAVacuumWithNoKnownCauseIsToldToLookAtTheFile() {
-    let failure = SQLiteFailure(code: 1, extendedCode: 1, message: "M", sql: "", step: .vacuum)
+    let failure = SQLiteFailure(
+      code: 1, extendedCode: 1, message: "M", sql: "", step: .vacuum, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description
         == "SQLite failed (1): M, in vacuum(); SQLite's words above are all that is known: check the file and what else has it open against them"
@@ -42,7 +55,8 @@ import Testing
 
   @Test func aFailureToEmptyTheLogIsToldWhatTheFilesStillHold() {
     let failure = SQLiteFailure(
-      code: 10, extendedCode: 1546, message: "disk I/O error", sql: "", step: .emptyWriteAheadLog)
+      code: 10, extendedCode: 1546, message: "disk I/O error", sql: "", step: .emptyWriteAheadLog,
+      busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description
         == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
@@ -50,7 +64,8 @@ import Testing
   }
 
   @Test func aDamagedFileIsToldAsDamagedOnOpeningToo() {
-    let failure = SQLiteFailure(code: 11, extendedCode: 11, message: "M", sql: "", step: .open)
+    let failure = SQLiteFailure(
+      code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.cannotOpen(path: "P", failure).description
         == "SQLite cannot open `P` (11): M; the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
@@ -58,10 +73,11 @@ import Testing
   }
 
   @Test func anIndexOfTheLogThatStaysLockedIsToldAsThatOnOpeningToo() {
-    let failure = SQLiteFailure(code: 15, extendedCode: 15, message: "M", sql: "", step: .open)
+    let failure = SQLiteFailure(
+      code: 15, extendedCode: 15, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.cannotOpen(path: "P", failure).description
-        == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
+        == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     )
   }
 }

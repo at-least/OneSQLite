@@ -60,7 +60,8 @@ import Testing
       pauses == [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100, 100, 100].map { .milliseconds($0) })
   }
 
-  @Test func aTimeoutOfNothingEndsAtTheFirstTry() {
-    #expect(BusyWait.nextPause(afterTries: 0, paused: .zero, timeout: .zero) == nil)
+  @Test(arguments: [Duration.zero, .seconds(-1)])
+  func aTimeoutOfNothingOrLessEndsAtTheFirstTry(_ timeout: Duration) {
+    #expect(BusyWait.nextPause(afterTries: 0, paused: .zero, timeout: timeout) == nil)
   }
 }

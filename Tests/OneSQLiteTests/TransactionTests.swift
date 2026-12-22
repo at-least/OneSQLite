@@ -8,7 +8,8 @@ import Testing
   @Test func aCheckpointThatFailsAfterVacuumSaysTheRebuildWasCommitted() {
     let refused = SQLiteError.failed(
       SQLiteFailure(
-        code: 10, extendedCode: 10, message: "disk I/O error", sql: "", step: .vacuumCheckpoint))
+        code: 10, extendedCode: 10, message: "disk I/O error", sql: "", step: .vacuumCheckpoint,
+        busyTimeout: .seconds(1)))
     #expect(
       refused.description
         == "SQLite failed (10): disk I/O error, in vacuum()'s copy of the rebuilt file from the log, after the rebuild was committed: a later write copies it"

@@ -39,11 +39,11 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let extendedCode: Int32
   public let message: String
   /// Empty for every step but `statement`: the package's own statements are not the caller's.
-  public let sql: String
-  public let step: SQLiteStep
-  /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with, which stands here also for
-  /// the one lock SQLite does not wait for: that of another connection's copy of the log, met by `emptyWriteAheadLog()`.
-  /// Nil in any other failure.
+  public private(set) var sql: String
+  public private(set) var step: SQLiteStep
+  /// Where another connection held a lock (SQLITE_BUSY), the wait of the connection that met it, as its open set it. It
+  /// stands here also for the one lock SQLite does not wait for: that of another connection's copy of the log, met by
+  /// `emptyWriteAheadLog()`. Nil in any other failure.
   public let busyTimeout: Duration?
   /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
   /// cascades' writes included: SQLite does not say which it was. Where the schema leaves a doubt a key is named, so these
@@ -60,28 +60,48 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///
   /// Empty for any other failure, where the schema shows none, and where SQLite could not read the schema again, which the
   /// error's words then say.
-  public let foreignKeys: [SQLiteForeignKey]
+  public private(set) var foreignKeys: [SQLiteForeignKey] = []
   /// Why the schema could not be read for `foreignKeys`, by SQLite's words; nil where it was read or had not to be.
-  let foreignKeysUnread: String?
+  private(set) var foreignKeysUnread: String?
 
+  /// `busyTimeout` is the connection's wait, whatever the code, so that none of the code SQLITE_BUSY is made without it.
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
-    busyTimeout: Duration? = nil, foreignKeys: [SQLiteForeignKey] = [],
-    foreignKeysUnread: String? = nil
+    busyTimeout: Duration
   ) {
     self.code = code
     self.extendedCode = extendedCode
     self.message = message
     self.sql = sql
     self.step = step
-    self.busyTimeout = busyTimeout
-    self.foreignKeys = foreignKeys
-    self.foreignKeysUnread = foreignKeysUnread
+    self.busyTimeout = code == SQLITE_BUSY ? busyTimeout : nil
   }
 
   /// How long the lock was held at least, to stand after what held it.
   fileprivate var throughTheWait: String {
-    busyTimeout.map { " for the whole wait of \($0)" } ?? ""
+    if let busyTimeout { return " for the whole wait of \(busyTimeout)" }
+    // the package makes none, but any code can put another error's failure in `SQLiteError.busy`
+    return " for a wait it does not hold, as its code is \(code) and not SQLITE_BUSY (5)"
+  }
+
+  /// A failure of a statement of the package's own, as its caller is told it.
+  func told(as step: SQLiteStep, sql: String) -> SQLiteFailure {
+    var told = self
+    told.step = step
+    told.sql = sql
+    return told
+  }
+
+  func naming(_ keys: [SQLiteForeignKey]) -> SQLiteFailure {
+    var named = self
+    named.foreignKeys = keys
+    return named
+  }
+
+  func namingNoForeignKey(because unread: String) -> SQLiteFailure {
+    var unnamed = self
+    unnamed.foreignKeysUnread = unread
+    return unnamed
   }
 
   /// The file is of another kind, or empty (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or
@@ -344,7 +364,7 @@ extension SQLiteFailure {
       "end that program, then close this database and open it again"
     // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
     case SQLITE_PROTOCOL:
-      "another process held the log's index (the file's -shm) through SQLite's own tries, up to ten seconds, as one does that was stopped while it changed the index: call again once it runs on, or end it"
+      "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
     default: nil
@@ -367,24 +387,6 @@ extension SQLiteFailure {
 
   /// SQLite says so of a key that RESTRICTs too, whose code is a trigger's.
   var isOfForeignKey: Bool { message == "FOREIGN KEY constraint failed" }
-
-  func naming(_ keys: [SQLiteForeignKey]) -> SQLiteFailure {
-    SQLiteFailure(
-      code: code, extendedCode: extendedCode, message: message, sql: sql, step: step,
-      foreignKeys: keys)
-  }
-
-  func namingNoForeignKey(because unread: SQLiteError) -> SQLiteFailure {
-    let reason =
-      switch unread {
-      case .busy(let cause), .constraint(let cause), .failed(let cause):
-        "\(cause.message) (\(cause.extendedCode))"
-      default: unread.description
-      }
-    return SQLiteFailure(
-      code: code, extendedCode: extendedCode, message: message, sql: sql, step: step,
-      foreignKeysUnread: reason)
-  }
 
   /// Which key, as far as the schema tells: ` by the foreign key of …`.
   private var byWhichKey: String {

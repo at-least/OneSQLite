@@ -22,7 +22,7 @@ import Testing
           == .failed(
             SQLiteFailure(
               code: SQLITE_ERROR, extendedCode: SQLITE_ERROR, message: "no such table: missing",
-              sql: callers, step: .statement)))
+              sql: callers, step: .statement, busyTimeout: .seconds(1))))
     }
   }
 

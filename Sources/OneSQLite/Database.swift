@@ -17,9 +17,10 @@ public final class SQLiteDatabase: Sendable {
   /// leaves it there, empty.
   ///
   /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds: ten seconds
-  /// where it is left out, and zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a failure of the code SQLITE_BUSY (5), and a
-  /// call `SQLiteError.busy`; the words of both name the wait. For `emptyWriteAheadLog()` a read of this database holds a
-  /// lock too. SQLite's own tries for the log's index, up to ten seconds, heed no `busyTimeout` (README, "Use").
+  /// where it is left out, and zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a
+  /// failure of the code SQLITE_BUSY (5), and a call `SQLiteError.busy`; the words of both name the wait. For
+  /// `emptyWriteAheadLog()` a read of this database holds a lock too. SQLite's own tries for the log's index, some ten
+  /// seconds, heed no `busyTimeout` (README, "Use").
   public convenience init(
     path: String, file: SQLiteFile, busyTimeout: Duration = SQLiteDatabase.busyTimeoutLeftOut
   ) throws(SQLiteError) {
