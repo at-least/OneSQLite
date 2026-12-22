@@ -182,10 +182,10 @@ try await db.emptyWriteAheadLog()
   file's free space: `db.vacuum()` rebuilds the file without it, and `db.emptyWriteAheadLog()` after it copies the
   rebuilt pages over the old ones.
 - No call says whether a file holds such a text, as only a read of all its free space could. `PRAGMA freelist_count`, which
-  a body may read, says how many pages a vacuum would give back, and nothing of texts: a page this package freed holds
-  zeros, and a page still in use has free space where a removed text may stand. A program knows it from the file's
-  history: it vacuums and empties the log once for a file that another SQLite wrote to, and then notes that it did, in
-  its `PRAGMA user_version` for one.
+  a body may read, says how many whole pages are free, and nothing of texts: a page that this package has freed since its
+  release 0.3.0 holds zeros, and a page still in use has free space where a removed text may stand. A program knows it
+  from the file's history: it vacuums and empties the log once for a file that another SQLite, or a release before
+  0.3.0, wrote to, and then notes that it did, in its `PRAGMA user_version` for one.
 - What the package cannot reach is what no file holds any more. The file system does not overwrite the blocks it is given
   back: those of the cut log, those of a file a vacuum made shorter, and those of SQLite's temporary files, which have no
   name once open and are made for much that is not kept in memory (a large `VACUUM`, sort, DISTINCT or UNION, a statement
@@ -207,7 +207,8 @@ try executeWithoutSecureDelete("DELETE FROM \"notes\" WHERE \"id\" = \(id)", onD
 ```
 
 `filesHolding` reads the file and its `-wal`, `-shm` and `-journal`. It is for tests, as a process that reads a file and
-closes it gives up the locks its own SQLite holds on that file. It does not show that a full-text index is clean: the
+closes it gives up the locks its own SQLite holds on that file: while the test's process has the database open, no other
+process may. It does not show that a full-text index is clean: the
 index keeps each word apart, and of some only the end, until it is told not to, as said above.
 
 ## Ask a statement's plan

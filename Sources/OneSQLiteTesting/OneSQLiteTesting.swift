@@ -42,6 +42,18 @@ public func executeWithoutSecureDelete(_ sql: SQL, onDatabaseAt path: String) th
   try SQLiteDatabase.execute(sql, withoutSecureDeleteOnDatabaseAt: path)
 }
 
+@available(
+  *, unavailable,
+  message:
+    "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+)
+@discardableResult
+public func executeWithoutSecureDelete(_ sql: String, onDatabaseAt path: String)
+  throws(SQLiteError) -> Int
+{
+  fatalError("unavailable")
+}
+
 /// What a call of OneSQLiteTesting refuses. `description` is the whole of what it says.
 public struct SQLiteTestingError: Error, CustomStringConvertible {
   public let description: String

@@ -37,6 +37,7 @@ private final class Anchor {}
   func compile(_ body: String, in folder: URL) throws -> Compiled {
     let source = """
       import OneSQLite
+      import OneSQLiteTesting
 
       func plant(_ db: SQLiteDatabase) async throws {
       \(body)
@@ -205,6 +206,11 @@ private final class Anchor {}
         "SQL is a string literal at the call, each value written in it as \\(value)"
       ),
       (
+        "a String given to executeWithoutSecureDelete",
+        "let sql = \"DELETE FROM t WHERE x = \" + String(1)\ntry executeWithoutSecureDelete(sql, onDatabaseAt: \"app.db\")",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
         "a value read as a type outside the closed set",
         """
         enum Lane: String { case draft }
@@ -255,6 +261,7 @@ private final class Anchor {}
           }
           _ = ids
           try await db.emptyWriteAheadLog()
+          try executeWithoutSecureDelete("DELETE FROM t WHERE x = \\(value)", onDatabaseAt: "app.db")
           let part: SQL = "x = \\(1)"
           let version = 3
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE \\(sql: part) LIMIT \\(literal: version)") }

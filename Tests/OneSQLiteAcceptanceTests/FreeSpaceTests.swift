@@ -66,6 +66,17 @@ import Testing
     }
   }
 
+  @Test func theFourFilesOfADatabaseAreSearchedAndNoOtherBesideThem() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      let names = ["test.db", "test.db-wal", "test.db-shm", "test.db-journal"]
+      for name in names + ["test.db-other"] {
+        try Data("before \(textToForget) after".utf8).write(to: folder.appending(path: name))
+      }
+      #expect(try filesHolding(textToForget, ofDatabaseAt: path) == names)
+    }
+  }
+
   @Test func aSearchThatWouldFindNothingWhateverTheFilesHoldIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
