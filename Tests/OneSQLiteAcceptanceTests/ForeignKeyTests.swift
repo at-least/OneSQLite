@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -18,7 +19,8 @@ import Testing
   }
 
   /// `members` go with their club, which their loans may hinder; `badges` lose theirs and `visits` fall back on club 7,
-  /// which is not there; the key of `members` names its parent in another case, and no column of it.
+  /// which is not there; the key of `members` names its parent in another case, and no column of it. The key of `orphans`
+  /// refers to a table that is not there, which SQLite takes: with it in the schema every other is named all the same.
   private func club(_ folder: URL) async throws -> SQLiteDatabase {
     let db = try await freshDatabase(folder)
     try await db.write { tx in
@@ -47,6 +49,84 @@ import Testing
         "CREATE TABLE \"towns\" (\"id\" INTEGER PRIMARY KEY) STRICT",
         "INSERT INTO \"guests\" (\"code\") VALUES (NULL)",
         "INSERT INTO \"tickets\" (\"row\", \"number\") VALUES (3, 4)",
+        "CREATE TABLE \"orphans\" (\"p\" INTEGER REFERENCES \"nowhere\" (\"id\")) STRICT",
+        "CREATE TABLE \"tags\" (\"id\" INTEGER PRIMARY KEY, \"label\" TEXT UNIQUE) STRICT",
+        "CREATE TABLE \"tagged\" (\"tag\" INTEGER REFERENCES \"tags\" (\"id\")) STRICT",
+        "CREATE TABLE \"wishes\" (\"label\" TEXT) STRICT",
+        "CREATE TRIGGER \"wished\" AFTER INSERT ON \"wishes\" BEGIN INSERT OR REPLACE INTO \"tags\" (\"id\", \"label\") VALUES (2, NEW.\"label\"); END",
+        "INSERT INTO \"tags\" (\"id\", \"label\") VALUES (1, 'a')",
+        "INSERT INTO \"tagged\" (\"tag\") VALUES (1)",
+        "CREATE TABLE \"locks\" (\"code\" INTEGER, \"key\" INTEGER AS (\"code\") STORED UNIQUE) STRICT",
+        "CREATE TABLE \"rings\" (\"key\" INTEGER REFERENCES \"locks\" (\"key\")) STRICT",
+        "INSERT INTO \"locks\" (\"code\") VALUES (1)",
+        "INSERT INTO \"rings\" (\"key\") VALUES (1)",
+        "CREATE TABLE \"pairs\" (\"a\" INTEGER UNIQUE, \"b\" INTEGER UNIQUE) STRICT",
+        "CREATE TABLE \"ends\" (\"x\" INTEGER REFERENCES \"pairs\" (\"a\") ON UPDATE CASCADE REFERENCES \"pairs\" (\"b\") ON UPDATE CASCADE) STRICT",
+        "INSERT INTO \"pairs\" (\"a\", \"b\") VALUES (1, 1)",
+        "INSERT INTO \"ends\" (\"x\") VALUES (1)",
+        "CREATE TABLE \"desks\" (\"a\" INTEGER UNIQUE, \"b\" INTEGER UNIQUE) STRICT",
+        "CREATE TABLE \"chairs\" (\"x\" INTEGER DEFAULT 7 REFERENCES \"desks\" (\"a\") ON DELETE SET NULL REFERENCES \"desks\" (\"b\") ON DELETE SET DEFAULT) STRICT",
+        "INSERT INTO \"desks\" (\"a\", \"b\") VALUES (1, 1)",
+        "INSERT INTO \"chairs\" (\"x\") VALUES (1)",
+        "CREATE TABLE \"inns\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"streets\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"nights\" (\"inn\" INTEGER REFERENCES \"inns\" (\"id\")) STRICT",
+        "CREATE TABLE \"plans\" (\"inn\" INTEGER REFERENCES \"inns\" (\"id\") DEFERRABLE INITIALLY DEFERRED) STRICT",
+        "CREATE TABLE \"signs\" (\"place\" INTEGER REFERENCES \"inns\" (\"id\") ON DELETE SET NULL REFERENCES \"streets\" (\"id\")) STRICT",
+        "INSERT INTO \"inns\" (\"id\") VALUES (1)",
+        "INSERT INTO \"nights\" (\"inn\") VALUES (1)",
+        "CREATE TABLE \"posts\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"goals\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"slots\" (\"x\" INTEGER REFERENCES \"posts\" (\"id\") ON DELETE SET NULL, \"y\" INTEGER AS (coalesce(\"x\", 9)) STORED REFERENCES \"goals\" (\"id\")) STRICT",
+        "INSERT INTO \"posts\" (\"id\") VALUES (1)",
+        "INSERT INTO \"goals\" (\"id\") VALUES (1)",
+        "INSERT INTO \"slots\" (\"x\") VALUES (1)",
+        "CREATE TABLE \"gates\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"guards\" (\"gate\" INTEGER REFERENCES \"gates\" (\"id\") ON UPDATE CASCADE) STRICT",
+        "CREATE TRIGGER \"kept\" BEFORE UPDATE ON \"guards\" BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TABLE \"posters\" (\"gate\" INTEGER REFERENCES \"gates\" (\"id\")) STRICT",
+        "INSERT INTO \"gates\" (\"id\") VALUES (1)",
+        "INSERT INTO \"guards\" (\"gate\") VALUES (1)",
+        "CREATE TABLE \"yards\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"fences\" (\"yard\" INTEGER REFERENCES \"yards\" (\"id\") ON DELETE CASCADE) STRICT",
+        "CREATE TRIGGER \"standing\" BEFORE DELETE ON \"fences\" BEGIN SELECT RAISE(IGNORE); END",
+        "INSERT INTO \"yards\" (\"id\") VALUES (1)",
+        "INSERT INTO \"fences\" (\"yard\") VALUES (1)",
+        "CREATE TABLE \"heads\" (\"v\" INTEGER UNIQUE) STRICT",
+        "CREATE TABLE \"tails\" (\"v\" INTEGER REFERENCES \"heads\" (\"v\") ON UPDATE CASCADE) STRICT",
+        "CREATE TRIGGER \"pulled\" BEFORE UPDATE ON \"tails\" BEGIN UPDATE \"heads\" SET \"v\" = \"v\" + 4; END",
+        "INSERT INTO \"heads\" (\"v\") VALUES (1)",
+        "INSERT INTO \"tails\" (\"v\") VALUES (1)",
+        "CREATE TABLE \"codes\" (\"a\" TEXT UNIQUE) STRICT",
+        "CREATE TABLE \"uses\" (\"x\" INTEGER REFERENCES \"codes\" (\"a\") ON UPDATE CASCADE) STRICT",
+        "INSERT INTO \"codes\" (\"a\") VALUES ('1')",
+        "INSERT INTO \"uses\" (\"x\") VALUES (1)",
+        "CREATE TABLE \"lines\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"stops\" (\"line\" INTEGER REFERENCES \"lines\" (\"id\") ON DELETE SET DEFAULT) STRICT",
+        "CREATE TABLE \"trains\" (\"line\" INTEGER REFERENCES \"lines\" (\"id\")) STRICT",
+        "INSERT INTO \"lines\" (\"id\") VALUES (1)",
+        "INSERT INTO \"trains\" (\"line\") VALUES (1)",
+        "CREATE TABLE \"É\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"é\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"upper\" (\"x\" INTEGER REFERENCES \"É\" (\"id\")) STRICT",
+        "CREATE TABLE \"lower\" (\"x\" INTEGER REFERENCES \"é\" (\"id\")) STRICT",
+        "INSERT INTO \"é\" (\"id\") VALUES (1)",
+        "INSERT INTO \"lower\" (\"x\") VALUES (1)",
+        "CREATE TABLE \"spots\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"trips\" (\"start\" INTEGER REFERENCES \"spots\" (\"id\"), \"stop\" INTEGER REFERENCES \"spots\" (\"id\")) STRICT",
+        "CREATE TABLE \"rows\" (\"id\" INTEGER PRIMARY KEY REFERENCES \"spots\" (\"id\"), \"rowid\" INTEGER REFERENCES \"spots\" (\"id\")) STRICT",
+        "INSERT INTO \"spots\" (\"id\") VALUES (1)",
+        "INSERT INTO \"rows\" (\"id\", \"rowid\") VALUES (1, 1)",
+        "CREATE TABLE \"banks\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"safes\" (\"bank\" INTEGER REFERENCES \"banks\" (\"id\") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED) STRICT",
+        "INSERT INTO \"banks\" (\"id\") VALUES (1)",
+        "INSERT INTO \"safes\" (\"bank\") VALUES (1)",
+        "CREATE TABLE \"moves\" (\"line\" TEXT) STRICT",
+        "CREATE TRIGGER \"made\" AFTER INSERT ON \"moves\" BEGIN INSERT INTO \"seats\" (\"row\", \"number\") VALUES (8, 8); INSERT INTO \"members\" (\"club\") VALUES (9); END",
+        "CREATE TABLE \"staff\" (\"id\" INTEGER PRIMARY KEY, \"head\" INTEGER REFERENCES \"staff\" (\"id\") ON UPDATE CASCADE) STRICT",
+        "CREATE TABLE \"wages\" (\"staff\" INTEGER REFERENCES \"staff\" (\"id\")) STRICT",
+        "INSERT INTO \"staff\" (\"id\") VALUES (1)",
+        "INSERT INTO \"wages\" (\"staff\") VALUES (1)",
       ]
       for statement in statements { try tx.execute(statement) }
     }
@@ -98,10 +178,78 @@ import Testing
       keys: [clubOfMember]),
     Refused(
       testDescription: "an UPDATE of a key by the name rowid",
-      statement: "UPDATE \"members\" SET rowid = 11", keys: [memberOfLoan, clubOfMember]),
+      statement: "UPDATE \"members\" SET rowid = 11", keys: [memberOfLoan]),
     Refused(
       testDescription: "an UPDATE of the column a generated one is computed from",
       statement: "UPDATE \"guests\" SET \"code\" = 9", keys: ["guests (town) to towns (id)"]),
+    Refused(
+      testDescription: "an UPDATE of the column a generated one, referred to, is computed from",
+      statement: "UPDATE \"locks\" SET \"code\" = 2", keys: ["rings (key) to locks (key)"]),
+    Refused(
+      testDescription: "an INSERT whose trigger alone says REPLACE",
+      statement: "INSERT INTO \"wishes\" (\"label\") VALUES ('a')",
+      keys: ["tagged (tag) to tags (id)"]
+    ),
+    Refused(
+      testDescription: "an UPDATE with a word that only begins as REPLACE",
+      statement: "UPDATE \"members\" SET \"club\" = 9, \"name\" = 'replacement'",
+      keys: [clubOfMember]),
+    Refused(
+      testDescription:
+        "a trigger's INSERTs into a table whose UNIQUE replaces rows and into one whose does not",
+      statement: "INSERT INTO \"moves\" (\"line\") VALUES ('a')",
+      keys: [clubOfMember, seatOfTicket]),
+    Refused(
+      testDescription: "two keys of one column, where the CASCADE of each breaks the other",
+      statement: "UPDATE \"pairs\" SET \"a\" = 2, \"b\" = 3",
+      keys: ["ends (x) to pairs (b)", "ends (x) to pairs (a)"]),
+    Refused(
+      testDescription: "two keys of one column, where the SET DEFAULT of one breaks the other",
+      statement: "DELETE FROM \"desks\"",
+      keys: ["chairs (x) to desks (b)", "chairs (x) to desks (a)"]),
+    Refused(
+      testDescription:
+        "a DEFERRED key beside the one that refused, and no key whose column another's SET NULL empties",
+      statement: "DELETE FROM \"inns\"",
+      keys: ["nights (inn) to inns (id)", "plans (inn) to inns (id)"]),
+    Refused(
+      testDescription:
+        "a generated column's key, where another key's SET NULL empties what it is computed from",
+      statement: "DELETE FROM \"posts\"", keys: ["slots (y) to goals (id)"]),
+    Refused(
+      testDescription:
+        "a key whose CASCADE a trigger with RAISE(IGNORE) stops, beside one that no row has",
+      statement: "UPDATE \"gates\" SET \"id\" = 2",
+      keys: ["guards (gate) to gates (id)", "posters (gate) to gates (id)"]),
+    Refused(
+      testDescription: "a key whose ON DELETE CASCADE a trigger with RAISE(IGNORE) stops",
+      statement: "DELETE FROM \"yards\"", keys: ["fences (yard) to yards (id)"]),
+    Refused(
+      testDescription: "a key whose CASCADE fires a trigger that sets what it refers to again",
+      statement: "UPDATE \"heads\" SET \"v\" = 2", keys: ["tails (v) to heads (v)"]),
+    Refused(
+      testDescription: "a key whose CASCADE stores another value, its column being of another type",
+      statement: "UPDATE \"codes\" SET \"a\" = '007'", keys: ["uses (x) to codes (a)"]),
+    Refused(
+      testDescription: "no key whose SET DEFAULT finds no default, which empties its column",
+      statement: "DELETE FROM \"lines\"", keys: ["trains (line) to lines (id)"]),
+    Refused(
+      testDescription: "no key of a table whose name differs by the case of a letter outside ASCII",
+      statement: "DELETE FROM \"é\"", keys: ["lower (x) to é (id)"]),
+    Refused(
+      testDescription: "an INSERT: a key of its table whose column it leaves out too",
+      statement: "INSERT INTO \"trips\" (\"start\") VALUES (9)",
+      keys: ["trips (stop) to spots (id)", "trips (start) to spots (id)"]),
+    Refused(
+      testDescription: "an UPDATE of a column that is named rowid and is not the rowid",
+      statement: "UPDATE \"rows\" SET \"rowid\" = 9", keys: ["rows (rowid) to spots (id)"]),
+    Refused(
+      testDescription: "a DEFERRED key that RESTRICTs, which refuses the statement",
+      statement: "DELETE FROM \"banks\"", keys: ["safes (bank) to banks (id)"]),
+    Refused(
+      testDescription: "a table's key to itself with ON UPDATE CASCADE beside the one that refused",
+      statement: "UPDATE \"staff\" SET \"id\" = 2",
+      keys: ["staff (head) to staff (id)", "wages (staff) to staff (id)"]),
     Refused(
       testDescription: "a DROP TABLE", statement: "DROP TABLE \"seats\"", keys: [seatOfTicket]),
   ])
@@ -119,6 +267,78 @@ import Testing
       }
       #expect(failure.message == "FOREIGN KEY constraint failed")
       #expect(written(failure.foreignKeys) == refused.keys)
+    }
+  }
+
+  /// What a schema may hold of a parent that SQLite cannot tell the columns of, or has none to tell. The key of `other` to
+  /// it stands beside the one that refuses, in the table that is written.
+  @Test(
+    arguments: [
+      "CREATE TABLE \"unrelated\" (\"x\" INTEGER) STRICT",
+      "CREATE TABLE \"parent\" (\"y\" INTEGER) STRICT",
+      "CREATE VIEW \"parent\" AS SELECT \"x\" FROM \"gone\"",
+    ] as [SQL])
+  func aKeyThatRefersToNothingSilencesNoOther(_ statement: SQL) async throws {
+    try await withScratch { folder in
+      let db = try await club(folder)
+      // SQLite takes no row of `other` while its parent is none that it can refer to
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"parent\" (\"x\" INTEGER PRIMARY KEY) STRICT")
+        try tx.execute(
+          "CREATE TABLE \"other\" (\"p\" INTEGER REFERENCES \"parent\" (\"x\"), \"q\" INTEGER REFERENCES \"parent\", \"club\" INTEGER REFERENCES \"clubs\" (\"id\")) STRICT"
+        )
+        try tx.execute("INSERT INTO \"other\" (\"club\") VALUES (1)")
+        try tx.execute("DROP TABLE \"parent\"")
+        try tx.execute(statement)
+      }
+      let error = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("UPDATE \"other\" SET \"club\" = 9") }
+      }
+      guard case .constraint(let failure) = error else {
+        Issue.record(
+          "the UPDATE of a row to a club, 9, that is not there threw \(error.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+        return
+      }
+      #expect(written(failure.foreignKeys) == ["other (club) to clubs (id)"])
+    }
+  }
+
+  /// A page of the schema is overwritten once SQLite has read the schema, and a write of another connection has the
+  /// writer read its pages again: the statement runs, and the read of the schema after it fails.
+  @Test func aRefusalWhoseKeysCouldNotBeReadSaysSoAndIsTheConstraintsAllTheSame() async throws {
+    try await withScratch { folder in
+      let db = try await club(folder)
+      let path = folder.appending(path: "test.db").path
+      let mark = "the-page-that-is-overwritten"
+      try await db.write { tx in
+        for n in 0..<100 {
+          try tx.execute(
+            "CREATE TABLE \(identifier: "filler\(n)") (\(identifier: n == 50 ? mark : "x") TEXT, \(identifier: String(repeating: "y", count: 200)) TEXT) STRICT"
+          )
+        }
+      }
+      let pageSize = try await db.read { tx in
+        let size: Int? = try tx.value("PRAGMA page_size")
+        return try #require(size)
+      }
+      try executeWithoutSecureDelete("INSERT INTO \"t\" (\"x\") VALUES (1)", onDatabaseAt: path)
+      try await db.emptyWriteAheadLog()
+      let file = try FileHandle(forUpdating: URL(filePath: path))
+      let bytes = try #require(try file.readToEnd())
+      let found = try #require(bytes.range(of: Data(mark.utf8))).lowerBound
+      try file.seek(toOffset: UInt64(found - found % pageSize))
+      try file.write(contentsOf: Data(count: pageSize))
+      try file.close()
+
+      let error = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("UPDATE \"members\" SET \"club\" = 9") }
+      }
+      #expect(
+        error?.description
+          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `UPDATE \"members\" SET \"club\" = 9`; a row would refer to a row that is not there, by a foreign key that is not known, as SQLite could not read the schema again: database disk image is malformed (11): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+      )
+      if case .constraint(let failure) = error { #expect(written(failure.foreignKeys) == []) }
     }
   }
 
@@ -205,6 +425,7 @@ import Testing
     }
   }
 
+  /// The table has a foreign key, which the statement would break too, had SQLite come to it.
   @Test func aConstraintOfAnotherKindNamesNoForeignKey() async throws {
     try await withScratch { folder in
       let db = try await club(folder)
@@ -223,23 +444,35 @@ import Testing
     }
   }
 
-  /// What the words of a refused commit tell the caller to run.
-  @Test func aBodyReadsTheRowsThatItsCommitWouldBeRefusedFor() async throws {
+  /// The words of a refused commit name the call that gives the rows, and that call gives them.
+  @Test func theCallARefusedCommitNamesGivesTheRowsItWasRefusedFor() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let tables = try await db.write { tx in
+      try await db.write { tx in
         try tx.execute("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT")
         try tx.execute(
           "CREATE TABLE \"c\" (\"p\" INTEGER REFERENCES \"p\" (\"id\") DEFERRABLE INITIALLY DEFERRED) STRICT"
         )
-        try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (9)")
-        let left = try tx.rows("PRAGMA foreign_key_check").map { row in
-          "\(try row["table"] as String) \(try row["rowid"] as Int) \(try row["parent"] as String)"
-        }
-        try tx.execute("DELETE FROM \"c\"")
-        return left
       }
-      #expect(tables == ["c 1 p"])
+      let left = Events()
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (9)")
+          for row in try tx.rows("PRAGMA foreign_key_check") {
+            left.add(
+              "\(try row["table"] as String) \(try row["rowid"] as Int) \(try row["parent"] as String)"
+            )
+          }
+        }
+      }
+      #expect(left.list == ["c 1 p"])
+      let words = refused?.description ?? ""
+      #expect(
+        words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"),
+        "the refused commit says: \(words)")
+      #expect(
+        words.contains("read tx.rows(\"PRAGMA foreign_key_check\") at the end of the body"),
+        "the refused commit says: \(words)")
     }
   }
 }

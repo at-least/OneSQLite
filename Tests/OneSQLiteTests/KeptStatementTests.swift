@@ -78,4 +78,26 @@ import Testing
       #expect(try columns() == ["x", "y"])
     }
   }
+
+  /// The statements that read the keys are the package's own, and none of the 128 kept for the caller goes for one.
+  @Test func aRefusalByAForeignKeyKeepsNoStatementButTheCallers() async throws {
+    try await withScratch { folder in
+      let connection = try writer(in: folder)
+      defer { connection.close() }
+      try run("CREATE TABLE \"c\" (\"t\" INTEGER REFERENCES \"p\") STRICT", on: connection)
+      try run("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT", on: connection)
+      let before = connection.keptCount
+      let refused = #expect(throws: SQLiteError.self) {
+        try run("INSERT INTO \"c\" (\"t\") VALUES (9)", on: connection)
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record(
+          "the INSERT of a row that refers to none threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+        return
+      }
+      #expect(failure.foreignKeys.map(\.table) == ["c"])
+      #expect(connection.keptCount == before + 1)
+    }
+  }
 }

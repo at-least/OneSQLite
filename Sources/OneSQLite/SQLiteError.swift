@@ -44,14 +44,28 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Where another connection held a lock (SQLITE_BUSY), the wait the database was opened with; nil in any other failure.
   public let busyTimeout: Duration?
   /// Where a foreign key refused a statement, those that the statement can break by the schema, its triggers' and its
-  /// cascades' writes included: SQLite does not say which it was, nor in its schema which key is DEFERRABLE INITIALLY
-  /// DEFERRED, so one that is may stand among them and never be it. Empty for any other failure, and where the schema shows
-  /// none or could not be read.
+  /// cascades' writes included: SQLite does not say which it was. Where the schema leaves a doubt a key is named, so these
+  /// may stand among them and not be the one:
+  /// - every key of a table the statement inserts into, also where it leaves the key's column out;
+  /// - a key that is DEFERRABLE INITIALLY DEFERRED, which only a commit is refused for unless its action is RESTRICT;
+  /// - a key with a generated column, for an UPDATE of any column of its table;
+  /// - a key to a table whose rows a REPLACE may delete, where the word stands in the statement, in a trigger of a table
+  ///   written or in the table's own text, though it is a name or a value there or belongs to another write;
+  /// - a key whose action mends the rows that refer, where a trigger of their table holds the word IGNORE, where their
+  ///   table has a trigger and some trigger writes to the table referred to, where its CASCADE sets a column declared with
+  ///   another type than the parent's, or where it sets rows of the very table the statement updates, as that of a table to
+  ///   itself does.
+  ///
+  /// Empty for any other failure, where the schema shows none, and where SQLite could not read the schema again, which the
+  /// error's words then say.
   public let foreignKeys: [SQLiteForeignKey]
+  /// Why the schema could not be read for `foreignKeys`, by SQLite's words; nil where it was read or had not to be.
+  let foreignKeysUnread: String?
 
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
-    busyTimeout: Duration? = nil, foreignKeys: [SQLiteForeignKey] = []
+    busyTimeout: Duration? = nil, foreignKeys: [SQLiteForeignKey] = [],
+    foreignKeysUnread: String? = nil
   ) {
     self.code = code
     self.extendedCode = extendedCode
@@ -60,6 +74,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.step = step
     self.busyTimeout = busyTimeout
     self.foreignKeys = foreignKeys
+    self.foreignKeysUnread = foreignKeysUnread
   }
 
   fileprivate var wholeWait: String {
@@ -139,7 +154,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case fileExists(path: String)
   case cannotOpen(path: String, SQLiteFailure)
 
-  /// - Complexity: O(n) in the columns or the violations the error holds.
+  /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var description: String {
     switch self {
     case .busy(let failure):
@@ -258,7 +273,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 }
 
 extension SQLiteError {
-  /// - Complexity: O(n) in the columns or the violations the error holds.
+  /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var errorDescription: String? { description }
 }
 
@@ -346,8 +361,30 @@ extension SQLiteFailure {
   /// SQLite says so of a key that RESTRICTs too, whose code is a trigger's.
   var isOfForeignKey: Bool { message == "FOREIGN KEY constraint failed" }
 
+  func naming(_ keys: [SQLiteForeignKey]) -> SQLiteFailure {
+    SQLiteFailure(
+      code: code, extendedCode: extendedCode, message: message, sql: sql, step: step,
+      foreignKeys: keys)
+  }
+
+  func namingNoForeignKey(because unread: SQLiteError) -> SQLiteFailure {
+    let reason =
+      switch unread {
+      case .busy(let cause), .constraint(let cause), .failed(let cause):
+        "\(cause.message) (\(cause.extendedCode))"
+      default: unread.description
+      }
+    return SQLiteFailure(
+      code: code, extendedCode: extendedCode, message: message, sql: sql, step: step,
+      foreignKeysUnread: reason)
+  }
+
   /// Which key, as far as the schema tells: ` by the foreign key of …`.
   private var byWhichKey: String {
+    if let foreignKeysUnread {
+      return
+        ", by a foreign key that is not known, as SQLite could not read the schema again: \(foreignKeysUnread)"
+    }
     func columns(_ names: [String]) -> String { names.map(quoted).joined(separator: ", ") }
     let keys = foreignKeys.map {
       "\(quoted($0.table)) (\(columns($0.columns))) to \(quoted($0.parent)) (\(columns($0.parentColumns)))"

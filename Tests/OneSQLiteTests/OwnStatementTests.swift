@@ -54,4 +54,36 @@ import Testing
       await db.close()
     }
   }
+
+  /// Only another program gives a table such a name: `m\u{FFFD}` refers to `p`, and the statement breaks the key of `c`.
+  @Test func aTableWhoseNameIsNotUTF8SilencesNoForeignKeyAndItsOwnIsNamed() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "named.db").path
+      unsafe sqlite3_close_v2(
+        try otherConnection(
+          path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+          running: """
+            CREATE TABLE "p" ("id" INTEGER PRIMARY KEY);
+            CREATE TABLE "c" ("p" INTEGER REFERENCES "p" ("id"));
+            CREATE TABLE "mZ" ("p" INTEGER REFERENCES "p" ("id"));
+            INSERT INTO "p" VALUES (1);
+            INSERT INTO "c" VALUES (1);
+            PRAGMA writable_schema = ON;
+            UPDATE sqlite_schema SET "name" = 'm' || CAST(X'FF' AS TEXT), "tbl_name" = 'm' || CAST(X'FF' AS TEXT),
+              "sql" = replace("sql", 'Z', CAST(X'FF' AS TEXT)) WHERE "name" = 'mZ';
+            """))
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("DELETE FROM \"p\"") }
+      }
+      if case .constraint(let failure) = refused {
+        #expect(failure.foreignKeys.map(\.table) == ["c", "m\u{FFFD}"])
+      } else {
+        Issue.record(
+          "the DELETE of a row referred to threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+      }
+      await db.close()
+    }
+  }
 }
