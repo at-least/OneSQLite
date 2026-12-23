@@ -2,7 +2,7 @@ public import Foundation
 
 /// What the caller expects at the path it opens. Never left unsaid: a path written wrong would be an empty database.
 public enum SQLiteFile: Hashable, Sendable {
-  /// No file there: `SQLiteError.noFile`, and none is made. An empty one is refused as no database.
+  /// No file there: `SQLiteError.noFile`, and none is made. An empty one: `SQLiteError.emptyFile`, and it stays empty.
   case mustExist
   /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
   case mustBeNew

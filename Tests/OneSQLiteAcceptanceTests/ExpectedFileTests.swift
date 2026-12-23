@@ -98,12 +98,11 @@ private let notADatabase =
   }
 
   @Test(arguments: [
-    (SQLiteFile.mustExist, "", "the file is empty, so no database, and .mustExist makes none"),
-    (.mustExist, "!", notADatabase),
+    (SQLiteFile.mustExist, "!", notADatabase),
     (.madeIfMissing, "!", notADatabase),
     (.madeIfMissing, "a note of one line\n", "file is not a database"),
   ])
-  func aFileThatHoldsNoDatabaseIsRefusedAndKeptAsItIs(
+  func aFileOfAnotherKindIsRefusedAsNoDatabaseAndKeptAsItIs(
     _ file: SQLiteFile, _ holding: String, _ words: String
   ) async throws {
     try await withScratch { folder in
@@ -121,6 +120,23 @@ private let notADatabase =
       #expect(failure.isNotADatabase, "the code is \(failure.code)")
       #expect(failure.message.hasPrefix(words), "it says: \(failure.message)")
       #expect(try Data(contentsOf: URL(filePath: path)) == Data(holding.utf8))
+    }
+  }
+
+  /// By an error of its own: a caller tells a file that a program made and wrote nothing into from a file of another kind.
+  @Test func anEmptyFileIsRefusedByItsOwnErrorWhereADatabaseMustExistAndStaysEmpty() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      try Data().write(to: URL(filePath: path))
+      let refused = #expect(throws: SQLiteError.emptyFile(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(
+        refused?.description
+          == "an empty file is at `\(path)`, which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+      )
+      #expect(try Data(contentsOf: URL(filePath: path)) == Data())
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
     }
   }
 

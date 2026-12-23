@@ -713,18 +713,22 @@ final class ReadLimit: Sendable {
     _ = Foundation.close(made)
   }
 
-  /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one.
+  /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one. So both
+  /// refusals are the package's own, each with an error of its own: a caller may treat an empty file, which a program leaves
+  /// that made it and stopped before it wrote a database into it, otherwise than a file of another kind.
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the pages are counted: another process making the database now has written none or its first whole
     var found = stat()
     let isEmpty = unsafe stat(path, &found) != 0 || found.st_size == 0
     guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
-    if isEmpty && file != .mustExist { return }
+    if isEmpty {
+      if file == .mustExist { throw .emptyFile(path: path) }
+      return
+    }
     throw Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
-      saying: isEmpty
-        ? "the file is empty, so no database, and .mustExist makes none: give the path the database is at, or open it as .madeIfMissing to make one there"
-        : "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
+      saying:
+        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
   }
 
