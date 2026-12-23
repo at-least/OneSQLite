@@ -213,7 +213,8 @@ import Testing
       let db = try await freshDatabase(folder)
       let analyzing: [(sql: SQL, theIndexWrites: Bool)] = [
         ("ANALYZE \"t\"", true), ("ANALYZE \"byX\"", true), ("ANALYZE main.\"t\"", true),
-        ("REINDEX \"t\"", true), ("ANALYZE", false), ("ANALYZE \"shown\"", false),
+        ("REINDEX \"t\"", true), ("REINDEX \"byX\"", true), ("REINDEX", true), ("ANALYZE", false),
+        ("ANALYZE \"shown\"", false),
         ("ANALYZE \"found\"", false), ("ANALYZE \"sqlite_schema\"", false),
       ]
       try await db.write { tx in

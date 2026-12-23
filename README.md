@@ -101,9 +101,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   or of `user_version` counts none, but for two. The DROP of a table that a foreign key refers to deletes the table's
   rows first, and SQLite counts them; so does the DROP of one that has a deferred key, while a deferred reference of any
   table is broken; neither does inside `writeWithoutForeignKeys`. And a full-text index writes rows into its own tables as
-  it is made. Rows put into it wait in memory at first: most changes of the schema, of whichever table, and a REINDEX or
-  ANALYZE of a table, may make the index write its waiting rows, which are counted then. `execute` returns 0 for each of
-  these.
+  it is made. Rows put into it wait in memory at first: most changes of the schema, of whichever table, a REINDEX,
+  with a name or without, and an ANALYZE of a table or an index may make the index write its waiting rows, which are
+  counted then. `execute` returns 0 for each of these.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes. It is awaited, so a
   `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A
