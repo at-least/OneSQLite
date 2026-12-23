@@ -391,6 +391,26 @@ extension SQLTests {
     }
   }
 
+  /// To SQLite and to the package it is the text that a list is written as.
+  @Test func theSelectOfAListWrittenByHandIsTakenForItsFirstElementOnlyWithLIMIT1() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let json = "[2,3]"
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        let byHand: SQL =
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" = (SELECT \"value\" FROM json_each(\(json)))"
+        #expect(throws: SQLiteError.listTakenForOneValue(sql: byHand.text, valueNumber: 1)) {
+          try tx.rows(byHand)
+        }
+        let first: [Int64] = try tx.values(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" = (SELECT \"value\" FROM json_each(\(json)) LIMIT 1)"
+        )
+        #expect(first == [2])
+      }
+    }
+  }
+
   /// SQLite takes the first element: the DELETE would take one row of the two, and one of an empty list none.
   @Test func aListAfterAnEqualsSignIsRefusedBeforeARowIsReadOrWritten() async throws {
     try await withScratch { folder in
