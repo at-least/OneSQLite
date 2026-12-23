@@ -233,20 +233,27 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `path` would replace the link, and be opened without the log and its writes. Where the path is not UTF-8, by a
   /// link or by the working folder, `log` cannot name the file, as a String cannot.
   ///
-  /// A database is its file with the log and the journal (`-journal`) that stood beside it at the same moment: pieces of two
-  /// moments mix, and damage it. And as the open and each step below can change or delete them, copies are made first. Then:
-  /// - Where a program still has the database open, the rows are copied out through that program, inside a `write`, and it is
-  ///   ended, before any other step: beside its `-shm` file no other process can make a database at the path. A first `read`
-  ///   in it may be refused, or delete the log. Where the file was deleted or renamed, the program holds the database whole,
-  ///   and its close leaves the log. Where the file was emptied in place, the program has no more than the pages in the log
-  ///   and in its memory, and its close may copy the log into the emptied file and delete it: the file that this leaves may
-  ///   lack pages, and is moved to another folder.
-  /// - Who has the very file that the log was written beside, the last database that stood there, moves a journal beside the
-  ///   log to another folder, puts the file at its place and opens again, and the open reads both. It is that file where it
+  /// Until the last step below is done, no program that opens the path is started: once the log is moved away nothing
+  /// refuses its open, and it could make a new database there, whose log SQLite would then write over the file that is
+  /// put back.
+  ///
+  /// A database is its file with the log and the journal (`-journal`) that stood beside it at the same moment: pieces of
+  /// two moments mix, and damage it. And as the next open and each step below can change or delete them, copies are made
+  /// first, of the log and of each file that will be put there. Then:
+  /// - Through each program that still has the database open the rows are copied out, inside a `write`, and it is ended,
+  ///   before any other step: while one of them runs, the open of a file put there can fail with a disk I/O error, and a
+  ///   database that another process makes at the path beside its `-shm` file fails, or loses what was committed to it. A
+  ///   first `read` in such a program may be refused, or delete the log. Where the file was deleted or renamed, the
+  ///   program holds the database whole, and its close leaves the log. Where the file was emptied in place, the program
+  ///   has no more than the pages in the log and in its memory, and its close may copy the log into the emptied file and
+  ///   delete it: the file that this leaves may lack pages, and is moved to another folder.
+  /// - Who has the very file that the log was written beside moves a journal beside the log to another folder, puts the
+  ///   file at its place and opens again, and the open reads both. It is the one that stood there when a program last
+  ///   wrote to the database, and not one put there since, as an older copy may have been. It is still that file where it
   ///   was renamed or moved within its volume, or moved while no program had it open, and written to under no other name
   ///   since. A move to another volume makes a copy, and a program that has the file open goes on writing to the one
-  ///   deleted. A database in WAL has no journal, so one there is not the file's own, and by it SQLite would cut the file to
-  ///   no bytes, and delete the log.
+  ///   deleted. A database in WAL has no journal, so one there is not the file's own, and by it SQLite would cut the file
+  ///   to no bytes, and delete the log.
   /// - Who has any other file, as a backup or a copy is, moves what stands at the file's place, the log and the journal to
   ///   another folder, puts that file there with the log and the journal that were kept with it, and opens again.
   ///   SQLite finds those two by the file's name alone, with `-wal` and `-journal` after it.
@@ -260,17 +267,19 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// Where another program deletes the file during the open itself, the log is kept: the open throws this, `noFile` or
   /// `cannotOpen`, and as `.madeIfMissing` or `.mustBeNew` it may leave an empty file. The same holds of a file that is
-  /// emptied before the open's last look at it. One emptied in the moment between that look and SQLite's first statement is
-  /// a new database to SQLite, which deletes the log.
+  /// emptied before the open's last look at it. But where, in the moment between that look and SQLite's first statement,
+  /// another program empties the file, or moves a database with its log to a path where nothing was, SQLite takes the
+  /// file it has opened for a new database, and deletes the log.
   case logWithoutDatabase(path: String, log: String)
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes
-  /// neither the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The log
-  /// may hold the last writes of a database whose file this one was put over by mistake. A database is its file with the
-  /// log and the journal that stood beside it at the same moment, and pieces of two moments mix and damage it: which file
-  /// goes beside that log, and what is done with any other, the documentation of `logWithoutDatabase` says, and it holds
-  /// here too, once what stands at the path is moved to another folder. The package's words for what is no database name
-  /// the log and the journal, which stand beside the target where a link is at `path`.
+  /// neither the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The
+  /// log may hold the last writes of a database whose file this one was put over by mistake. A database is its file with
+  /// the log and the journal that stood beside it at the same moment, and pieces of two moments mix and damage it: which
+  /// file goes beside that log, and what is done with any other, the documentation of `logWithoutDatabase` says, and it
+  /// holds here too, once what stands at the path is moved to another folder. A file that was written over in place, as
+  /// `cp` does, is to a program that has it open as one emptied in place, and not as one renamed. The package's words for
+  /// what is no database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
@@ -391,9 +400,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .noFile(let path):
       "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
     case .emptyFile(let path):
-      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, beside its target under the target's name); if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
+      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, put all of them at its target, under the target's name, as a file moved to the link's path replaces the link); if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
     case .logWithoutDatabase(let path, let log):
-      "no database is at \(quoted(path)): the file is missing or empty, but its log is still at \(quoted(log)), and may hold the last writes of the database that was there, so the open left the log as it was; copy the log to another folder first, as each step after this can change or delete it; if a program still has that database open, copy the rows out through that program, inside a write, end it, and move a file with bytes that its end left at \(quoted(fileOfTheLog(log))) to another folder, as it was made of the log alone; if you have the very file this log was written beside, the last database that stood at \(quoted(fileOfTheLog(log))), renamed or moved within its volume, or moved while no program had it open, and written to under no other name since, keep a copy of it, move a journal at \(quoted(fileOfTheLog(log) + "-journal")), if there is one, to another folder, put the file at \(quoted(fileOfTheLog(log))) and open again; this log would damage any other file, as a backup or a copy is: for such a file, or where no database is needed there, move what stands at \(quoted(fileOfTheLog(log))), \(quoted(log)) and \(quoted(fileOfTheLog(log) + "-journal")) to another folder, put your file, if any, at \(quoted(fileOfTheLog(log))), and the log and the journal that were kept with it, if any, at \(quoted(log)) and \(quoted(fileOfTheLog(log) + "-journal")), and open again"
+      "no database is at \(quoted(path)): the file is missing or empty, but its log is still at \(quoted(log)), and may hold the last writes of the database that was there, so the open left the log as it was; until you open it again yourself, let no program start that opens this path, as it could make a new database there and write that over the file you put back; copy the log, and each file you will put there, to another folder first, as the steps and the next open can change or delete them; if programs still have that database open, copy the rows out through each, inside a write, end it, and move a file with bytes that its end left at \(quoted(fileOfTheLog(log))) to another folder, as it was made of the log alone; if you have the very file this log was written beside, which is the one that stood at \(quoted(fileOfTheLog(log))) when a program last wrote to that database, and not one put there since, renamed or moved within its volume, or moved while no program had it open, and written to under no other name since, move a journal at \(quoted(fileOfTheLog(log) + "-journal")), if there is one, to another folder, put the file at \(quoted(fileOfTheLog(log))) and open again; this log would damage any other file, as a backup or a copy is: for such a file, or where no database is needed there, move what stands at \(quoted(fileOfTheLog(log))), \(quoted(log)) and \(quoted(fileOfTheLog(log) + "-journal")) to another folder, put your file, if any, at \(quoted(fileOfTheLog(log))), and the log and the journal that were kept with it, if any, at \(quoted(log)) and \(quoted(fileOfTheLog(log) + "-journal")), and open again"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
     case .cannotOpen(let path, let failure):

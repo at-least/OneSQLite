@@ -5,7 +5,7 @@ import Testing
 
 /// `file`: where it is, with no link in its path.
 private func notADatabase(_ file: String) -> String {
-  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal that stand at `\(file)-wal` and `\(file)-journal` to another folder before anything is put or opened there, as the log may hold its last writes"
+  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal, if they are there, at `\(file)-wal` and `\(file)-journal` to another folder before anything is put or opened there, as the log may hold its last writes"
 }
 
 /// What an open does with what it finds at the path, by what its caller expects there.
@@ -343,7 +343,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, beside its target under the target's name); if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, put all of them at its target, under the target's name, as a file moved to the link's path replaces the link); if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])

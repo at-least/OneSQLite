@@ -823,7 +823,7 @@ final class ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal that stand at `\(unsafe String(cString: log))` and `\(unsafe String(cString: sqlite3_filename_journal(ownName)))` to another folder before anything is put or opened there, as the log may hold its last writes",
+        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal, if they are there, at `\(unsafe String(cString: log))` and `\(unsafe String(cString: sqlite3_filename_journal(ownName)))` to another folder before anything is put or opened there, as the log may hold its last writes",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
