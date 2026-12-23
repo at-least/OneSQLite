@@ -744,4 +744,18 @@ extension StatementTests {
       }
     }
   }
+
+  /// A quote that is one Character with the mark after it.
+  @Test func insertGivesTheIdOfARowOfATableWhoseNameHoldsAQuoteThatAMarkFollows() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let table = "a'\u{301}b"
+      let id = try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \(identifier: table) (\"rowid\" INTEGER, \"x\" INTEGER) STRICT")
+        return try tx.insert("INSERT INTO \(identifier: table) (\"rowid\", \"x\") VALUES (7, 8)")
+      }
+      #expect(id == 1, "insert gave \(id), want the row's id, and 7 is the column named rowid")
+    }
+  }
 }

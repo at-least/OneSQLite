@@ -656,6 +656,7 @@ final class ReadLimit: Sendable {
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
   private var ownKept: [String: Statement] = [:]
   var keptCount: Int { kept.count }
+  var ownKeptCount: Int { ownKept.count }
   var busyTimeout: Duration { busyWait.timeout }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
@@ -1076,16 +1077,15 @@ final class ReadLimit: Sendable {
   /// The first of SQLite's names for the rowid that no column of `table` takes; refused where the rowid is none
   /// `insert` can give back: a view's, a virtual table's, a WITHOUT ROWID table's, or one every name hides.
   private func rowidName(of table: String, sql: String) throws(SQLiteError) -> String {
-    let name = table.replacingOccurrences(of: "'", with: "''")
     let names = Self.rowidNames.map { "'\($0)'" }.joined(separator: ", ")
     // an aggregate, so a row comes for a table pragma_table_list does not list under main: sqlite_master, which a
     // CREATE TABLE writes first, and a table made in temp
     let answer = try answerOfOwn(
       """
       SELECT coalesce(max("type"), ''), coalesce(max("wr"), 0), coalesce((SELECT group_concat(lower("name"), ' ') \
-      FROM pragma_table_xinfo('\(name)') WHERE lower("name") IN (\(names))), '') \
-      FROM pragma_table_list WHERE "schema" = 'main' AND "name" = '\(name)'
-      """, inCallOf: sql)
+      FROM pragma_table_xinfo(?1) WHERE lower("name") IN (\(names))), '') \
+      FROM pragma_table_list WHERE "schema" = 'main' AND "name" = ?1
+      """, binding: .text(table), inCallOf: sql)
     if answer[0] == "view" { throw .insertWithoutRowid(sql: sql, table: .view) }
     if answer[0] == "virtual" { throw .insertWithoutRowid(sql: sql, table: .virtual) }
     if answer[1] == "1" { throw .insertWithoutRowid(sql: sql, table: .withoutRowid) }
@@ -1126,13 +1126,20 @@ final class ReadLimit: Sendable {
 
   var isInTransaction: Bool { unsafe sqlite3_get_autocommit(handle) == 0 }
 
+  /// `value` is the statement's `?1`. Each statement of the package's own is kept until the connection closes, so what
+  /// changes from call to call, a table's name too, is bound and never written into its text.
   private func steppingOwn<T>(
-    _ sql: String, _ steps: (Statement) throws(SQLiteError) -> T
+    _ sql: String, binding value: SQLiteValue? = nil,
+    _ steps: (Statement) throws(SQLiteError) -> T
   ) throws(SQLiteError) -> T {
     let statement = try ownStatement(for: sql)
     authorizer.mode = .own
     defer { authorizer.mode = .body }
     defer { statement.resetAndClearBindings() }
+    if let value {
+      let code = statement.bind(value, at: 1)
+      guard code == SQLITE_OK else { throw failure(code, for: sql) }
+    }
     return try steps(statement)
   }
 
@@ -1264,16 +1271,20 @@ final class ReadLimit: Sendable {
   }
 
   /// The answer of `own`, a statement of the package's run inside the call of `sql`, a caller's: a failure names `sql`.
-  func answerOfOwn(_ own: String, inCallOf sql: String) throws(SQLiteError) -> [String] {
+  func answerOfOwn(_ own: String, binding value: SQLiteValue? = nil, inCallOf sql: String)
+    throws(SQLiteError) -> [String]
+  {
     do throws(SQLiteError) {
-      return try answerOfOwn(own)
+      return try answerOfOwn(own, binding: value)
     } catch {
       throw Self.naming(.statement, sql: sql, in: error)
     }
   }
 
-  private func answerOfOwn(_ sql: String) throws(SQLiteError) -> [String] {
-    try steppingOwn(sql) { statement throws(SQLiteError) in
+  private func answerOfOwn(_ sql: String, binding value: SQLiteValue? = nil)
+    throws(SQLiteError) -> [String]
+  {
+    try steppingOwn(sql, binding: value) { statement throws(SQLiteError) in
       let code = statement.step()
       // a PRAGMA that answers nothing is the package's mistake, not SQLite's failure
       guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
@@ -1301,12 +1312,8 @@ final class ReadLimit: Sendable {
   private func rowsOfOwn(_ sql: String, binding value: SQLiteValue? = nil)
     throws(SQLiteError) -> [SQLiteRow]
   {
-    try steppingOwn(sql) { statement throws(SQLiteError) in
-      if let value {
-        let code = statement.bind(value, at: 1)
-        guard code == SQLITE_OK else { throw failure(code, for: sql) }
-      }
-      return try rowsLeft(in: statement, sql: sql, atMostOne: false)
+    try steppingOwn(sql, binding: value) { statement throws(SQLiteError) in
+      try rowsLeft(in: statement, sql: sql, atMostOne: false)
     }
   }
 

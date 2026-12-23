@@ -116,4 +116,23 @@ import Testing
       #expect(connection.writesOfLastParse == .init(hasFirst: true, kept: 0))
     }
   }
+
+  /// A program that makes a table for each day would else keep a statement for each until it closes the database.
+  @Test func anInsertIntoEachOfThreeTablesKeepsAsManyOwnStatementsAsIntoOne() async throws {
+    try await withScratch { folder in
+      let connection = try writer(in: folder)
+      defer { connection.close() }
+      var kept: [Int] = []
+      for day in 1...3 {
+        try run("CREATE TABLE \"day\(day)\" (\"x\" INTEGER NOT NULL) STRICT", on: connection)
+        let sql = "INSERT INTO \"day\(day)\" (\"x\") VALUES (\(day))"
+        _ = try connection.insertion(of: sql, pieces: [sql])
+        kept.append(connection.ownKeptCount)
+      }
+      #expect(
+        kept == [kept[0], kept[0], kept[0]],
+        "after an insert into one, two and three tables the connection keeps \(kept) statements of its own"
+      )
+    }
+  }
 }
