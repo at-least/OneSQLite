@@ -13,6 +13,10 @@ enum WrongFile: String, CaseIterable {
   case startOfTheDatabase = "the first 511 bytes of the database's own file"
   /// Not the one SQLite writes itself, "S". SQLite takes any one byte for an empty file, and deletes the log beside an empty file at its first statement.
   case oneByte = "one byte"
+  /// Fewer bytes than the 16 a database begins with, which SQLite answers as a read cut short.
+  case word = "the 5 bytes `hello`"
+  case startOfTheFirstBytes = "the 6 bytes `SQLite`"
+  case fewZeros = "5 zero bytes"
 
   func bytes(inPlaceOf database: Data) -> Data {
     switch self {
@@ -20,6 +24,9 @@ enum WrongFile: String, CaseIterable {
     case .zeros: Data(repeating: 0, count: 4096)
     case .startOfTheDatabase: database.prefix(511)
     case .oneByte: Data("\n".utf8)
+    case .word: Data("hello".utf8)
+    case .startOfTheFirstBytes: Data("SQLite".utf8)
+    case .fewZeros: Data(repeating: 0, count: 5)
     }
   }
 }
@@ -45,6 +52,9 @@ struct WrongFileCase: CustomTestStringConvertible {
       [LogBeside.ofARow, .withTheFirstPage].flatMap { log in
         [false, true].map { WrongFileCase(wrong: wrong, log: log, besideAJournal: $0) }
       }
+    }
+    + [WrongFile.word, .startOfTheFirstBytes, .fewZeros].flatMap { wrong in
+      [LogBeside.none, .ofARow].map { WrongFileCase(wrong: wrong, log: $0, besideAJournal: false) }
     } + [
       WrongFileCase(wrong: .startOfTheDatabase, log: .ofARow, besideAJournal: false),
       WrongFileCase(wrong: .text, log: .none, besideAJournal: true),

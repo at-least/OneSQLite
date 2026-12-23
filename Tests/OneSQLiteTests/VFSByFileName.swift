@@ -30,6 +30,10 @@ enum VFSByFileName {
   /// Deleted once SQLite has opened it, as by another process at that moment.
   static let deletedOnceOpened = "deleted-once-opened.db"
 
+  /// Once SQLite has opened it, its folder is renamed away and a link to itself put in the folder's place: the system then
+  /// answers ELOOP for the path, to every user, while the file is there still. The folder is one of the test's own.
+  static let behindALoopOnceOpened = "behind-a-loop-once-opened.db"
+
   /// What SQLite asks of its log's file, a cut or a sync, is noted in `askedOfTheLog` and done: for one test alone.
   static let notedLog = "noted-log.db"
   static let askedOfTheLog = Events()
@@ -160,6 +164,11 @@ enum VFSByFileName {
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.deletedOnceOpened) {
         _ = unsafe unlink(path)
+      }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.behindALoopOnceOpened) {
+        let folder = URL(filePath: path).deletingLastPathComponent().path
+        _ = unsafe rename(folder, folder + "-moved")
+        _ = unsafe symlink(folder, folder)
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.refusesTheCopyOfItsLog),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods
