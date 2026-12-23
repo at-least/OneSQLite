@@ -45,12 +45,17 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `-Xcc -fmodule-map-file=.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap`; without it `swiftc` says
   "missing required module 'CSQLite'".
 - An open says what is expected at the path, so a path written wrong is never taken for an empty database:
-  `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is, as a program leaves
-  that made the file and stopped before it wrote a database into it; `.mustBeNew` makes the file and throws
-  `.fileExists` where anything is, also when another process made it a moment before; `.madeIfMissing` takes no file, an
-  empty one and a database. A new file has the permissions SQLite gives it, 0644 less the process's umask. The package
-  deletes no file: one `.mustBeNew` made is left where the open then fails, empty, and where the caller's first write
-  into it fails, which calls `close()` and removes the one file.
+  `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes
+  the file and throws `.fileExists` where anything is, also when another process made it a moment before;
+  `.madeIfMissing` opens the database that is there, and makes one where no file is or an empty one. An empty file is
+  what a program leaves that made the file and stopped before it wrote a database into it, and for a moment also what
+  another process has that is making a database there: do not delete it, but open it as `.madeIfMissing`, which is safe
+  for both. A new file has the permissions SQLite gives it, 0644 less the process's umask. The package deletes no
+  database file: one `.mustBeNew` made is left where the open then fails, empty, and where the caller's first write into
+  it fails, which calls `close()` and removes the one file. A log (`-wal`) or a journal (`-journal`) left beside a
+  missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew` makes a database there, as its rows are of
+  a database that is gone; `.mustExist`, which refuses an empty file, leaves both as they are. So where a database's
+  file was emptied by accident, copy its log first.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON

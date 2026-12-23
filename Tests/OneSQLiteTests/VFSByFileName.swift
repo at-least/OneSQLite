@@ -27,6 +27,9 @@ enum VFSByFileName {
     }
   }
 
+  /// Deleted once SQLite has opened it, as by another process at that moment.
+  static let deletedOnceOpened = "deleted-once-opened.db"
+
   /// What SQLite asks of its log's file, a cut or a sync, is noted in `askedOfTheLog` and done: for one test alone.
   static let notedLog = "noted-log.db"
   static let askedOfTheLog = Events()
@@ -55,6 +58,9 @@ enum VFSByFileName {
         let open = unsafe vfs.pointee.xOpen
       else { return SQLITE_CANTOPEN }
       let code = unsafe open(vfs, name, file, flags, flagsOpened)
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.deletedOnceOpened) {
+        _ = unsafe unlink(path)
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.notedLog + "-wal"), let file = unsafe file
       {
         unsafe file.pointee.pMethods = unsafe notingMethods(as: file.pointee.pMethods)

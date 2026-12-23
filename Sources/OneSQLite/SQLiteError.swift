@@ -205,8 +205,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case rolledBack(sql: String?)
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   case noFile(path: String)
-  /// A file with no bytes, opened as `.mustExist`: a program that made the file and stopped before it wrote a database into
-  /// it leaves one.
+  /// A file with no bytes, opened as `.mustExist`. A program that made the file and stopped before it wrote a database into it
+  /// leaves one, and a file is so for a moment too while another process makes a database in it. The two look the same, so do
+  /// not delete the file, which can be that other process's database: open it as `.madeIfMissing`, which is safe for both.
+  ///
+  /// The refusal leaves a log (`-wal`) beside it as it is, which an open as `.madeIfMissing` deletes: where a database's file
+  /// was emptied by accident, copy its log first.
   case emptyFile(path: String)
   case fileExists(path: String)
   case cannotOpen(path: String, SQLiteFailure)
