@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.0")   // .product(name: "OneSQLite", package: "one-sqlite")
+.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.1")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
@@ -49,15 +49,16 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - An open says what is expected at the path, so a path written wrong is never taken for an empty database:
   `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes
   the file and throws `.fileExists` where anything is, also when another process made it a moment before;
-  `.madeIfMissing` opens the database that is there, and makes one where no file is or an empty one. An empty file is
-  what a program leaves that made the file and stopped before it wrote a database into it, and for a moment also what
-  another process has that is making a database there: do not delete it, but open it as `.madeIfMissing`, which is safe
-  for both. A new file has the permissions SQLite gives it, 0644 less the process's umask. The package deletes no
-  database file: one `.mustBeNew` made is left where the open then fails, empty, and where the caller's first write into
-  it fails, which calls `close()` and removes the one file. A log (`-wal`) or a journal (`-journal`) left beside a
-  missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew` makes a database there, as its rows are of
-  a database that is gone; `.mustExist`, which refuses an empty file, leaves both as they are. So where a database's
-  file was emptied by accident, copy its log and its journal first.
+  `.madeIfMissing` opens the database that is there, and makes one where no file is or an empty one. An empty file is a
+  database whose file was emptied, a file that a program made and stopped before it wrote a database into it, or one in
+  which another process is making a database now, and nothing tells the three apart. So a program that catches
+  `.emptyFile` stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
+  where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less
+  the process's umask. The package deletes no database file: one `.mustBeNew` made is left where the open then fails,
+  empty, and where the caller's first write into it fails, which calls `close()` and removes the one file. A log (`-wal`)
+  or a journal (`-journal`) left beside a missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew`
+  makes a database there, though it may hold the last writes of a database that was there; `.mustExist`, which refuses an
+  empty file, leaves both as they are.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON
@@ -117,7 +118,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `[Int]`.
 - A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a
   file of another kind, found by the open unless it was overwritten since) and `isCorrupt` (damaged, found by the first
-  statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`.
+  statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. Nor is a
+  folder, a pipe or a device: `.mustExist` refuses those by `cannotOpen` with the code 21 since 0.18.0. A device such as
+  /dev/null had the code 26 before, so a catch by `isNotADatabase` no longer takes it in.
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
   those that can have, often one, and of several first those from or to the table that the statement itself writes. They
   are told from the schema: the one that refused can be missing, and one that cannot be it for the rows there are may

@@ -137,6 +137,9 @@ public struct SQLiteFailure: Hashable, Sendable {
 
   /// The file is of another kind (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or inside `failed`
   /// where the file was overwritten since. False of an empty file: `.mustExist` refuses one by `SQLiteError.emptyFile`.
+  /// False also of a folder, a pipe and a device: `.mustExist` refuses those by `cannotOpen` with the code 21
+  /// (SQLITE_MISUSE) since 0.18.0. A device such as /dev/null had the code 26 before, so a catch by `isNotADatabase` took
+  /// it in, and no longer does.
   public var isNotADatabase: Bool { code == SQLITE_NOTADB }
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
   /// statement that reads them, so inside `cannotOpen` or `failed`.
@@ -205,12 +208,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case rolledBack(sql: String?)
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   case noFile(path: String)
-  /// A file with no bytes, opened as `.mustExist`. A program that made the file and stopped before it wrote a database into it
-  /// leaves one, and a file is so for a moment too while another process makes a database in it. The two look the same, so do
-  /// not delete the file, which can be that other process's database: open it as `.madeIfMissing`, which is safe for both.
+  /// A file with no bytes, opened as `.mustExist`. It is one of three things, and nothing tells them apart:
+  /// - a database whose file was emptied: a log (`-wal`) or a journal (`-journal`) beside it may hold its last writes;
+  /// - a file that a program made and stopped before it wrote a database into it;
+  /// - a file in which another process is making a database now.
   ///
-  /// The refusal leaves a log (`-wal`) and a journal (`-journal`) beside it as they are, which an open as `.madeIfMissing`
-  /// deletes: where a database's file was emptied by accident, copy them first.
+  /// So a program that catches this stops and tells its user. It does not delete the file, which can be the one that the
+  /// other process is making its database in. It opens the file as `.madeIfMissing` by itself only where it is sure that no
+  /// database it needs was at that path: that open makes a new, empty database there and deletes the log and the journal,
+  /// which this refusal leaves as they are.
   case emptyFile(path: String)
   case fileExists(path: String)
   case cannotOpen(path: String, SQLiteFailure)
@@ -320,7 +326,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .noFile(let path):
       "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at, or make one there, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
     case .emptyFile(let path):
-      "an empty file is at \(quoted(path)), which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing), which deletes a log (-wal) and a journal (-journal) beside it: where a database's file was emptied by accident, copy them first"
+      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as they may hold the database's last writes and that open deletes them; if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
     case .cannotOpen(let path, let failure):

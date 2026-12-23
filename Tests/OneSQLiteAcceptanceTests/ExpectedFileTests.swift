@@ -104,6 +104,14 @@ private let notADatabase =
           refused?.description
             == "cannot open `\(path)`: \(there) is there, which holds no database: give the path of a file on disk"
         )
+        guard case .cannotOpen(path, let failure) = refused else {
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: .mustExist) of \(there) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+          )
+          continue
+        }
+        #expect(!failure.isNotADatabase, "of \(there) the code is \(failure.code)")
+        #expect(failure.code == 21, "of \(there)")
       }
     }
   }
@@ -220,7 +228,8 @@ private let notADatabase =
     }
   }
 
-  /// By an error of its own: a caller tells a file that a program made and wrote nothing into from a file of another kind.
+  /// By an error of its own: a caller tells an empty file, which may be a database's that was emptied, from a file of another
+  /// kind.
   @Test func anEmptyFileIsRefusedByItsOwnErrorWhereADatabaseMustExistAndStaysEmpty() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
@@ -230,14 +239,14 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing), which deletes a log (-wal) and a journal (-journal) beside it: where a database's file was emptied by accident, copy them first"
+          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as they may hold the database's last writes and that open deletes them; if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
     }
   }
 
-  /// The file of a database may have been emptied by accident, and its log then holds what is left of it.
+  /// The file may be a database's that was emptied, and the log or the journal may then hold its last writes.
   @Test(arguments: ["emptied.db", "emptied.db/"])
   func anEmptyFileIsRefusedWithTheLogAndTheJournalBesideItKeptAsTheyAre(_ name: String)
     async throws

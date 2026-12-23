@@ -7,6 +7,9 @@ public enum SQLiteFile: Hashable, Sendable {
   case mustExist
   /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
   case mustBeNew
+  /// A database there is opened. Where no file is, or an empty one, a new database is made, and a log (`-wal`) and a journal
+  /// (`-journal`) left beside it are deleted, which may hold the last writes of a database that was there: see
+  /// `SQLiteError.emptyFile`.
   case madeIfMissing
 }
 
