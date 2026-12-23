@@ -799,7 +799,8 @@ final class ReadLimit: Sendable {
     let isEmpty =
       found.st_size == 1
       ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
-    // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked
+    // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked, or a link leads to a
+    // name that is not UTF-8, for which that look asked of another file: so this one asks by SQLite's own name
     if isEmpty, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
       throw .logWithoutDatabase(
         path: path,

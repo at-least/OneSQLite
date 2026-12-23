@@ -106,7 +106,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "no database is at `\(path)`, where the file is missing or empty, but its log is still at `\(path)-wal`: a database was there, and the log may hold its last writes, so the open changed nothing; if you have the very file the log belongs to, move a journal (-journal) that stands beside that path to another folder, put the file back at that path and open again (an older copy beside this log gives a damaged database); if no database at that path is needed, move the log to another folder and open again"
+            == "no database is at `\(path)`: the file is missing or empty, but its log is still at `\(path)-wal`, and may hold the last writes of the database that was there, so the open changed nothing; if a program still has that database open, do this before anything else: copy the log to another folder, copy the rows out through that program, inside a write, and end it, and where its end left a file with bytes at `\(path)` and no log, move that file to another folder and put the copy of the log at `\(path)-wal`; if you have the very file the log belongs to, not written to under another name since, move a journal at `\(path)-journal`, if there is one, to another folder, put the file at `\(path)` and open again; if you have only an older copy, or that file written to since, which this log would damage, or need no database there, move the log and that journal to another folder first, then put the file you have, if any, at `\(path)` and open again"
         )
         let after = try filesBeside(path)
         #expect(
@@ -283,10 +283,35 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// A new database made there would delete the log that the first still writes to. The first reads inside a write, as the
+  /// Moved to the path the caller gave, the file would replace the link: SQLite would look for the log beside `link.db`, find
+  /// none, and open the file without the row 2.
+  @Test func theFileMovedWhereTheWordsSayBehindALinkHasTheRowsOfTheFileAndOfTheLog() async throws {
+    try await withScratch { folder in
+      let (file, log) = try await fileAndLog(folder)
+      let target = try newPath(folder)
+      let link = String(target.dropLast("lost.db".count)) + "link.db"
+      try log.write(to: URL(filePath: target + "-wal"))
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "lost.db")
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: link, file: .mustExist)
+      }
+      #expect(
+        refused?.description.contains("put the file at `\(target)` and open again") == true,
+        "it says: \(refused.map { "\($0)" } ?? "nothing")")
+      let moved = folder.appending(path: "moved.db").path
+      try file.write(to: URL(filePath: moved))
+      // as mv does, which replaces what is there
+      let renamed = unsafe rename(moved, target)
+      try #require(renamed == 0, "errno \(errno)")
+      #expect(try await rows(ofDatabaseAt: link, .mustExist) == [1, 2])
+    }
+  }
+
+  /// Another process that began a new database there would delete the log, which the first program still writes to and which
+  /// alone holds its rows. The first itself goes on by the log it has open, refusal or not. It reads inside a write, as the
   /// documentation of the error says: SQLite cannot open the log for a reader that has read nothing before the file went.
-  @Test(arguments: everyKind)
-  func aProgramWhoseFileIsDeletedWhileItIsOpenGoesOnAfterASecondOpen(_ file: SQLiteFile)
+  @Test(.timeLimit(.minutes(1)))
+  func theLogOfAProgramWhoseFileIsMovedWhileItIsOpenIsKeptFromAnotherProcessThatOpensThePath()
     async throws
   {
     try await withScratch { folder in
@@ -296,19 +321,61 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
-      try FileManager.default.removeItem(atPath: path)
-      // held where it was not refused, as another program would hold it
-      var second: SQLiteDatabase?
-      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
-        second = try SQLiteDatabase(path: path, file: file)
-      }
-      let rows: [Int64] = try await first.write { tx in
+      let moved = folder.appending(path: "moved.db").path
+      try FileManager.default.moveItem(atPath: path, toPath: moved)
+      // opens the path as .mustBeNew
+      let second = try Child(
+        try productsFolder().appending(path: "OneSQLiteCrashChild").path, arguments: [path],
+        joiningErrors: true)
+      let said = await second.nextLine()
+      _ = try second.kill()
+      #expect(
+        said?.contains("no database is at `\(path)`: the file is missing or empty") == true,
+        "OneSQLiteCrashChild printed \(said ?? "nothing"), want the words of SQLiteError.logWithoutDatabase"
+      )
+      let rowsOfTheFirst: [Int64] = try await first.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         return try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
-      #expect(rows == [1, 2])
-      await second?.close()
+      #expect(rowsOfTheFirst == [1, 2])
       await first.close()
+      let putBack = unsafe rename(moved, path)
+      try #require(putBack == 0, "errno \(errno)")
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
+    }
+  }
+
+  /// What the words say of a program that still has the database open, whose close here copies the log into the emptied file
+  /// and deletes the log. The row 1 is in the file that was emptied, and the row 2 in the log alone.
+  @Test func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheWordsAreFollowed() async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let made = try await fileAndLog(folder)
+      try made.file.write(to: URL(filePath: path))
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      let theVeryFile = try Data(contentsOf: URL(filePath: path))
+      let emptied = unsafe truncate(path, 0)
+      try #require(emptied == 0, "errno \(errno)")
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+
+      let copyOfTheLog = try Data(contentsOf: URL(filePath: path + "-wal"))
+      let copiedOut: [Int64] = try await program.write { tx in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(copiedOut == [1, 2])
+      await program.close()
+      let left = try filesBeside(path)
+      #expect(left["lost.db-wal"] == nil, "the close left the log")
+      #expect(left["lost.db"]?.isEmpty == false, "the close left the file empty or none")
+      try FileManager.default.moveItem(
+        atPath: path, toPath: folder.appending(path: "left.db").path)
+      try copyOfTheLog.write(to: URL(filePath: path + "-wal"))
+
+      try theVeryFile.write(to: URL(filePath: path))
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
     }
   }
 }

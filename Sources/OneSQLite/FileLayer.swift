@@ -18,8 +18,8 @@ enum FileLayer {
   }
 
   /// What SQLite asks before it opens a log or deletes it: true of a file with bytes and of whatever is no file (a folder),
-  /// false where a file is empty and where nothing is. False too where the question fails: SQLite's open asks it again, and
-  /// tells it.
+  /// false where a file is empty and where nothing is. The question itself never fails on unix (`unixAccess`), and one that did
+  /// counts as false.
   static func holdsSomething(at resolved: String) -> Bool {
     var holds: Int32 = 0
     guard let vfs = unsafe sqlite3_vfs_find(nil), let ask = unsafe vfs.pointee.xAccess,

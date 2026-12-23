@@ -163,39 +163,74 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// As the words of the refusal say. By the journal SQLite would cut the file that was put back to no bytes, and delete the
-  /// log.
+  /// A path beside which the log of a lost database stands and the journal of a first start that was cut short, and that
+  /// database's file, which has the row 1. The row 2 is in the log alone.
+  private func lostBesideAFirstStartsJournal(_ folder: URL) async throws -> (
+    path: String, file: Data
+  ) {
+    let made = try await freshDatabase(folder, readers: 1)
+    try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+    await made.close()
+    let own = folder.appending(path: "test.db").path
+    let db = try SQLiteDatabase(path: own, file: .mustExist)
+    try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+    let file = try Data(contentsOf: URL(filePath: own))
+    let log = try Data(contentsOf: URL(filePath: own + "-wal"))
+    await db.close()
+    let path = folder.appending(path: "lost.db").path
+    try log.write(to: URL(filePath: path + "-wal"))
+    try await firstStartCutShort(folder).journal.write(to: URL(filePath: path + "-journal"))
+    return (path, file)
+  }
+
+  private func moveAway(_ path: String, in folder: URL) throws {
+    try FileManager.default.moveItem(
+      atPath: path, toPath: folder.appending(path: "moved" + path.suffix(4)).path)
+  }
+
+  private func rows(ofDatabaseAt path: String) async throws -> [Int64] {
+    let db = try SQLiteDatabase(path: path, file: .mustExist)
+    let rows: [Int64] = try await db.read { tx in
+      try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+    }
+    await db.close()
+    return rows
+  }
+
+  /// The words of the refusal say so, and LogWithoutDatabaseTests holds them.
   @Test func theVeryFilePutBackOnceAFirstStartsJournalIsMovedAwayHasEveryRow() async throws {
     try await withScratch { folder in
-      let made = try await freshDatabase(folder, readers: 1)
-      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await made.close()
-      let own = folder.appending(path: "test.db").path
-      let db = try SQLiteDatabase(path: own, file: .mustExist)
-      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      let file = try Data(contentsOf: URL(filePath: own))
-      let log = try Data(contentsOf: URL(filePath: own + "-wal"))
-      await db.close()
-
-      let path = folder.appending(path: "lost.db").path
-      try log.write(to: URL(filePath: path + "-wal"))
-      try await firstStartCutShort(folder).journal.write(to: URL(filePath: path + "-journal"))
-      let refused = #expect(throws: SQLiteError.self) {
-        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
-      }
-      #expect(
-        refused?.description.contains(
-          "move a journal (-journal) that stands beside that path to another folder, put the file back at that path and open again"
-        ) == true, "it says: \(refused.map { "\($0)" } ?? "nothing")")
-      try FileManager.default.moveItem(
-        atPath: path + "-journal", toPath: folder.appending(path: "moved-journal").path)
+      let (path, file) = try await lostBesideAFirstStartsJournal(folder)
+      try moveAway(path + "-journal", in: folder)
       try file.write(to: URL(filePath: path))
-      let putBack = try SQLiteDatabase(path: path, file: .mustExist)
-      let rows: [Int64] = try await putBack.read { tx in
-        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2])
+    }
+  }
+
+  /// What the words of the refusal keep off. The open cannot: SQLite's own first start that was cut short looks the same.
+  @Test func theVeryFilePutBackBesideAFirstStartsJournalIsCutToNoBytesAndItsLogDeleted()
+    async throws
+  {
+    try await withScratch { folder in
+      let (path, file) = try await lostBesideAFirstStartsJournal(folder)
+      try file.write(to: URL(filePath: path))
+      #expect(throws: SQLiteError.emptyFile(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
-      #expect(rows == [1, 2])
-      await putBack.close()
+      #expect(try Data(contentsOf: URL(filePath: path)) == Data())
+      #expect(!FileManager.default.fileExists(atPath: path + "-wal"))
+      #expect(!FileManager.default.fileExists(atPath: path + "-journal"))
+    }
+  }
+
+  /// As the words of the refusal say: the log would be mixed into the copy, and the journal cut it to no bytes.
+  @Test func anOlderCopyPutThereOnceTheLogAndTheJournalAreMovedAwayHasItsRows() async throws {
+    try await withScratch { folder in
+      let (path, file) = try await lostBesideAFirstStartsJournal(folder)
+      try moveAway(path + "-wal", in: folder)
+      try moveAway(path + "-journal", in: folder)
+      try file.write(to: URL(filePath: path))
+      #expect(try await rows(ofDatabaseAt: path) == [1])
     }
   }
 
