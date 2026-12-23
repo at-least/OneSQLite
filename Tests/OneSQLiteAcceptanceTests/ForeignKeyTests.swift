@@ -678,7 +678,7 @@ import Testing
       }
       #expect(
         several?.description
-          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `DELETE FROM \"clubs\" WHERE \"id\" = 1`; a row would refer to a row that is not there, by one of these foreign keys: `loans` (`member`) to `members` (`id`); `visits` (`club`) to `clubs` (`id`) (told from the schema, so it can be another): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `DELETE FROM \"clubs\" WHERE \"id\" = 1`; a row would refer to a row that is not there, by one of these foreign keys, or another, as they are told from the schema: `loans` (`member`) to `members` (`id`); `visits` (`club`) to `clubs` (`id`): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
       )
       let one = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute("DELETE FROM \"seats\"") }
@@ -750,6 +750,57 @@ import Testing
         return
       }
       #expect(written(failure.foreignKeys) == [])
+    }
+  }
+
+  /// What README says of the ways to the row that a foreign key refused.
+  @Test func aRowBrokenBeforeIsShownAtAnyTimeAndAWriteWithoutForeignKeysNamesWhatAnActionMends()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        let statements: [SQL] = [
+          "CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+          "CREATE TABLE \"gone\" (\"p\" INTEGER REFERENCES \"p\" (\"id\") ON DELETE CASCADE) STRICT",
+          "CREATE TABLE \"emptied\" (\"p\" INTEGER REFERENCES \"p\" (\"id\") ON DELETE SET NULL) STRICT",
+          "CREATE TABLE \"moved\" (\"p\" INTEGER DEFAULT 2 REFERENCES \"p\" (\"id\") ON DELETE SET DEFAULT) STRICT",
+          "INSERT INTO \"p\" (\"id\") VALUES (1), (2)",
+          "INSERT INTO \"gone\" (\"p\") VALUES (1)",
+          "INSERT INTO \"emptied\" (\"p\") VALUES (1)",
+          "INSERT INTO \"moved\" (\"p\") VALUES (1)",
+        ]
+        for statement in statements { try tx.execute(statement) }
+      }
+      let removal: SQL = "DELETE FROM \"p\" WHERE \"id\" = 1"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in try tx.execute(removal) }
+      }
+      guard case .foreignKeyViolations(let violations) = refused else {
+        Issue.record(
+          "\(removal.text) without foreign keys threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.foreignKeyViolations"
+        )
+        return
+      }
+      #expect(Set(violations.map(\.table)) == ["gone", "emptied", "moved"])
+      try await db.write { tx in try tx.execute(removal) }
+
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"folders\" (\"id\" INTEGER PRIMARY KEY, \"slug\" TEXT UNIQUE, \"parent\" INTEGER REFERENCES \"folders\" (\"id\") ON DELETE SET NULL) STRICT"
+        )
+        try tx.execute(
+          "INSERT INTO \"folders\" (\"id\", \"slug\", \"parent\") VALUES (1, 'a', NULL), (2, 'b', 1)"
+        )
+        // SQLite takes it, and folder 2 then has the parent 1, which it replaced
+        try tx.execute("UPDATE OR REPLACE \"folders\" SET \"slug\" = 'a' WHERE \"id\" = 2")
+      }
+      let broken = try await db.read { tx in
+        try tx.rows("PRAGMA foreign_key_check").map {
+          "\(try $0["table"] as String) \(try $0["rowid"] as Int) \(try $0["parent"] as String)"
+        }
+      }
+      #expect(broken == ["folders 2 folders"])
     }
   }
 

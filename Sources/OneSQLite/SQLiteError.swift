@@ -57,8 +57,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///   - the action deletes the rows, leaves a NULL in the key, or by ON UPDATE CASCADE sets columns declared with the
   ///     types of those referred to, ANY being one type in STRICT tables and another in the rest,
   ///   - no trigger of the table that refers holds the word IGNORE,
-  ///   - nothing else gives a value to the PRIMARY KEY or the rowid of that table, and neither the statement nor a
-  ///     trigger updates it where a REPLACE may delete rows of it,
+  ///   - neither the statement nor a trigger sets the PRIMARY KEY or the rowid of that table, and no other key's action
+  ///     gives a value to it,
+  ///   - neither the statement nor a trigger updates that table where a REPLACE may delete rows of it,
   ///   - what is referred to only goes, by a DELETE, a DROP TABLE, a REPLACE or an action that sets NULL, or it is
   ///     changed by one alone: by the statement, by one trigger, or by the action of one key of which the same holds;
   /// - a key of a table to itself, where anything but its own action updates that table and sets a column of any key from
@@ -422,7 +423,7 @@ extension SQLiteFailure {
       ", by a foreign key that is not known, as the schema shows none that the statement can break (tx.rows(\"PRAGMA foreign_key_check\") shows the rows that refer to nothing already)"
     case 1: ", by the foreign key of \(keys[0]) (told from the schema, so it can be another)"
     default:
-      ", by one of these foreign keys: \(keys.joined(separator: "; ")) (told from the schema, so it can be another)"
+      ", by one of these foreign keys, or another, as they are told from the schema: \(keys.joined(separator: "; "))"
     }
   }
 

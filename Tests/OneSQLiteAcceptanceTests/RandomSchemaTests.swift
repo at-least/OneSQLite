@@ -418,7 +418,8 @@ private struct DrawnSchema {
   }
 
   /// The rule names a key where it cannot show that the key holds, so a key that refused and is not named here is one that
-  /// it wrongly shows to hold. It is mended in `DeclaredKey`, and its kind of schema is made a case of `ForeignKeyTests`.
+  /// it wrongly shows to hold. `DeclaredKey.breakable` says in which places the fault can be, and the kind of schema is made a
+  /// case of `ForeignKeyTests`.
   ///
   /// The counts are the same on every machine, as the numbers drawn and SQLite are. They hold that the run goes on judging
   /// as much, and that the rule names no more keys than it did.

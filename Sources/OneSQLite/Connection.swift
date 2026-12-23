@@ -282,8 +282,8 @@ private struct DeclaredKey {
   }
 
   /// Whether the schema shows that its actions leave no row that refers to what is there no more. Where it does not, the
-  /// key is named. The four conditions are what is known of SQLite, so a key found missing from an error means that one of
-  /// them is wrong or that there is a fifth: it is mended here, with a case of ForeignKeyTests.
+  /// key is named. The four conditions are what is known of SQLite, and one can be wrong or a fifth be missing. The other
+  /// places where `breakable` can leave out the key that refused are named there.
   ///
   /// SQLite runs an action right after each change of a row referred to: it looks up the rows that refer to what was there,
   /// then writes one after the other. So it is enough that what it writes breaks nothing, that it writes every row it looked
@@ -362,6 +362,9 @@ private struct DeclaredKey {
 
   /// Those of `keys` that a statement can break by what it writes to each table, by the schema alone. A key is named where
   /// it cannot be shown to hold: the reader of an error looks for the broken row by the keys it names.
+  ///
+  /// A key found missing from an error is a case for ForeignKeyTests, and the fault is in one of four places: the writes
+  /// that `authorize` tells and who makes them, `isGivenAValue`, `isLookedUpAgain`, or a condition of `isMended`.
   static func breakable(
     among keys: [DeclaredKey], by written: Writes, in schema: SchemaObjects
   ) -> [DeclaredKey] {
