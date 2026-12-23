@@ -794,9 +794,10 @@ final class ReadLimit: Sendable {
       let mayBeAFirstStart = !logHasBytes && start.allSatisfy { $0 == 0 }
       guard start == Self.startOfADatabase || mayBeAFirstStart else { throw notADatabase }
     }
-    guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
-    // no pages in a file that had bytes: it was emptied since
-    if found.st_size > 0 { throw notADatabase }
+    // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
+    if try pragma("PRAGMA page_count", during: .open) == "0", file == .mustExist {
+      throw .emptyFile(path: path)
+    }
   }
 
   /// https://sqlite.org/fileformat.html, 1.3.1: the same in every database, whatever is written to it later.

@@ -208,13 +208,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case noFile(path: String)
   /// A file with no bytes, opened as `.mustExist`. It is one of three things, and nothing tells them apart:
   /// - a database whose file was emptied: a log (`-wal`) beside it may hold its last writes;
-  /// - a file that a program made and stopped before it wrote a database into it;
+  /// - a file that a program made and stopped before it wrote a database into it, or while it did: of the latter the open
+  ///   itself takes the file back to no bytes, by the journal (`-journal`) beside it, which it deletes;
   /// - a file in which another process is making a database now.
   ///
   /// So a program that catches this stops and tells its user. It does not delete the file, which can be the one that the
   /// other process is making its database in. It opens the file as `.madeIfMissing` by itself only where it is sure that no
   /// database it needs was at that path: that open makes a new, empty database there and deletes the log and a journal
-  /// (`-journal`) beside it, which this refusal leaves as they are.
+  /// beside it. This refusal leaves both as they are where the file had no bytes; where it took the file back to none, SQLite
+  /// has deleted both.
   case emptyFile(path: String)
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes neither

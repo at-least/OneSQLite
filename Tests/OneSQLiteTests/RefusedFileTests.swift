@@ -114,16 +114,29 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// The second of two programs that start at one moment finds an empty file, and its first statement the whole database of
-  /// the other. The log's size is asked before the file is looked at: asked after, it is the other program's, beside bytes
-  /// that were read before that program wrote page 1.
-  @Test func aDatabaseThatAnotherProgramMakesAsThisOneLooksAtTheFileIsOpenedWithItsRow()
-    async throws
-  {
+  /// What stands at the path as the second of two programs that start at one moment looks at it.
+  enum FoundByTheSecond: CaseIterable {
+    case anEmptyFile
+    /// With the journal of a first start that a power loss ended, by which the other program takes the file back to empty.
+    case zerosBesideAJournal
+  }
+
+  /// The log's size is asked before the file is looked at: asked after, it is the other program's, beside bytes that were
+  /// read before that program wrote page 1.
+  @Test(arguments: FoundByTheSecond.allCases)
+  func aDatabaseThatAnotherProgramMakesAsThisOneLooksAtTheFileIsOpenedWithItsRow(
+    _ found: FoundByTheSecond
+  ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstLock).path
-      try Data().write(to: URL(filePath: path))
+      switch found {
+      case .anEmptyFile: try Data().write(to: URL(filePath: path))
+      case .zerosBesideAJournal:
+        let start = try await firstStartCutShort(folder)
+        try Data(repeating: 0, count: start.file.count).write(to: URL(filePath: path))
+        try start.journal.write(to: URL(filePath: path + "-journal"))
+      }
       let other = Mutex<Handover<Connection>?>(nil)
       defer { other.withLock { $0 }?.take()?.close() }
       VFSByFileName.once(in: folder) {
@@ -165,6 +178,36 @@ struct WrongFileCase: CustomTestStringConvertible {
           == "SQLite cannot open `\(path)` (266): disk I/O error; look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == bytes)
+    }
+  }
+
+  /// SQLite takes the file back to no bytes by the journal, at its first statement.
+  @Test(arguments: [false, true])
+  func aFirstStartCutShortIsAnEmptyFileToTheNextOpen(_ pageOneIsZeros: Bool) async throws {
+    try await withScratch { folder in
+      let start = try await firstStartCutShort(folder)
+      try #require(start.file.count == 4096)
+      try #require(start.file.starts(with: Data("SQLite format 3\0".utf8)))
+      try #require(start.journal.count == 512)
+      let file = pageOneIsZeros ? Data(repeating: 0, count: start.file.count) : start.file
+      func leave(at path: String) throws {
+        try file.write(to: URL(filePath: path))
+        try start.journal.write(to: URL(filePath: path + "-journal"))
+      }
+      let expected = folder.appending(path: "expected.db").path
+      try leave(at: expected)
+      #expect(throws: SQLiteError.emptyFile(path: expected)) {
+        _ = try SQLiteDatabase(path: expected, file: .mustExist)
+      }
+
+      let path = folder.appending(path: "started-again.db").path
+      try leave(at: path)
+      let db = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      }
+      #expect(try await rowCountOfT(in: db) == 0)
+      await db.close()
     }
   }
 }
