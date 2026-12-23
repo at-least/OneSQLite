@@ -34,9 +34,7 @@ private enum Writer: Hashable {
   case statement
   /// By the bytes of its name.
   case trigger([UInt8])
-  /// A foreign key's, for which SQLite says no name: not which key's it is, nor what started it. The DELETE of a DROP TABLE
-  /// is told so too, for which no key is found: it overtakes no action, as nothing starts it and it fires no trigger of
-  /// its table, so each row is gone before what follows from it begins, and that has ended before the next goes.
+  /// A foreign key's, for which SQLite says no name: not which key's it is, nor what started it.
   case action
 }
 
@@ -396,6 +394,8 @@ private struct ParseReport {
   var altersTable = false
   /// The statement's own.
   var firstWrite: AuthorizedWrite?
+  /// The bytes of the name of the table that a DROP TABLE drops. Its first write is of sqlite_schema.
+  var droppedTable: [UInt8]?
   /// With those of its triggers and of the foreign keys' actions, where the parse was to keep them.
   var writes: Set<AuthorizedWrite> = []
 
@@ -483,16 +483,21 @@ private let authorize:
       mode: authorizer.mode)
     authorizer.report.note(verdict)
     if action == SQLITE_ALTER_TABLE { authorizer.report.altersTable = true }
+    if action == SQLITE_DROP_TABLE {
+      authorizer.report.droppedTable = unsafe name.map { unsafe bytes(of: $0) }
+    }
     let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
     if writes, authorizer.keepsEveryWrite || authorizer.report.firstWrite == nil {
       let table = unsafe name.map { unsafe bytes(of: $0) } ?? []
       let first = authorizer.report.firstWrite
-      // the statement's own go unnamed as a foreign key's action does: those of the first's kind, and an upsert's UPDATE
+      // the statement's own go unnamed as a foreign key's action does: those of the first's kind, an upsert's UPDATE, and the
+      // DELETE of its rows that a DROP TABLE makes
       let isLikeTheStatements =
         first.map {
           $0.table == table
             && ($0.action == action || $0.action == SQLITE_INSERT && action == SQLITE_UPDATE)
         } ?? true
+        || action == SQLITE_DELETE && table == authorizer.report.droppedTable
       let write = unsafe AuthorizedWrite(
         action: action, table: table,
         column: action == SQLITE_UPDATE ? argument.map { unsafe bytes(of: $0) } : nil,

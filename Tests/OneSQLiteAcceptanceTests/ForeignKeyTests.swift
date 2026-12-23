@@ -277,6 +277,13 @@ import Testing
         "INSERT INTO \"notes_fts\" (\"rowid\", \"text\") VALUES (1, 'a')",
         "INSERT INTO \"pinned\" (\"note\") VALUES (1)",
         "INSERT INTO \"shared\" (\"folder\") VALUES (1)",
+        "CREATE TABLE \"quays\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"piers\" (\"v\" INTEGER UNIQUE DEFAULT 7 REFERENCES \"quays\" (\"id\") ON UPDATE CASCADE ON DELETE SET DEFAULT) STRICT",
+        "CREATE TABLE \"ferries\" (\"pier\" INTEGER REFERENCES \"piers\" (\"v\") ON UPDATE CASCADE) STRICT",
+        "CREATE TRIGGER \"moored\" AFTER UPDATE ON \"ferries\" BEGIN UPDATE \"quays\" SET \"id\" = 70 WHERE \"id\" = 7; END",
+        "INSERT INTO \"quays\" (\"id\") VALUES (1), (7)",
+        "INSERT INTO \"piers\" (\"v\") VALUES (1)",
+        "INSERT INTO \"ferries\" (\"pier\") VALUES (1), (1)",
         "CREATE TABLE \"cafe\u{301}\" (\"x\" INTEGER REFERENCES \"streets\" (\"id\")) STRICT",
         "CREATE TABLE \"caf\u{e9}\" (\"x\" INTEGER REFERENCES \"spots\" (\"id\")) STRICT",
         "INSERT INTO \"caf\u{e9}\" (\"x\") VALUES (1)",
@@ -526,6 +533,11 @@ import Testing
       statement: "DELETE FROM \"folders\"", keys: ["shared (folder) to folders (id)"]),
     Refused(
       testDescription: "a DROP TABLE", statement: "DROP TABLE \"seats\"", keys: [seatOfTicket]),
+    Refused(
+      testDescription:
+        "a DROP TABLE whose rows' DELETE changes what a key refers to, as a trigger does too",
+      statement: "DROP TABLE \"quays\"",
+      keys: ["ferries (pier) to piers (v)", "piers (v) to quays (id)"]),
   ])
   func aStatementAForeignKeyRefusesNamesTheKeysItCanBreak(_ refused: Refused) async throws {
     try await withScratch { folder in

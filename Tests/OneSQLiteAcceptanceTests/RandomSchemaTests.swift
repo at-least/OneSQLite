@@ -428,7 +428,7 @@ private struct DrawnSchema {
           keysRefusing: 1080, keysNamed: 2260),
         Counts(
           schemasNotTaken: 17, ran: 1158, failedOtherwise: 336, refused: 770, refusedByNoneAlone: 0,
-          keysRefusing: 1010, keysNamed: 2059),
+          keysRefusing: 1010, keysNamed: 2061),
         Counts(
           schemasNotTaken: 18, ran: 1121, failedOtherwise: 312, refused: 823, refusedByNoneAlone: 0,
           keysRefusing: 1056, keysNamed: 2118),
@@ -440,10 +440,10 @@ private struct DrawnSchema {
           keysRefusing: 947, keysNamed: 1890),
         Counts(
           schemasNotTaken: 16, ran: 1091, failedOtherwise: 381, refused: 800, refusedByNoneAlone: 0,
-          keysRefusing: 1001, keysNamed: 2099),
+          keysRefusing: 1001, keysNamed: 2101),
         Counts(
           schemasNotTaken: 17, ran: 1090, failedOtherwise: 422, refused: 752, refusedByNoneAlone: 0,
-          keysRefusing: 948, keysNamed: 1936),
+          keysRefusing: 948, keysNamed: 1935),
         Counts(
           schemasNotTaken: 19, ran: 1121, failedOtherwise: 369, refused: 758, refusedByNoneAlone: 0,
           keysRefusing: 1002, keysNamed: 1953),
