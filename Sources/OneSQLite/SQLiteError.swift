@@ -230,9 +230,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// `log` is the whole path of the log as SQLite opens it, so a program can move or delete that very file. The database's
   /// file belongs at that path without its `-wal`: where a link is at `path`, that is the link's target, and a file put at
-  /// `path` would replace the link, and be opened without the log and its writes. Only a log beside a link's target whose name
-  /// is not UTF-8, which a String cannot hold, is not found before the open. It is kept, but `.mustExist` throws `noFile`,
-  /// `.mustBeNew` `fileExists`, and `.madeIfMissing` this, with a `log` that names no file, once it has made an empty file.
+  /// `path` would replace the link, and be opened without the log and its writes. Where the path is not UTF-8, by
+  /// a link or by the working folder, `log` cannot name the file, as a String cannot.
   ///
   /// The ways on:
   /// - Where a program still has the database open, this comes before anything else: the log is copied to another folder, the

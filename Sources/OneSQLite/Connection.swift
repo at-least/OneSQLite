@@ -720,7 +720,7 @@ final class ReadLimit: Sendable {
   private static func refuseLogWithoutDatabase(at path: String) throws(SQLiteError) {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
-    let log = resolved + "-wal"
+    let log = Array(resolved.dropLast()) + "-wal".utf8CString
     // another program may act between two of these. One that closes the database, which deletes the log, and then deletes the
     // file still has its file at the first look. One that makes the database has page 1 in the file before its log has a
     // byte, and one that puts the file back has it there: the last look finds either. Where the log alone is deleted after
@@ -728,7 +728,8 @@ final class ReadLimit: Sendable {
     guard !FileLayer.holdsSomething(at: resolved), unsafe Self.isFileWithBytes(log),
       !FileLayer.holdsSomething(at: resolved)
     else { return }
-    throw .logWithoutDatabase(path: path, log: log)
+    throw .logWithoutDatabase(
+      path: path, log: String(decoding: log.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self))
   }
 
   /// Whether a log that may hold writes is at `path`: a folder there is none, and a checkpoint may leave one of no bytes.
@@ -803,8 +804,7 @@ final class ReadLimit: Sendable {
     let isEmpty =
       found.st_size == 1
       ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
-    // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked, or a link leads to a
-    // name that is not UTF-8, for which that look asked of another file: so this one asks by SQLite's own name
+    // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked
     if isEmpty, logHasBytes {
       throw .logWithoutDatabase(
         path: path,

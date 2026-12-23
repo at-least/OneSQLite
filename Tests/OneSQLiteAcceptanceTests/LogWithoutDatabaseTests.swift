@@ -378,4 +378,39 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
     }
   }
+
+  // Apple's file systems take no name that is not UTF-8
+  #if os(Linux)
+    /// A String of the target's bytes names another file, where nothing is.
+    @Test(arguments: everyKind)
+    func aLogBesideTheTargetOfALinkWhoseNameIsNotUTF8IsFoundAndNoFileIsMade(_ file: SQLiteFile)
+      async throws
+    {
+      try await withScratch { folder in
+        let path = try newPath(folder)
+        let home = String(path.dropLast("lost.db".count))
+        func name(_ end: String) -> [CChar] {
+          home.utf8CString.dropLast() + [CChar(bitPattern: 0xE9)] + end.utf8CString
+        }
+        let log = unsafe open(name(".db-wal"), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        try #require(log >= 0, "errno \(errno) as the log was made")
+        let written = unsafe write(log, "a log", 5)
+        close(log)
+        try #require(written == 5)
+        let linked = unsafe symlink(name(".db"), path)
+        try #require(linked == 0, "errno \(errno) as the link was made")
+        let refused = #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: file)
+        }
+        guard case .logWithoutDatabase(path, _) = refused else {
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: \(file)), a link beside whose target a log is, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.logWithoutDatabase with that path"
+          )
+          return
+        }
+        #expect(unsafe access(name(".db"), F_OK) != 0, "the refused open made the target")
+        #expect(unsafe access(name(".db-wal"), F_OK) == 0, "the refused open deleted the log")
+      }
+    }
+  #endif
 }
