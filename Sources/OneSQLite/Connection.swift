@@ -1618,7 +1618,7 @@ final class ReadLimit: Sendable {
   /// that the statement can break: it is parsed again, and the schema is read.
   private func failureReadingForeignKeys(_ code: Int32, for sql: String) -> SQLiteError {
     let error = failure(code, for: sql)
-    guard case .constraint(let cause) = error, cause.isOfForeignKey else { return error }
+    guard case .constraint(let cause) = error, cause.isForeignKeyRefusal else { return error }
     // parsed again: a kept statement's writes are of the schema and the foreign_keys it was first parsed with, and SQLite
     // prepares it again by itself
     let (parsing, parsed, _, report) = sql.withCString {

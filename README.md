@@ -137,6 +137,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
   is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21. What a
   refused open leaves at the path is said by the documentation of `SQLiteError.cannotOpen`.
+- That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
+  a key with RESTRICT has another than the rest.
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
   those that can have, often one, and of several first those from or to the table that the statement itself writes. They
   are told from the schema: the one that refused can be missing, and one that cannot be it for the rows there are may

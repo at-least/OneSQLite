@@ -142,6 +142,12 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
   /// statement that reads them, so inside `cannotOpen` or `failed`.
   public var isCorrupt: Bool { code == SQLITE_CORRUPT }
+  /// A foreign key refused a statement, or a commit: that of a key that is deferred, whose failure has the step `commit`. It
+  /// is inside `SQLiteError.constraint`. True of a key with RESTRICT too, which the code does not say: SQLite gives it 1811,
+  /// a trigger's, and 787 to every other. It goes by SQLite's words, so a trigger that raises those very words, `FOREIGN KEY
+  /// constraint failed`, is taken for a key. The rows that `writeWithoutForeignKeys` finds at its end are no failure of
+  /// SQLite's, but `SQLiteError.foreignKeyViolations`.
+  public var isForeignKeyRefusal: Bool { message == "FOREIGN KEY constraint failed" }
 }
 
 /// A foreign key the schema declares: `columns` of `table` refer to `parentColumns` of `parent`.
@@ -499,9 +505,6 @@ extension SQLiteFailure {
     }
   }
 
-  /// SQLite says so of a key that RESTRICTs too, whose code is a trigger's.
-  var isOfForeignKey: Bool { message == "FOREIGN KEY constraint failed" }
-
   /// SQLite's own words, for a failure told inside the words of another.
   var words: String { "\(message) (\(extendedCode))" }
 
@@ -527,7 +530,7 @@ extension SQLiteFailure {
   }
 
   fileprivate var constraintAdvice: String {
-    if isOfForeignKey {
+    if isForeignKeyRefusal {
       return
         "; a row would refer to a row that is not there\(byWhichKey): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
     }

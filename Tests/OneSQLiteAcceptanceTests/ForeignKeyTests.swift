@@ -850,4 +850,66 @@ import Testing
         "the refused commit says: \(words)")
     }
   }
+
+  /// The codes stand here as what a caller would else go by: that of RESTRICT is a trigger's.
+  @Test(arguments: [
+    (key: "", code: Int32(787), step: SQLiteStep.statement),
+    (key: "ON DELETE RESTRICT", code: 1811, step: .statement),
+    (key: "DEFERRABLE INITIALLY DEFERRED", code: 787, step: .commit),
+  ])
+  func aRefusalByAForeignKeyIsToldByNameWhateverItsCode(key: String, code: Int32, step: SQLiteStep)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+        try tx.execute(
+          SQL(trusted: "CREATE TABLE \"c\" (\"p\" INTEGER REFERENCES \"p\" (\"id\") \(key)) STRICT")
+        )
+        try tx.execute("INSERT INTO \"p\" (\"id\") VALUES (1)")
+        try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (1)")
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("DELETE FROM \"p\"") }
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record(
+          "a DELETE of a row that a key \(key) refers to threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+        return
+      }
+      #expect(failure.isForeignKeyRefusal, "\(failure.message)")
+      #expect(failure.extendedCode == code)
+      #expect(failure.step == step)
+    }
+  }
+
+  /// As the documentation of `isForeignKeyRefusal` says, it goes by SQLite's words.
+  @Test(arguments: [("the rows are kept", false), ("FOREIGN KEY constraint failed", true)])
+  func aTriggersRefusalIsAForeignKeysOnlyByTheSameWords(_ words: String, _ isTaken: Bool)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute(
+          SQL(
+            trusted:
+              "CREATE TRIGGER \"kept\" BEFORE DELETE ON \"t\" BEGIN SELECT RAISE(ABORT, '\(words)'); END"
+          ))
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("DELETE FROM \"t\"") }
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record(
+          "a DELETE that a trigger refuses threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+        return
+      }
+      #expect(failure.isForeignKeyRefusal == isTaken)
+    }
+  }
 }
