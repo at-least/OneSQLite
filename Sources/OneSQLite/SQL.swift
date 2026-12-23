@@ -45,47 +45,85 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       var opening = withoutComments(pieces[i])[...]
       var parentheses = 0
       while true {
-        opening = opening.dropLast(opening.reversed().prefix(while: \.isWhitespace).count)
-        guard opening.hasSuffix("(") else { break }
+        opening = opening.dropLast(opening.reversed().prefix(while: isBlank).count)
+        guard opening.last == UInt8(ascii: "(") else { break }
         parentheses += 1
         opening = opening.dropLast()
       }
-      let before = opening.split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
-      guard before.count == 2, before[1] == "BY",
-        ["ORDER", "GROUP", "PARTITION"].contains(where: before[0].hasSuffix)
+      let before = Array(opening.split(whereSeparator: isBlank).suffix(2))
+      guard before.count == 2, isWord(before[1], "BY"),
+        ["ORDER", "GROUP", "PARTITION"].contains(where: {
+          isWord(before[0].suffix($0.utf8.count), $0)
+        })
       else { return false }
-      var after = pastBlanksAndComments(Substring(pieces[i + 1]))
+      var after = withoutComments(pieces[i + 1]).drop(while: isBlank)
       for _ in 0..<parentheses {
-        guard after.first == ")" else { return false }
-        after = pastBlanksAndComments(after.dropFirst())
+        guard after.first == UInt8(ascii: ")") else { return false }
+        after = after.dropFirst().drop(while: isBlank)
       }
       guard let next = after.first else { return true }
-      if next == "," || next == ")" || next == ";" { return true }
-      let word = after.prefix { $0.isLetter }.uppercased()
+      if [UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains(next) { return true }
+      let word = after.prefix(while: isOfAWord)
       return [
         "ASC", "DESC", "COLLATE", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
         "GROUPS", "UNION",
         "EXCEPT", "INTERSECT",
-      ].contains(word)
+      ].contains { isWord(word, $0) }
     }.map { $0 + 1 }
   }
 
+  /// What SQLite passes over between two words, but for U+FEFF, of which `withoutComments` makes a blank. Any other byte past
+  /// ASCII is one of a name to it, that of a no-break space too.
+  private static func isBlank(_ byte: UInt8) -> Bool {
+    byte == 0x20 || (0x09...0x0D).contains(byte)
+  }
+
+  private static func isOfAWord(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+      UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"), UInt8(ascii: "$"), 0x80...:
+      true
+    default: false
+    }
+  }
+
+  /// Whether the bytes are `wanted`, a word of SQLite's in capitals, in letters of either case.
+  private static func isWord(_ bytes: ArraySlice<UInt8>, _ wanted: String) -> Bool {
+    bytes.elementsEqual(wanted.utf8) { byte, capital in
+      byte == capital || byte == capital | 0x20
+    }
+  }
+
+  /// The bytes of a piece, as SQLite reads them: to Swift a line's end is one Character with the CR before it, and a quote
+  /// or the end of a comment with a mark after it. A comment becomes a blank, and so does U+FEFF where SQLite passes over it:
+  /// everywhere but inside a word, whose letter it is.
+  ///
   /// A piece begins outside quotes: a value never stands inside them.
-  private static func withoutComments(_ piece: String) -> String {
-    var out = ""
-    var rest = piece[...]
+  private static func withoutComments(_ piece: String) -> [UInt8] {
+    let lineFeed = UInt8(ascii: "\n")
+    var out: [UInt8] = []
+    var rest = Array(piece.utf8)[...]
     while let first = rest.first {
-      if rest.hasPrefix("--") {
-        rest = rest.drop { $0 != "\n" }
-      } else if rest.hasPrefix("/*") {
-        guard let end = rest.range(of: "*/") else { return out }
-        rest = rest[end.upperBound...]
-        out += " "
-      } else if let closing = ["'": "'", "\"": "\"", "`": "`", "[": "]"][first] {
+      if rest.starts(with: "--".utf8) {
+        // up to the line feed, a blank itself
+        rest = rest.drop { $0 != lineFeed }
+      } else if rest.starts(with: "/*".utf8) {
+        // the end is looked for after the opening: `/*/` ends none
+        var end = rest.startIndex + 2
+        while !rest[end...].starts(with: "*/".utf8) {
+          guard end < rest.endIndex else { return out }
+          end += 1
+        }
+        rest = rest[(end + 2)...]
+        out.append(UInt8(ascii: " "))
+      } else if let closing = closingQuotes[first] {
         let inside = rest.dropFirst()
-        let end = inside.firstIndex(of: Character(closing)) ?? inside.endIndex
-        out += rest[..<end] + closing
-        rest = end == inside.endIndex ? "" : inside[inside.index(after: end)...]
+        let end = inside.firstIndex(of: closing) ?? inside.endIndex
+        out += rest[..<end] + [closing]
+        rest = inside[end...].dropFirst()
+      } else if rest.starts(with: byteOrderMark), !(out.last.map(isOfAWord) ?? false) {
+        rest = rest.dropFirst(byteOrderMark.count)
+        out.append(UInt8(ascii: " "))
       } else {
         out.append(first)
         rest = rest.dropFirst()
@@ -94,20 +132,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return out
   }
 
-  private static func pastBlanksAndComments(_ text: Substring) -> Substring {
-    var rest = text.drop(while: \.isWhitespace)
-    while true {
-      if rest.hasPrefix("--") {
-        rest = rest.drop { $0 != "\n" }
-      } else if rest.hasPrefix("/*") {
-        guard let end = rest.range(of: "*/") else { return "" }
-        rest = rest[end.upperBound...]
-      } else {
-        return rest
-      }
-      rest = rest.drop(while: \.isWhitespace)
-    }
-  }
+  private static let byteOrderMark = Array("\u{FEFF}".utf8)
+  private static let closingQuotes = [
+    UInt8(ascii: "'"): UInt8(ascii: "'"), UInt8(ascii: "\""): UInt8(ascii: "\""),
+    UInt8(ascii: "`"): UInt8(ascii: "`"), UInt8(ascii: "["): UInt8(ascii: "]"),
+  ]
 
   enum ParameterFault: Equatable {
     case valueNotAParameter(valueNumber: Int)
@@ -229,7 +258,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     }
 
     public mutating func appendInterpolation(identifier: String) {
-      write("\"" + identifier.replacing("\"", with: "\"\"") + "\"")
+      write(quotedName(identifier))
     }
 
     public mutating func appendInterpolation(sql: SQL) {
@@ -254,6 +283,17 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       appendInterpolation(literal: Int64(literal))
     }
   }
+}
+
+/// Each quote doubled by the scalar, as SQLite reads it: to Swift one with a combining mark after it is another Character.
+private func quotedName(_ name: String) -> String {
+  var out = "\"".unicodeScalars
+  for scalar in name.unicodeScalars {
+    if scalar == "\"" { out.append(scalar) }
+    out.append(scalar)
+  }
+  out.append("\"")
+  return String(out)
 }
 
 private func jsonString(_ value: String) -> String {

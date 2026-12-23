@@ -344,7 +344,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
         + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }
           ? "a value stands where a column's name is wanted, so write the name as \\(identifier:)"
-          : "name it with AS")
+          // as Strings, which take two spellings of one accent as equal: the two names look the same in these words
+          : columns.contains(column)
+            ? "SQLite compares names by their bytes, and one of these columns differs from the name asked for only in how its accents are written (\\u{e9}, or e and \\u{301}): write the name as the table or the AS has it"
+            : "name it with AS")
     case .ambiguousColumn(let column, let sql):
       "column \(quoted(column)) appears more than once in the rows of \(quoted(sql)): give each its own name with AS"
     case .mismatch(let column, let sql, let wanted, let found):

@@ -38,9 +38,9 @@ private enum Writer: Hashable {
   case action
 }
 
-/// A name of the schema as SQLite compares it: by its bytes, without the case of the letters of ASCII. Two Strings are
-/// equal also where only the way an accent is written differs, and two that are not UTF-8 may be read as one, while SQLite
-/// holds each such two apart.
+/// A name of the schema, or of a PRAGMA, as SQLite compares it: by its bytes, without the case of the letters of ASCII. Two
+/// Strings are equal also where only the way an accent is written differs, and two that are not UTF-8 may be read as one,
+/// while SQLite holds each such two apart.
 private struct FoldedName: Hashable {
   private let bytes: [UInt8]
   init(_ name: some Sequence<UInt8>) {
@@ -463,11 +463,14 @@ final class Authorizer {
     SQLITE_DROP_TEMP_TRIGGER, SQLITE_DROP_TEMP_VIEW,
   ]
 
-  private static let pragmasWithArgument: Set<String> = [
-    "user_version", "table_info", "table_xinfo", "table_list", "index_list",
-    "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check",
-    "quick_check", "optimize", "incremental_vacuum",
-  ]
+  private static let userVersion = FoldedName("user_version".utf8)
+  private static let checkpoint = FoldedName("wal_checkpoint".utf8)
+  private static let pragmasWithArgument: Set<FoldedName> = Set(
+    [
+      "user_version", "table_info", "table_xinfo", "table_list", "index_list",
+      "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check",
+      "quick_check", "optimize", "incremental_vacuum",
+    ].map { FoldedName($0.utf8) })
 
   static func verdict(
     action: Int32, pragmaName: String?, pragmaArgument: String?, schema: String?, mode: ParseMode
@@ -486,11 +489,11 @@ final class Authorizer {
     if control { return .deny(.transactionControl) }
     if !setting {
       guard let pragmaName else { return .allow }
-      let pragma = pragmaName.lowercased()
+      let pragma = FoldedName(pragmaName.utf8)
       // with no argument it copies the log, which no transaction can
-      guard pragmaArgument != nil || pragma == "wal_checkpoint" else { return .allow }
+      guard pragmaArgument != nil || pragma == checkpoint else { return .allow }
       // the temporary schema's version would stay on this connection alone
-      if pragma == "user_version", schema == "temp" { return .deny(.connectionSetting) }
+      if pragma == userVersion, schema == "temp" { return .deny(.connectionSetting) }
       if pragmasWithArgument.contains(pragma) { return .allow }
     }
     return .deny(.connectionSetting)
@@ -651,14 +654,14 @@ final class ReadLimit: Sendable {
   private let busyWait: BusyWait
 
   static let keptLimit = 128
-  private var kept: [String: (parsed: Parsed, lastUse: UInt64)] = [:]
+  private var kept: [ExactText: (parsed: Parsed, lastUse: UInt64)] = [:]
   private var useCount: UInt64 = 0
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
-  private var ownKept: [String: Statement] = [:]
+  private var ownKept: [ExactText: Statement] = [:]
   var keptCount: Int { kept.count }
   var ownKeptCount: Int { ownKept.count }
   var busyTimeout: Duration { busyWait.timeout }
-  func keeps(_ sql: String) -> Bool { kept[sql] != nil }
+  func keeps(_ sql: String) -> Bool { kept[ExactText(sql)] != nil }
 
   private var limit: ReadLimit?
   private var timedOutError: SQLiteError?
@@ -992,8 +995,9 @@ final class ReadLimit: Sendable {
 
   private func keptStatement(for sql: String, pieces: [String]) throws(SQLiteError) -> Parsed {
     useCount += 1
-    if let found = kept[sql] {
-      kept[sql] = (found.parsed, useCount)
+    let exact = ExactText(sql)
+    if let found = kept[exact] {
+      kept[exact] = (found.parsed, useCount)
       return found.parsed
     }
     let parsed = try makeStatement(sql, pieces: pieces)
@@ -1003,7 +1007,7 @@ final class ReadLimit: Sendable {
       unsafe oldest.value.parsed.statement.finalize()
       kept[oldest.key] = nil
     }
-    kept[sql] = (parsed, useCount)
+    kept[exact] = (parsed, useCount)
     return parsed
   }
 
@@ -1029,13 +1033,14 @@ final class ReadLimit: Sendable {
 
   /// By the pieces, not the text: a value and a parameter written by hand in its place make one text. With the
   /// schema's version, as what the table is decides what is refused.
-  private var insertions: [[String]: (made: [String], schemaVersion: String)] = [:]
+  private var insertions: [[ExactText]: (made: [String], schemaVersion: String)] = [:]
 
   /// The pieces `insert` runs for a statement it was given: a RETURNING of the rowid where the statement ends, its `;`
   /// left out. That it is an INSERT and where it ends SQLite says, so a comment or a WITH before it changes nothing.
   func insertion(of sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
     let schemaVersion = try answerOfOwn("PRAGMA schema_version", inCallOf: sql)[0]
-    if let found = insertions[pieces], found.schemaVersion == schemaVersion { return found.made }
+    let exact = pieces.map(ExactText.init)
+    if let found = insertions[exact], found.schemaVersion == schemaVersion { return found.made }
     let parsed = try makeStatement(sql, pieces: pieces)
     defer { unsafe parsed.statement.finalize() }
     guard let write = parsed.firstWrite, write.action == SQLITE_INSERT,
@@ -1068,7 +1073,7 @@ final class ReadLimit: Sendable {
       throw Self.naming(.statement, sql: sql, in: error)
     }
     if insertions.count >= Self.keptLimit { insertions = [:] }
-    insertions[pieces] = (made, schemaVersion)
+    insertions[exact] = (made, schemaVersion)
     return made
   }
 
@@ -1118,9 +1123,10 @@ final class ReadLimit: Sendable {
   }
 
   private func ownStatement(for sql: String) throws(SQLiteError) -> Statement {
-    if let found = ownKept[sql] { return found }
+    let exact = ExactText(sql)
+    if let found = ownKept[exact] { return found }
     let made = try prepare(sql, as: .own).statement
-    ownKept[sql] = made
+    ownKept[exact] = made
     return made
   }
 
@@ -1709,7 +1715,9 @@ final class ReadLimit: Sendable {
     throws(SQLiteError) -> SchemaObjects
   {
     let replace = #/\breplace\b(?!\s*\()/#.ignoresCase().wordBoundaryKind(.simple)
+      .matchingSemantics(.unicodeScalar)
     let ignore = #/\bignore\b/#.ignoresCase().wordBoundaryKind(.simple)
+      .matchingSemantics(.unicodeScalar)
     let sql = """
       SELECT "rowid", "type" = 'trigger' AS "isTrigger", "rootpage" > 0 AS "rootpage", \
       CAST("tbl_name" AS BLOB) AS "tbl_name", CASE WHEN "sql" LIKE '%replace%' OR "sql" LIKE '%ignore%' \

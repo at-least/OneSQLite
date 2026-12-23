@@ -172,6 +172,10 @@ import Testing
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM \"BY\" BY ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" -- by name, then\n, ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " -- this one first\r\n = \"x\""],
+    // inside a word U+FEFF is a letter of it
+    ["SELECT \"x\" FROM \"t\" ORDER BY\u{FEFF} ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " /*/ , */ = \"x\""],
   ])
   func aValueThatOrdersSomethingOrStandsElsewhereIsNotNamed(_ pieces: [String]) {
     let got = SQL.orderingValueNumber(in: pieces)
@@ -186,6 +190,18 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY (", ")"],
     ["SELECT \"x\" FROM \"t\" ORDER BY -- by its name\n", ""],
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" != '--' ORDER BY ", ""],
+    ["SELECT \"x\" FROM \"t\" -- all\r\nORDER BY ", ""],
+    ["SELECT \"x\" FROM \"t\" /*/ that's all */ ORDER BY ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " /*/ the newest first */"],
+    // a quote or a mark of a comment that is one Character with what joins it
+    ["SELECT \"x\" AS \"\u{301}y\" FROM \"t\" ORDER BY ", ""],
+    ["SELECT \"x\" FROM \"t\" --\u{301} that's all\nORDER BY ", ""],
+    ["SELECT \"x\" FROM \"t\" /*\u{301} that's all */ORDER BY ", ""],
+    // to SQLite a letter, and to Swift equal to the quote `
+    ["SELECT \"x\" AS \u{1FEF} FROM \"t\" ORDER BY ", ""],
+    // to SQLite a blank
+    ["SELECT \"x\" FROM \"t\" ORDER BY \u{FEFF}", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " \u{FEFF}DESC"],
   ])
   func aValueThatIsTheWholeFirstTermOfAnOrderingIsNamedBeforeACommentOrInParentheses(
     _ pieces: [String]

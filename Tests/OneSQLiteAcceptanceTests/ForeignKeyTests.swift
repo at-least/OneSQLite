@@ -359,6 +359,12 @@ import Testing
       keys: ["tagged (tag) to tags (id)"]
     ),
     Refused(
+      testDescription:
+        "an UPDATE that calls replace() with a name that begins with a combining mark",
+      statement:
+        "UPDATE \"members\" SET \"club\" = 9, \"name\" = (SELECT replace(\u{301}m, 'a', 'b') FROM (SELECT 'a' AS \u{301}m))",
+      keys: [clubOfMember]),
+    Refused(
       testDescription: "an UPDATE with a word that only begins as REPLACE",
       statement: "UPDATE \"members\" SET \"club\" = 9, \"name\" = 'replacement'",
       keys: [clubOfMember]),

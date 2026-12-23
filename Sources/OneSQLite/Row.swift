@@ -4,15 +4,15 @@ public import Foundation
 final class Columns: Sendable {
   fileprivate let sql: String
   let names: [String]
-  private let index: [String: Int]
-  private let repeated: Set<String>
+  private let index: [ExactText: Int]
+  private let repeated: Set<ExactText>
 
   init(sql: String, names: [String]) {
     self.sql = sql
     self.names = names
-    var index: [String: Int] = [:]
-    var repeated: Set<String> = []
-    for (i, name) in names.enumerated() {
+    var index: [ExactText: Int] = [:]
+    var repeated: Set<ExactText> = []
+    for (i, name) in names.map(ExactText.init).enumerated() {
       if index[name] == nil { index[name] = i } else { repeated.insert(name) }
     }
     self.index = index
@@ -20,10 +20,11 @@ final class Columns: Sendable {
   }
 
   fileprivate func position(of name: String) throws(SQLiteError) -> Int {
-    guard let position = index[name] else {
+    let exact = ExactText(name)
+    guard let position = index[exact] else {
       throw .noSuchColumn(column: name, sql: sql, columns: names)
     }
-    guard !repeated.contains(name) else { throw .ambiguousColumn(column: name, sql: sql) }
+    guard !repeated.contains(exact) else { throw .ambiguousColumn(column: name, sql: sql) }
     return position
   }
 }
