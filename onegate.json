@@ -29,7 +29,7 @@
         {
           "check": "programs",
           "refuse-lines": {
-            "pattern": "\\bProcess(\\.init)?\\s*\\(|\\bProcess\\.run\\b",
+            "pattern": "^(?!\\s*//).*\\bProcess\\b",
             "among": ["Tests/OneSQLiteAcceptanceTests", "Tests/OneSQLiteTests", "Tests/TestSupport"],
             "endings": [".swift"]
           },
