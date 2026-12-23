@@ -7,10 +7,16 @@ import Testing
 enum Lost: String, CaseIterable, CustomTestStringConvertible {
   case missing = "a missing file"
   case empty = "an empty file"
+  /// SQLite writes that byte as it opens the file, and takes it for none.
+  case emptyOnFAT = "a file with the one byte of an empty one on a FAT volume of a Mac"
   var testDescription: String { rawValue }
 
   func leave(at path: String) throws {
-    if self == .empty { try Data().write(to: URL(filePath: path)) }
+    switch self {
+    case .missing: break
+    case .empty: try Data().write(to: URL(filePath: path))
+    case .emptyOnFAT: try Data("S".utf8).write(to: URL(filePath: path))
+    }
   }
 }
 
@@ -168,8 +174,8 @@ private let everyKind = [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing]
   private func outcomeWithNoLog(_ path: String, _ file: SQLiteFile, _ lost: Lost) -> Outcome {
     switch (file, lost) {
     case (.mustExist, .missing): .refused(.noFile(path: path))
-    case (.mustExist, .empty): .refused(.emptyFile(path: path))
-    case (.mustBeNew, .empty): .refused(.fileExists(path: path))
+    case (.mustExist, .empty), (.mustExist, .emptyOnFAT): .refused(.emptyFile(path: path))
+    case (.mustBeNew, .empty), (.mustBeNew, .emptyOnFAT): .refused(.fileExists(path: path))
     case (.mustBeNew, .missing), (.madeIfMissing, _): .opened(tables: 0)
     }
   }

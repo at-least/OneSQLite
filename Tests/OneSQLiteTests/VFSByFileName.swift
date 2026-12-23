@@ -83,6 +83,9 @@ enum VFSByFileName {
   /// after the look at whether anything is at the path, and before the file is made.
   static let actedOnBeforeItIsMade = "acted-on-before-it-is-made.db"
 
+  /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT volume of a Mac.
+  static let onFAT = "on-fat.db"
+
   /// Never made, as on a disk with no room for one more file: SQLite's second try, for reading, finds none.
   static let neverMade = "never-made.db"
 
@@ -168,6 +171,15 @@ enum VFSByFileName {
       {
         let acted = act()
         guard acted == SQLITE_OK else { return acted }
+      }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.onFAT), let file = unsafe file,
+        let methods = unsafe file.pointee.pMethods
+      {
+        var found = stat()
+        if unsafe stat(path, &found) == 0, found.st_size == 0 {
+          let written = unsafe methods.pointee.xWrite(file, "S", 1, 0)
+          guard written == SQLITE_OK else { return written }
+        }
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.deletedOnceOpened) {
         _ = unsafe unlink(path)

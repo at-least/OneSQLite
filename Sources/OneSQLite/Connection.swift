@@ -728,7 +728,7 @@ final class ReadLimit: Sendable {
       // of the file first, both answers could be right and the refusal wrong
       guard try FileLayer.holdsSomething(at: log),
         log.found.map({ $0.st_mode & S_IFMT == S_IFREG }) == true,
-        try !FileLayer.holdsSomething(at: resolved)
+        try FileLayer.isMissingOrEmpty(at: resolved)
       else { return }
     } catch {
       throw .cannotOpen(
@@ -826,8 +826,11 @@ final class ReadLimit: Sendable {
     // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
     let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
     let reason = errno
+    let isEmpty =
+      found.st_size == 1
+      ? try firstBytes(1) == [FileLayer.byteOfAnEmptyFile] : found.st_size == 0
     // the file was there as `refuseLogWithoutDatabase` looked, and was deleted or emptied since
-    if found.st_size == 0, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
+    if isEmpty, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
       throw .logWithoutDatabase(
         path: path,
         log: unsafe String(cString: sqlite3_filename_wal(sqlite3_db_filename(handle, "main"))))
@@ -840,15 +843,15 @@ final class ReadLimit: Sendable {
       }
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
       // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
-      if found.st_size == 0 { throw .emptyFile(path: path) }
+      if isEmpty { throw .emptyFile(path: path) }
     }
     let notADatabase = Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:
         "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log (-wal) and the journal (-journal) that stand beside the path to another folder before anything is put or opened there, as the log may hold its last writes",
       busyTimeout: busyWait.timeout)
-    // SQLite takes a file of one byte for one with no pages
-    if found.st_size == 1 { throw notADatabase }
+    // SQLite takes a file of any one byte for one with no pages
+    if found.st_size == 1, !isEmpty { throw notADatabase }
     if found.st_size > 1 {
       let start = try firstBytes(Self.startOfADatabase.count)
       // a power loss while a first start writes page 1 can leave zeros in its place, beside the journal by which SQLite takes

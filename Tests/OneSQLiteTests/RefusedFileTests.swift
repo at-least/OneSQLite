@@ -11,7 +11,7 @@ enum WrongFile: String, CaseIterable {
   case text = "6000 bytes of text"
   case zeros = "4096 zero bytes"
   case startOfTheDatabase = "the first 511 bytes of the database's own file"
-  /// SQLite takes one byte for an empty file, and deletes the log beside an empty file at its first statement.
+  /// Not the one SQLite writes itself, "S". SQLite takes any one byte for an empty file, and deletes the log beside an empty file at its first statement.
   case oneByte = "one byte"
 
   func bytes(inPlaceOf database: Data) -> Data {
@@ -262,6 +262,30 @@ struct WrongFileCase: CustomTestStringConvertible {
       let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(rows == [41])
       await db.close()
+    }
+  }
+
+  /// SQLite takes the byte for none, and any other file of one byte is refused as no database.
+  @Test(arguments: [
+    (SQLiteFile.madeIfMissing, false), (.madeIfMissing, true), (.mustBeNew, false),
+  ])
+  func aDatabaseIsMadeOnAVolumeWhereSQLiteWritesAByteIntoAnEmptyFile(
+    _ file: SQLiteFile, besideAnEmptyFile: Bool
+  ) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.onFAT).path
+      if besideAnEmptyFile { try Data().write(to: URL(filePath: path)) }
+      let db = try SQLiteDatabase(path: path, file: file)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (41)")
+      }
+      await db.close()
+      let again = try SQLiteDatabase(path: path, file: .mustExist)
+      let rows: [Int64] = try await again.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
+      #expect(rows == [41])
+      await again.close()
     }
   }
 

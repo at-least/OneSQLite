@@ -48,6 +48,27 @@ enum FileLayer {
     return holds != 0
   }
 
+  /// On a FAT volume of a Mac SQLite writes this byte into an empty file as it opens it (`findInodeInfo`), and on every system
+  /// it takes a file of one byte for an empty one (`unixFileSize`). It is also the first byte of every database.
+  static let byteOfAnEmptyFile = UInt8(ascii: "S")
+
+  /// Whether SQLite would make a database there: nothing is at the path, or a file with no bytes or with that one alone.
+  /// Only a file of one byte is opened.
+  static func isMissingOrEmpty(at resolved: Name) throws(Refusal) -> Bool {
+    guard try holdsSomething(at: resolved) else { return true }
+    guard let found = resolved.found, found.st_mode & S_IFMT == S_IFREG, found.st_size == 1
+    else { return false }
+    return try unsafe open(resolved, SQLITE_OPEN_READONLY) { file, _ throws(Refusal) in
+      var byte: UInt8 = 0
+      guard let read = unsafe file.pointee.pMethods?.pointee.xRead else {
+        throw Refusal(code: SQLITE_IOERR, errno: 0)
+      }
+      let code = unsafe read(file, &byte, 1, 0)
+      guard code == SQLITE_OK else { throw Refusal(code: code, errno: errno) }
+      return byte == byteOfAnEmptyFile
+    }
+  }
+
   /// Makes an empty file at `path`, with the permissions SQLite gives a file it makes. False where a file is there already,
   /// which it leaves as it is.
   static func makeFile(at path: String) throws(Refusal) -> Bool {
