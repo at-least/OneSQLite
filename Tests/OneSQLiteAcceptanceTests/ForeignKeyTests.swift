@@ -670,7 +670,7 @@ import Testing
     }
   }
 
-  @Test func oneKeyIsNamedAsTheOneAndSeveralAsThoseItCanHaveBeen() async throws {
+  @Test func theErrorSaysOfOneKeyAndOfSeveralThatItCanBeAnother() async throws {
     try await withScratch { folder in
       let db = try await club(folder)
       let several = await #expect(throws: SQLiteError.self) {
@@ -678,14 +678,14 @@ import Testing
       }
       #expect(
         several?.description
-          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `DELETE FROM \"clubs\" WHERE \"id\" = 1`; a row would refer to a row that is not there, by one of these foreign keys, of which SQLite does not say which: `loans` (`member`) to `members` (`id`); `visits` (`club`) to `clubs` (`id`): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `DELETE FROM \"clubs\" WHERE \"id\" = 1`; a row would refer to a row that is not there, by one of these foreign keys: `loans` (`member`) to `members` (`id`); `visits` (`club`) to `clubs` (`id`) (told from the schema, so it can be another): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
       )
       let one = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute("DELETE FROM \"seats\"") }
       }
       #expect(
         one?.description.contains(
-          "a row that is not there, by the foreign key of `tickets` (`row`, `number`) to `seats` (`row`, `number`): insert"
+          "a row that is not there, by the foreign key of `tickets` (`row`, `number`) to `seats` (`row`, `number`) (told from the schema, so it can be another): insert"
         ) == true, "one key says: \(one.map { "\($0)" } ?? "no SQLiteError")")
     }
   }
@@ -775,6 +775,13 @@ import Testing
         }
       }
       #expect(left.list == ["c 1 p"])
+      guard case .constraint(let failure) = refused else {
+        Issue.record(
+          "a commit with a row of c that refers to no row of p threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
+        return
+      }
+      #expect(written(failure.foreignKeys) == [])
       let words = refused?.description ?? ""
       #expect(
         words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"),

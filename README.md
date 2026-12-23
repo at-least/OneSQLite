@@ -102,10 +102,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file of another kind or an empty one, found by the open unless it was overwritten since) and `isCorrupt` (damaged,
   found by the first statement that meets it).
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
-  those that can have, by the schema: the one that refused is always among them, and often it is the only one. One that
-  cannot be it for the rows there are may stand among them; the documentation of `foreignKeys` says of which kinds. Which
-  row it was is told only by `writeWithoutForeignKeys`, and by `PRAGMA foreign_key_check` read at the end of a body whose
-  key is `DEFERRABLE INITIALLY DEFERRED`: a row refused at once is there no more.
+  those that can have, often one. They are told from the schema: the one that refused can be missing, and one that cannot
+  be it for the rows there are may stand among them; the documentation of `foreignKeys` says of which kinds. Which row it
+  was is told only by `writeWithoutForeignKeys`, which runs no `CASCADE` or `SET NULL` and so names the rows that one
+  would have mended too, and by `PRAGMA foreign_key_check` read at the end of a body whose key is
+  `DEFERRABLE INITIALLY DEFERRED`: a row refused at once is there no more.
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`

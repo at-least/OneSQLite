@@ -45,9 +45,10 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// stands here also for the one lock SQLite does not wait for: that of another connection's copy of the log, met by
   /// `emptyWriteAheadLog()`. Nil in any other failure.
   public let busyTimeout: Duration?
-  /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. The one that
-  /// refused is always among them, and often it is the only one. They are told by the schema alone, from what the
-  /// statement, its triggers and the keys' own actions can write, so one that no row broke may stand among them:
+  /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
+  /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
+  /// can be missing, and one that no row broke may stand among them. Often one is named. README says how to learn which
+  /// row it was, under "SQLite does not say which foreign key refused a statement". These are named:
   /// - a key whose columns are set, or whose table is inserted into, also where the INSERT leaves the key's column out;
   /// - a key that is DEFERRABLE INITIALLY DEFERRED, which only a commit is refused for unless its action is RESTRICT;
   /// - a key to rows that go, or whose columns referred to are set, with NO ACTION or RESTRICT;
@@ -56,10 +57,10 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///   - the action deletes the rows, leaves a NULL in the key, or by ON UPDATE CASCADE sets columns declared with the
   ///     types of those referred to, ANY being one type in STRICT tables and another in the rest,
   ///   - no trigger of the table that refers holds the word IGNORE,
-  ///   - nothing else sets the PRIMARY KEY or the rowid of that table, and neither the statement nor a trigger updates
-  ///     it where a REPLACE may delete rows of it,
-  ///   - what is referred to only goes, by a DELETE, a REPLACE or an action that sets NULL, or it is changed by one
-  ///     alone: by the statement, by one trigger, or by the action of one key of which the same holds;
+  ///   - nothing else gives a value to the PRIMARY KEY or the rowid of that table, and neither the statement nor a
+  ///     trigger updates it where a REPLACE may delete rows of it,
+  ///   - what is referred to only goes, by a DELETE, a DROP TABLE, a REPLACE or an action that sets NULL, or it is
+  ///     changed by one alone: by the statement, by one trigger, or by the action of one key of which the same holds;
   /// - a key of a table to itself, where anything but its own action updates that table and sets a column of any key from
   ///   it or to it: SQLite then looks the key up again, and refuses a row whose reference was broken before.
   ///
@@ -73,7 +74,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// - where a table has an INTEGER PRIMARY KEY and a column named ROWID, in capitals, an UPDATE that sets that column,
   ///   or the rowid by its name oid or _rowid_, is taken to set both.
   ///
-  /// Empty for any other failure, and where they could not be told, which the error's words then say with why.
+  /// Empty for any other failure; for a commit refused for a key that is DEFERRABLE INITIALLY DEFERRED, whose words say
+  /// how to see the rows; where the schema shows none that the statement can break; and where they could not be told. In
+  /// the last two the error's words say so, with what to do or why.
   public private(set) var foreignKeys: [SQLiteForeignKey] = []
   /// Why `foreignKeys` could not be told; nil where they were, or had not to be.
   private(set) var foreignKeysUnread: ForeignKeysUnread?
@@ -405,7 +408,7 @@ extension SQLiteFailure {
   /// SQLite's own words, for a failure told inside the words of another.
   var words: String { "\(message) (\(extendedCode))" }
 
-  /// Which key, as far as the schema tells: ` by the foreign key of …`.
+  /// Which key, as far as the schema shows it.
   private var byWhichKey: String {
     if let foreignKeysUnread {
       return ", by a foreign key that is not known, as \(foreignKeysUnread.words)"
@@ -415,10 +418,11 @@ extension SQLiteFailure {
       "\(quoted($0.table)) (\(columns($0.columns))) to \(quoted($0.parent)) (\(columns($0.parentColumns)))"
     }
     return switch keys.count {
-    case 0: ""
-    case 1: ", by the foreign key of \(keys[0])"
+    case 0:
+      ", by a foreign key that is not known, as the schema shows none that the statement can break (tx.rows(\"PRAGMA foreign_key_check\") shows the rows that refer to nothing already)"
+    case 1: ", by the foreign key of \(keys[0]) (told from the schema, so it can be another)"
     default:
-      ", by one of these foreign keys, of which SQLite does not say which: \(keys.joined(separator: "; "))"
+      ", by one of these foreign keys: \(keys.joined(separator: "; ")) (told from the schema, so it can be another)"
     }
   }
 

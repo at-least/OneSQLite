@@ -23,6 +23,9 @@ private struct Draws {
 /// Three tables of three rows whose foreign keys, types, defaults and triggers are drawn. Every column holds 1, 2 and 3
 /// from its table's first row to its last, but `d` and `n`, which hold drawn ones of them: NULL where a key would not find
 /// the row it refers to.
+///
+/// Not drawn: a DEFAULT on `id`, `u` or `v`, so none on what a key of one column refers to, and a row whose reference is
+/// broken before the statement. Such are the cases of `ForeignKeyTests` alone.
 private struct DrawnSchema {
   struct Key {
     let child: String
@@ -414,8 +417,8 @@ private struct DrawnSchema {
     }
   }
 
-  /// With a key left out, an error can name another as the one. A key left out here is a kind of schema for the cases of
-  /// `ForeignKeyTests`, and for `DeclaredKey.isMended`.
+  /// The rule names a key where it cannot show that the key holds, so a key that refused and is not named here is one that
+  /// it wrongly shows to hold. It is mended in `DeclaredKey`, and its kind of schema is made a case of `ForeignKeyTests`.
   ///
   /// The counts are the same on every machine, as the numbers drawn and SQLite are. They hold that the run goes on judging
   /// as much, and that the rule names no more keys than it did.
@@ -448,7 +451,7 @@ private struct DrawnSchema {
           schemasNotTaken: 19, ran: 1121, failedOtherwise: 369, refused: 758, refusedByNoneAlone: 0,
           keysRefusing: 1002, keysNamed: 2027),
       ]))
-  func theKeyThatRefusedIsAmongThoseNamedWhateverTheSchema(_ seed: UInt64, _ held: Counts)
+  func theKeyThatRefusedIsAmongThoseNamedInEachSchemaDrawn(_ seed: UInt64, _ held: Counts)
     async throws
   {
     let (counts, leftOut) = try await judge(schemasOf: seed)

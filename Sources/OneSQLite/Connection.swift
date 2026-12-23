@@ -269,8 +269,9 @@ private struct DeclaredKey {
     }
   }
 
-  /// Whether its actions surely leave no row that refers to what is there no more. What this does not show is taken for
-  /// broken: a schema nobody thought of costs a key too many, and never leaves out the one that refused.
+  /// Whether the schema shows that its actions leave no row that refers to what is there no more. Where it does not, the
+  /// key is named. The four conditions are what is known of SQLite, so a key found missing from an error means that one of
+  /// them is wrong or that there is a fifth: it is mended here, with a case of ForeignKeyTests.
   ///
   /// SQLite runs an action right after each change of a row referred to: it looks up the rows that refer to what was there,
   /// then writes one after the other. So it is enough that what it writes breaks nothing, that it writes every row it looked
@@ -347,8 +348,8 @@ private struct DeclaredKey {
       || changes.effects(on: table, butOf: this).contains { !$0.writes.columns.isEmpty }
   }
 
-  /// Those of `keys` that a statement can break by what it writes to each table, by the schema alone. A key too many
-  /// rather than one too few: an error that names one key names it as the one.
+  /// Those of `keys` that a statement can break by what it writes to each table, by the schema alone. A key is named where
+  /// it cannot be shown to hold: the reader of an error looks for the broken row by the keys it names.
   static func breakable(
     among keys: [DeclaredKey], by written: Writes, in schema: SchemaObjects
   ) -> [DeclaredKey] {
