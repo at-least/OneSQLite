@@ -77,6 +77,49 @@ import Testing
     }
   }
 
+  /// By the path of a link, or with a `/` at its end, no log stands under the path's own name: SQLite's is beside the file
+  /// it opened.
+  @Test(arguments: ["link.db", "test.db/", "missing/../test.db"])
+  func aRemovedTextInTheLogIsFoundByEachPathThatSQLiteOpensTheDatabaseBy(_ name: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let own = folder.appending(path: "test.db").path
+      try FileManager.default.createSymbolicLink(
+        atPath: folder.appending(path: "link.db").path, withDestinationPath: "test.db")
+      await (try freshDatabase(folder)).close()
+      let path = folder.path + "/" + name
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
+      }
+      try await db.write { tx in try tx.execute("DELETE FROM \"notes\"") }
+      #expect(try filesHolding(textToForget, ofDatabaseAt: path) == ["test.db-wal"])
+      #expect(try filesHolding(textToForget, ofDatabaseAt: own) == ["test.db-wal"])
+      await db.close()
+    }
+  }
+
+  // Apple's file systems take no name that is not UTF-8
+  #if os(Linux)
+    /// A String of the target's bytes names another file, where nothing is.
+    @Test func aTextIsFoundBesideTheTargetOfALinkWhoseNameIsNotUTF8() async throws {
+      try await withScratch { folder in
+        let link = folder.appending(path: "link.db").path
+        let linked = unsafe symlink([CChar(bitPattern: 0xE9)] + ".db".utf8CString, link)
+        try #require(linked == 0, "errno \(errno) as the link was made")
+        let db = try SQLiteDatabase(path: link, file: .madeIfMissing)
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT NOT NULL) STRICT")
+          try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
+        }
+        #expect(try filesHolding(textToForget, ofDatabaseAt: link) == ["\u{FFFD}.db-wal"])
+        await db.close()
+      }
+    }
+  #endif
+
   @Test func aSearchThatWouldFindNothingWhateverTheFilesHoldIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -88,6 +131,20 @@ import Testing
         empty?.description
           == "filesHolding(_:ofDatabaseAt:) was given an empty text, which no search finds: give the words to look for"
       )
+      let withNUL = #expect(throws: SQLiteTestingError.self) {
+        try filesHolding("a", ofDatabaseAt: path + "\0")
+      }
+      #expect(
+        withNUL?.description.hasSuffix(
+          "test.db\\0\", of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, or as a folder on the way is a file or one this process may not search: give the path the database was opened with, and let this process search its folders"
+        ) == true, "it says: \(withNUL.map { "\($0)" } ?? "nothing")")
+      let folderThere = #expect(throws: SQLiteTestingError.self) {
+        try filesHolding("a", ofDatabaseAt: folder.path)
+      }
+      #expect(
+        folderThere?.description.hasSuffix(
+          ": a database's file and the three beside it are files on disk, so look at what is there")
+          == true, "it says: \(folderThere.map { "\($0)" } ?? "nothing")")
       let absent = folder.appending(path: "tset.db").path
       let missing = #expect(throws: SQLiteTestingError.self) {
         try filesHolding("a", ofDatabaseAt: absent)

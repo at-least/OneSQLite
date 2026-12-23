@@ -235,10 +235,11 @@ try executeWithoutSecureDelete("DELETE FROM \"notes\" WHERE \"id\" = \(id)", onD
 #expect(try filesHolding("words of the note", ofDatabaseAt: path) == [])
 ```
 
-`filesHolding` reads the file and its `-wal`, `-shm` and `-journal`. It is for tests, as a process that reads a file and
-closes it gives up the locks its own SQLite holds on that file: while the test's process has the database open, no other
-process may. It does not show that a full-text index is clean: the
-index keeps each word apart, and of some only the end, until it is told not to, as said above.
+`filesHolding` reads the file and its `-wal`, `-shm` and `-journal`, and returns the names of those that hold the text. Where
+the path is a link, they are the files SQLite uses: the link's target and the three beside it. It is for tests, as a process
+that reads a file and closes it gives up the locks its own SQLite holds on that file: while the test's process has the
+database open, no other process may. It does not show that a full-text index is clean: the index keeps each word apart, and
+of some only the end, until it is told not to, as said above.
 
 ## Ask a statement's plan
 

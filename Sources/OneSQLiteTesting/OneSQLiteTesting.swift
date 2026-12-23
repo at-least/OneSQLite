@@ -1,8 +1,13 @@
 import Foundation
 public import OneSQLite
 
-/// For a test: the names of the database's files whose bytes hold `text`, of the file at `path` and of its `-wal`,
-/// `-shm` and `-journal` beside it. None: a program that reads the files finds the text in none of them.
+/// For a test: the names of the database's files whose bytes hold `text`, of the file that SQLite opens for `path` and of the
+/// `-wal`, `-shm` and `-journal` beside it. None: a program that reads the files finds the text in none of them.
+///
+/// Where `path` is a link, SQLite keeps those three beside the file the link names, so that file and its three are searched,
+/// and the names are theirs: `test.db-wal`, and not `link.db-wal`, for a `link.db` to `test.db`. So it is too for a path that
+/// ends in `/` or holds a `..`, which SQLite takes off by the text. Of a name that is not UTF-8, which a link or the working
+/// folder may lead to, the file is searched too, and the name returned has U+FFFD where its bytes are none.
 ///
 /// It looks for the UTF-8 of `text` in one piece, and SQLite writes a row too long for its page in several: look for some
 /// words that stand at the start of the row's text, and first see them found before they are removed.
@@ -18,16 +23,51 @@ public func filesHolding(_ text: String, ofDatabaseAt path: String) throws -> [S
         "filesHolding(_:ofDatabaseAt:) was given an empty text, which no search finds: give the words to look for"
     )
   }
-  guard FileManager.default.fileExists(atPath: path) else {
+  // C would end the path at a NUL, and search the file named by what stands before it
+  guard !path.isEmpty, !path.utf8.contains(0), let file = FileLayer.resolved(path) else {
+    throw SQLiteTestingError(
+      description:
+        "filesHolding(_:ofDatabaseAt:) was given the path \(path.debugDescription), of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, or as a folder on the way is a file or one this process may not search: give the path the database was opened with, and let this process search its folders"
+    )
+  }
+  let found = try ["", "-wal", "-shm", "-journal"].map { suffix in
+    let path = Array(file.dropLast()) + suffix.utf8CString
+    return (path: path, bytes: try bytes(ofFileAt: path))
+  }
+  guard found[0].bytes != nil else {
     throw SQLiteTestingError(
       description:
         "filesHolding(_:ofDatabaseAt:) found no file at `\(path)`: give the path the database was opened with"
     )
   }
-  return try ["", "-wal", "-shm", "-journal"].map { URL(filePath: path + $0) }.filter { file in
-    guard FileManager.default.fileExists(atPath: file.path) else { return false }
-    return try Data(contentsOf: file).range(of: Data(text.utf8)) != nil
-  }.map(\.lastPathComponent)
+  return found.filter { $0.bytes?.range(of: Data(text.utf8)) != nil }.map {
+    said($0.path.split(separator: CChar(UInt8(ascii: "/"))).last ?? [])
+  }
+}
+
+/// Nil where no file is. `path` is the bytes of the path and the 0 that ends them: a String, as Foundation takes it, would name
+/// another file where they are not UTF-8.
+private func bytes(ofFileAt path: [CChar]) throws -> Data? {
+  let descriptor = unsafe open(path, O_RDONLY | O_CLOEXEC)
+  let reason = errno
+  guard descriptor >= 0 else {
+    if reason == ENOENT || reason == ENOTDIR { return nil }
+    throw SQLiteTestingError(
+      description:
+        "filesHolding(_:ofDatabaseAt:) cannot open `\(said(path[...]))`: \(unsafe String(cString: strerror(reason))): mend what the system says there, so that this process can read the file"
+    )
+  }
+  let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+  do { return try file.readToEnd() ?? Data() } catch {
+    throw SQLiteTestingError(
+      description:
+        "filesHolding(_:ofDatabaseAt:) cannot read `\(said(path[...]))`: \(error): a database's file and the three beside it are files on disk, so look at what is there"
+    )
+  }
+}
+
+private func said(_ path: ArraySlice<CChar>) -> String {
+  String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
 }
 
 /// For a test: runs one statement on the database at `path`, in a transaction of its own, as a program does whose SQLite
