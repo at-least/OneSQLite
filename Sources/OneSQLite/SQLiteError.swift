@@ -209,8 +209,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// leaves one, and a file is so for a moment too while another process makes a database in it. The two look the same, so do
   /// not delete the file, which can be that other process's database: open it as `.madeIfMissing`, which is safe for both.
   ///
-  /// The refusal leaves a log (`-wal`) beside it as it is, which an open as `.madeIfMissing` deletes: where a database's file
-  /// was emptied by accident, copy its log first.
+  /// The refusal leaves a log (`-wal`) and a journal (`-journal`) beside it as they are, which an open as `.madeIfMissing`
+  /// deletes: where a database's file was emptied by accident, copy them first.
   case emptyFile(path: String)
   case fileExists(path: String)
   case cannotOpen(path: String, SQLiteFailure)
@@ -320,7 +320,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .noFile(let path):
       "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at, or make one there, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
     case .emptyFile(let path):
-      "an empty file is at \(quoted(path)), which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
+      "an empty file is at \(quoted(path)), which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing), which deletes a log (-wal) and a journal (-journal) beside it: where a database's file was emptied by accident, copy them first"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
     case .cannotOpen(let path, let failure):

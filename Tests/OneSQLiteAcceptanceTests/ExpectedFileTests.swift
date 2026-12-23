@@ -24,6 +24,59 @@ private let notADatabase =
     }
   }
 
+  @Test func aPathThroughAFileIsRefusedAsOneWithNoFileWhereOneMustExist() async throws {
+    try await withScratch { folder in
+      let file = folder.appending(path: "a-file")
+      try Data("no folder".utf8).write(to: file)
+      let path = file.appending(path: "absent.db").path
+      #expect(throws: SQLiteError.noFile(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+    }
+  }
+
+  /// Something may be there, so "no file is there, make one" would be untrue. A link to itself, as the superuser too is
+  /// refused it.
+  @Test func aPathTheSystemCannotFollowIsToldTheSystemsReasonWhereADatabaseMustExist() async throws
+  {
+    try await withScratch { folder in
+      let path = folder.appending(path: "loop.db").path
+      try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: path)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      let reason = unsafe String(cString: strerror(ELOOP))
+      #expect(
+        refused?.description
+          == "SQLite cannot open `\(path)` (14): \(reason); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      )
+    }
+  }
+
+  /// SQLite takes a device for an empty file, and fails at a pipe as at a broken disk. The path is what is wrong.
+  @Test func whatIsNoFileOnDiskIsToldByWhatItIsWhereADatabaseMustExist() async throws {
+    try await withScratch { folder in
+      let pipe = folder.appending(path: "pipe").path
+      let made = unsafe mkfifo(pipe, 0o600)
+      try #require(made == 0, "mkfifo(\(pipe)) ended with \(made), want 0")
+      // held open at both ends: an open of a pipe for reading alone or writing alone waits for its other end
+      let held = unsafe open(pipe, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+      try #require(held >= 0, "\(pipe) opened gave \(held), want a descriptor")
+      defer { close(held) }
+      for (path, there) in [
+        (pipe, "a pipe"), ("/dev/null", "a device"), (folder.path, "a folder"),
+      ] {
+        let refused = #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        #expect(
+          refused?.description
+            == "cannot open `\(path)`: \(there) is there, which holds no database: give the path of a file on disk"
+        )
+      }
+    }
+  }
+
   @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
   func aDatabaseThatIsThereIsOpenedWithItsRows(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
@@ -133,7 +186,7 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+          == "an empty file is at `\(path)`, which was opened as .mustExist, and that makes no database in it: give the path the database is at, or make one in this file with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing), which deletes a log (-wal) and a journal (-journal) beside it: where a database's file was emptied by accident, copy them first"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])

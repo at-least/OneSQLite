@@ -676,6 +676,8 @@ final class ReadLimit: Sendable {
     throws(SQLiteError)
   {
     try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
+    // before SQLite opens it: a pipe fails there as a disk does, and a device opens as an empty file
+    if file == .mustExist { _ = try Self.existingFile(at: path, busyTimeout: busyTimeout) }
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -710,14 +712,49 @@ final class ReadLimit: Sendable {
     let reason = errno
     guard made >= 0 else {
       if reason == EEXIST { throw .fileExists(path: path) }
-      throw .cannotOpen(
-        path: path,
-        SQLiteFailure(
-          code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
-          message: unsafe String(cString: strerror(reason)), sql: "", step: .open,
-          busyTimeout: busyTimeout))
+      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
     }
     _ = Foundation.close(made)
+  }
+
+  private static func refusedBySystem(_ path: String, errno reason: Int32, busyTimeout: Duration)
+    -> SQLiteError
+  {
+    .cannotOpen(
+      path: path,
+      SQLiteFailure(
+        code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
+        message: unsafe String(cString: strerror(reason)), sql: "", step: .open,
+        busyTimeout: busyTimeout))
+  }
+
+  /// What the system says of the file at `path`, for an open as `.mustExist`. Throws where a database can not be there:
+  /// nothing is, an empty file, or what is no file on disk.
+  private static func existingFile(at path: String, busyTimeout: Duration) throws(SQLiteError)
+    -> stat
+  {
+    var found = stat()
+    let answer = unsafe stat(path, &found)
+    let reason = errno
+    guard answer == 0 else {
+      if [ENOENT, ENOTDIR].contains(reason) { throw .noFile(path: path) }
+      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
+    }
+    let kind = found.st_mode & S_IFMT
+    guard kind == S_IFREG else {
+      let there =
+        switch kind {
+        case S_IFDIR: "a folder"
+        case S_IFIFO: "a pipe"
+        case S_IFCHR, S_IFBLK: "a device"
+        default: "something other than a file"
+        }
+      throw Self.refusedToOpen(
+        path, saying: "\(there) is there, which holds no database: give the path of a file on disk",
+        busyTimeout: busyTimeout)
+    }
+    if found.st_size == 0 { throw .emptyFile(path: path) }
+    return found
   }
 
   /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one. So both
@@ -726,15 +763,16 @@ final class ReadLimit: Sendable {
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the pages are counted: another process making the database now has written none or its first whole
     var found = stat()
-    let isThere = unsafe stat(path, &found) == 0
     if file == .mustExist {
-      // deleted since SQLite opened it, and the readers would find none
-      guard isThere else { throw .noFile(path: path) }
-      // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
-      if found.st_size == 0 { throw .emptyFile(path: path) }
+      // again, as it may have been deleted or emptied since SQLite opened it, and before any statement: at its first, SQLite
+      // deletes the log (`-wal`) and the journal beside a file with no pages
+      found = try Self.existingFile(at: path, busyTimeout: busyWait.timeout)
+    } else {
+      // where it fails the size stays 0, as of a file that is not there
+      _ = unsafe stat(path, &found)
     }
     guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
-    if !isThere || found.st_size == 0 { return }
+    if found.st_size == 0 { return }
     throw Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:

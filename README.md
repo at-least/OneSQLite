@@ -57,7 +57,7 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   it fails, which calls `close()` and removes the one file. A log (`-wal`) or a journal (`-journal`) left beside a
   missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew` makes a database there, as its rows are of
   a database that is gone; `.mustExist`, which refuses an empty file, leaves both as they are. So where a database's
-  file was emptied by accident, copy its log first.
+  file was emptied by accident, copy its log and its journal first.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON
