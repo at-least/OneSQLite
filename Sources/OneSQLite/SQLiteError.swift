@@ -143,8 +143,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// statement that reads them, so inside `cannotOpen` or `failed`.
   public var isCorrupt: Bool { code == SQLITE_CORRUPT }
   /// A foreign key refused a statement, or a commit: that of a key that is deferred, whose failure has the step `commit`. It
-  /// is inside `SQLiteError.constraint`. True of a key with RESTRICT too, which the code does not say: SQLite gives it 1811,
-  /// a trigger's, and 787 to every other. It goes by SQLite's words, so a trigger that raises those very words, `FOREIGN KEY
+  /// is inside `SQLiteError.constraint`. The code does not say so in every case: where a key with RESTRICT refuses the change
+  /// of the row referred to, SQLite gives 1811, a trigger's. To every other refusal by a key it gives 787, also to that of a row
+  /// which refers to nothing under the same key. It goes by SQLite's words, so a trigger that raises those very words, `FOREIGN KEY
   /// constraint failed`, is taken for a key. The rows that `writeWithoutForeignKeys` finds at its end are no failure of
   /// SQLite's, but `SQLiteError.foreignKeyViolations`.
   public var isForeignKeyRefusal: Bool { message == "FOREIGN KEY constraint failed" }

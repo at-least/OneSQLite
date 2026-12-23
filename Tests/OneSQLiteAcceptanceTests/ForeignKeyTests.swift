@@ -851,15 +851,21 @@ import Testing
     }
   }
 
-  /// The codes stand here as what a caller would else go by: that of RESTRICT is a trigger's.
+  private static let restrict = "ON DELETE RESTRICT ON UPDATE RESTRICT"
+
+  /// The codes stand here as what a caller would else go by: that of a RESTRICT is a trigger's, and only for the row
+  /// referred to.
   @Test(arguments: [
-    (key: "", code: Int32(787), step: SQLiteStep.statement),
-    (key: "ON DELETE RESTRICT", code: 1811, step: .statement),
-    (key: "DEFERRABLE INITIALLY DEFERRED", code: 787, step: .commit),
+    (key: "", refused: "DELETE FROM \"p\"", code: Int32(787), step: SQLiteStep.statement),
+    (key: restrict, refused: "DELETE FROM \"p\"", code: 1811, step: .statement),
+    (key: restrict, refused: "UPDATE \"p\" SET \"id\" = 2", code: 1811, step: .statement),
+    (key: restrict, refused: "INSERT INTO \"c\" (\"p\") VALUES (9)", code: 787, step: .statement),
+    (key: restrict, refused: "UPDATE \"c\" SET \"p\" = 9", code: 787, step: .statement),
+    (key: "DEFERRABLE INITIALLY DEFERRED", refused: "DELETE FROM \"p\"", code: 787, step: .commit),
   ])
-  func aRefusalByAForeignKeyIsToldByNameWhateverItsCode(key: String, code: Int32, step: SQLiteStep)
-    async throws
-  {
+  func aRefusalByAForeignKeyIsToldByNameWhateverItsCode(
+    key: String, refused statement: SQL, code: Int32, step: SQLiteStep
+  ) async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in
@@ -871,11 +877,11 @@ import Testing
         try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (1)")
       }
       let refused = await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in try tx.execute("DELETE FROM \"p\"") }
+        try await db.write { tx in try tx.execute(statement) }
       }
       guard case .constraint(let failure) = refused else {
         Issue.record(
-          "a DELETE of a row that a key \(key) refers to threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+          "\(statement.text) under a key \(key) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
         )
         return
       }
