@@ -170,13 +170,24 @@ extension TransactionTests {
     }
   }
 
-  /// That it pauses for none of it, `BusyWaitTests` holds: here that the wait is the one the open was given.
-  @Test(arguments: [Duration.zero, .seconds(-1)])
-  func aWaitOfZeroOrLessIsTakenByAnOpenAndEndsInBusy(_ busyTimeout: Duration) async throws {
+  @Test func theWaitOfAnOpenThatNamesNoneReadsTenSeconds() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      #expect(db.busyTimeout == .seconds(10))
+      await db.close()
+    }
+  }
+
+  /// That it pauses for none of one of zero or less, `BusyWaitTests` holds: here that the wait is the one the open was given.
+  @Test(arguments: [Duration.zero, .seconds(-1), .milliseconds(50)])
+  func theWaitAnOpenWasGivenIsReadFromTheDatabaseAndNamedByItsRefusal(_ busyTimeout: Duration)
+    async throws
+  {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
       let waiting = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .mustExist, busyTimeout: busyTimeout)
+      #expect(waiting.busyTimeout == busyTimeout)
       let held = Latch()
       let holder = Task { try await holding.write { _ in try held.hold() } }
       try await held.waitEntered()

@@ -136,10 +136,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A lock another connection holds is waited for, and then the call throws `SQLiteError.busy`, whose words say how long it
   waited; an open that met one throws `cannotOpen`, whose words say the same. The wait is one for every call and is set at
   the open, `SQLiteDatabase(path:file:busyTimeout:)`: a test of what a program does with `busy` opens its file with a short
-  one, `.milliseconds(50)`. One wait is SQLite's own and heeds no `busyTimeout`: where another process was stopped in the
-  moment it changed the log's index (the `-shm` file), or a program writes the files without SQLite's locks, SQLite tries
-  for some ten seconds, longer where the system stretches a process's timers, and then a call throws
-  `SQLiteError.failed` and an open `cannotOpen`, with the code SQLITE_PROTOCOL (15).
+  one, `.milliseconds(50)`. `db.busyTimeout` reads it, so a test of the wait a program sets need not wait it out;
+  `PRAGMA busy_timeout` reads 0, as each connection waits by a handler of its own. One wait is SQLite's own and heeds no
+  `busyTimeout`: where another process was stopped in the moment it changed the log's index (the `-shm` file), or a program
+  writes the files without SQLite's locks, SQLite tries for some ten seconds, longer where the system stretches a process's
+  timers, and then a call throws `SQLiteError.failed` and an open `cannotOpen`, with the code SQLITE_PROTOCOL (15).
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each

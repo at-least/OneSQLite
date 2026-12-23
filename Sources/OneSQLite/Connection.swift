@@ -656,6 +656,7 @@ final class ReadLimit: Sendable {
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
   private var ownKept: [String: Statement] = [:]
   var keptCount: Int { kept.count }
+  var busyTimeout: Duration { busyWait.timeout }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
   private var limit: ReadLimit?

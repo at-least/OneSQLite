@@ -12,6 +12,12 @@ public enum SQLiteFile: Hashable, Sendable {
 public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
+  /// The longest that the open and each later call wait for a lock that another connection holds: the `busyTimeout` given
+  /// to the open, kept as given where it is zero or less, or ten seconds where none was given.
+  ///
+  /// `PRAGMA busy_timeout` does not tell it: it reads 0 in every body, as SQLite knows that number only of its own way to
+  /// wait, and each connection here waits by a handler of the package's.
+  public let busyTimeout: Duration
 
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty.
@@ -33,13 +39,15 @@ public final class SQLiteDatabase: Sendable {
   init(path: String, file: SQLiteFile, readers readerCount: Int, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    let writerConnection = Handover(
-      try Connection(writing: path, file: file, busyTimeout: busyTimeout))
+    let writing = try Connection(writing: path, file: file, busyTimeout: busyTimeout)
+    // as the connection has it, not as it was given here, so that what is read is what is waited
+    self.busyTimeout = writing.busyTimeout
+    let writerConnection = Handover(writing)
     var readerConnections: [Handover<Connection>] = []
     do throws(SQLiteError) {
       for _ in 0..<readerCount {
         readerConnections.append(
-          Handover(try Connection(reading: path, busyTimeout: busyTimeout)))
+          Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
       }
     } catch {
       for connection in readerConnections { connection.take()?.close() }
