@@ -1,5 +1,6 @@
 module CSQLite {
   header "sqlite3.h"
   header "optimized.h"
+  header "checkpoint_on_close.h"
   export *
 }

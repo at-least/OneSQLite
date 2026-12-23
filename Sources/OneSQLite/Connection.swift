@@ -773,13 +773,27 @@ final class ReadLimit: Sendable {
       // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
       if found.st_size == 0 { throw .emptyFile(path: path) }
     }
-    guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
-    if found.st_size == 0 { return }
-    throw Self.refusedToOpen(
+    let notADatabase = Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:
         "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
+    // before any statement too: SQLite takes a file of one byte for one with no pages
+    if found.st_size == 1 { throw notADatabase }
+    guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
+    // no pages in a file that had bytes: it was emptied since
+    if found.st_size > 0 { throw notADatabase }
+  }
+
+  /// Whether SQLite, as the last connection closes, copies the log into the file and deletes it: it does so also where
+  /// its first statement found that the file is no database.
+  private func setCopiesLogOnClose(_ copies: Bool) {
+    let code = unsafe csqlite_set_checkpoint_on_close(handle, copies ? 1 : 0)
+    guard code == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite answered sqlite3_db_config with code \(code), wanted SQLITE_OK (0); look at whether the SQLite carried still has SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, which Sources/CSQLite/checkpoint_on_close.c sets"
+      )
+    }
   }
 
   private init(path: String, writer: Bool, file: SQLiteFile, busyTimeout: Duration)
@@ -813,6 +827,8 @@ final class ReadLimit: Sendable {
     // PRAGMA busy_timeout reads 0 with a handler of the connection's own
     unsafe sqlite3_busy_handler(
       handle, waitForTheLock, unsafe Unmanaged.passUnretained(busyWait).toOpaque())
+    // until every check has passed: a refused file and the log beside it stay as they are
+    setCopiesLogOnClose(false)
     do throws(SQLiteError) {
       if writer {
         try refuseNonDatabase(at: path, file: file)
@@ -841,6 +857,7 @@ final class ReadLimit: Sendable {
       }
       throw error
     }
+    setCopiesLogOnClose(true)
   }
 
   func close() {

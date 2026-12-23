@@ -217,6 +217,16 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// (`-journal`) beside it, which this refusal leaves as they are.
   case emptyFile(path: String)
   case fileExists(path: String)
+  /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes neither
+  /// the file nor the log (`-wal`) beside it. The log may hold the last writes of a database whose file this one was put
+  /// over by mistake: put the database's own file back and leave the log where it is, and the next open reads both. A
+  /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
+  /// none was. The next open must be allowed to write both.
+  ///
+  /// Either of two files beside a file that is no database, and is longer than one byte, can still have it written over:
+  /// - a log that holds the first page of its database: SQLite reads that page from the log, so the open may succeed. A
+  ///   later statement may then fail with `isCorrupt`, and `close()` copies the log into the file and deletes it;
+  /// - a journal (`-journal`) of a write that did not end: SQLite copies its pages into the file before it reads the file.
   case cannotOpen(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.

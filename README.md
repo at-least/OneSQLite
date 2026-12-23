@@ -119,7 +119,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a
   file of another kind, found by the open unless it was overwritten since) and `isCorrupt` (damaged, found by the first
   statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
-  is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21.
+  is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21. What a
+  refused open leaves at the path, and when a file of another kind is not refused, is said by the documentation of
+  `SQLiteError.cannotOpen`.
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
   those that can have, often one, and of several first those from or to the table that the statement itself writes. They
   are told from the schema: the one that refused can be missing, and one that cannot be it for the rows there are may
