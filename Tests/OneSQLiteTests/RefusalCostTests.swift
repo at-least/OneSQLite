@@ -16,7 +16,8 @@ import Testing
   }
 
   /// Of a DELETE from `t0`, whose rows `referring` tables refer to with an action, each with a second key to `t1`,
-  /// from which a trigger deletes rows too where there is one.
+  /// from which a trigger deletes rows too where there is one, and a third to itself. That one is named, as the first's
+  /// SET NULL updates its table.
   private func cost(ofARefusalAmong referring: Int, withTrigger: Bool = false) async throws -> Cost
   {
     try await withScratch { folder in
@@ -34,8 +35,9 @@ import Testing
       for n in 0..<referring {
         try run(
           """
-          CREATE TABLE "c\(n)" ("a" INTEGER REFERENCES "t0" ("id") ON DELETE SET NULL, \
-          "b" INTEGER REFERENCES "t1" ("id") ON DELETE CASCADE) STRICT
+          CREATE TABLE "c\(n)" ("id" INTEGER PRIMARY KEY, "a" INTEGER REFERENCES "t0" ("id") ON DELETE SET NULL, \
+          "b" INTEGER REFERENCES "t1" ("id") ON DELETE CASCADE, \
+          "c" INTEGER REFERENCES "c\(n)" ("id") ON DELETE SET NULL) STRICT
           """)
       }
       try run("CREATE TABLE \"last\" (\"a\" INTEGER REFERENCES \"t0\" (\"id\")) STRICT")
@@ -47,7 +49,8 @@ import Testing
       let runs = connection.ownRuns
       let refused = try #require(throws: SQLiteError.self) { try run("DELETE FROM \"t0\"") }
       guard case .constraint(let failure) = refused else { throw refused }
-      try #require(failure.foreignKeys.map(\.table) == ["last"])
+      try #require(
+        failure.foreignKeys.map(\.table) == (0..<referring).map { "c\($0)" }.sorted() + ["last"])
       return Cost(
         runsOfOwnStatements: connection.ownRuns - runs, looksAtWrites: connection.looksAtWrites)
     }

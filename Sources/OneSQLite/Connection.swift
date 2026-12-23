@@ -214,6 +214,8 @@ private struct DeclaredKey {
     let actions: [Set<Action>]
     /// Of the keys with an action, by the table that it writes to.
     private var effects: [FoldedName: [Effect]] = [:]
+    /// Both ends of each key, by the table that each is at.
+    private var ends: [FoldedName: [End]] = [:]
     /// The answers of `isChangedByOneAlone`, so that each key is asked for once, however many follow from it.
     private var byOneAlone: [Int: Bool] = [:]
 
@@ -224,6 +226,16 @@ private struct DeclaredKey {
       for (n, key) in keys.enumerated() where !actions[n].isEmpty {
         effects[key.child.table, default: []].append(key.effect(of: actions[n], at: n))
       }
+      for key in keys {
+        for end in [key.child, key.parent] { ends[end.table, default: []].append(end) }
+      }
+    }
+
+    /// Counted as so many looks, as each is held against what is written.
+    func ends(at table: FoldedName) -> [End] {
+      let found = ends[table] ?? []
+      written.looks.count += found.count
+      return found
     }
 
     func effects(on table: FoldedName, butOf key: Int) -> [Effect] {
@@ -340,7 +352,7 @@ private struct DeclaredKey {
   private static func isLookedUpAgain(_ this: Int, among changes: Changes) -> Bool {
     let table = changes.keys[this].child.table
     guard table == changes.keys[this].parent.table else { return false }
-    let ends = changes.keys.flatMap { [$0.child, $0.parent] }.filter { $0.table == table }
+    let ends = changes.ends(at: table)
     return changes.written.byStatementAndTriggers(to: table).contains { writes in
       ends.contains { $0.isSet(by: writes) }
     }
