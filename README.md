@@ -53,8 +53,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   database that is there, and makes one where no file is or an empty one. An empty file is a database whose file was
   emptied, a file that a program made and stopped before it wrote a database into it, or one in which another process
   is making a database now, and nothing tells the three apart. The words of `.emptyFile` say what to do at once, and
-  "An empty file without a log" below has the steps. So a program that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no
-  database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
+  "An empty file without a log" below has the steps. So a program that catches it stops and tells its user: it does not
+  delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no database it needs was at that
+  path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
   says.
@@ -349,7 +350,8 @@ after its name holds no rows: leave it where it is, as SQLite makes it anew.
      - *The file was emptied.* The program has only the pages in the log and in its memory. So a read of a whole table can
        fail as damaged. Read a few keys at a time instead: that still gives the rows of those pages, the newest among them.
        Go through all keys, to past the highest one, and go on after each read that fails, as a later one can succeed. The
-       error of such a read tells of `.recover`, which is not for this file, as it is empty. Then end the program. The other rows are in a backup, or nowhere.
+       error of such a read tells of `.recover`, which is not for this file, as it is empty. Then end the program. The
+       other rows are in a backup, or nowhere.
    - Where a supervisor starts a program again that you ended, stop it through the supervisor before you go on.
    - Go on only when every program that had the database open is ended. While one runs, the open of a file that you put at `F`
      can fail with a disk I/O error, or the program's end writes its log over that file.

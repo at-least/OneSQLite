@@ -26,10 +26,10 @@
   review looks at the change before it, not for a further schema that lacks a key.
 - The steps after `SQLiteError.logWithoutDatabase` and `SQLiteError.emptyFile` stand in README alone, under "A log without
   its database" and "An empty file without a log", of which the second sends its reader to the first for each step that the
-  two share. The errors' words say what is safe at once and link there, and no text beside them says a step again. The steps do not fit the one
-  line of an error: they were put there in 130 words and in 600, and each time a reader who followed them to the letter
-  lost rows. A change of a step is tried so before it lands, by somebody who has the README's words alone and takes them
-  bullet by bullet.
+  two share. The errors' words say what is safe at once and link there, and no text beside them says a step again. The
+  steps do not fit the one line of an error: they were put there in 130 words and in 600, and each time a reader who
+  followed them to the letter lost rows. A change of a step is tried so before it lands, by somebody who has the README's
+  words alone and takes them bullet by bullet.
 
 - What SQLite reads (a statement's text, a piece of one, a name) is compared, searched and used as a key by its bytes or its
   Unicode scalars, never as a `String` or by `Character`: Swift takes two spellings of one accent as equal, and a quote or a
