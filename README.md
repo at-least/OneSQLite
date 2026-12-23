@@ -296,7 +296,8 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
      writes after its rows were copied out is lost with its end.
    - Then have each program that has the log open copy every row out itself, while it runs, to a file elsewhere. It reads
      inside a `write`. A first `read` may be refused now, or delete the log.
-   - Then end the program.
+   - Then end that program, but only one that has copied every row out. One that cannot, or that fails as it does, keeps
+     running until you have done what is said for it below: where the file was deleted, its end loses every row of the file.
    - Ask no rows of a program that has the file open and not the log. It has read none, and its first statement can fail, or
      delete the log. End it, but where the file was deleted, first take the file from it, as said below.
    - Where a program that has the log open cannot copy its rows out, or fails as it does, what to do depends on what happened
@@ -353,10 +354,11 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
      the log that were made before it, and none that was made after it. Take step 5 with it.
 
    With the very file in hand, do this in this order:
-   1. Look whether there is still a file at `L`. Where it is gone, and no program wrote to the database after you copied the
-      log in step 1, copy that copy to `L`. Without the log the file opens as a sound database that lacks the last writes.
-      Where it is gone, and a program did write after that, or you do not know, go on to step 5 with this file. Do this before
-      the file is at `F`: an old log that is put under a database in use damages it.
+   1. Look whether there is still a file with bytes in it at `L`. A program that empties its log before it ends leaves one of
+      no bytes. Where the log is gone or has no bytes, and no program wrote to the database after you copied it in step 1,
+      copy that copy to `L`. Without the log the file opens as a sound database that lacks the last writes. Where the log is
+      gone or has no bytes, and a program did write after that, or you do not know, go on to step 5 with this file. Do this
+      before the file is at `F`: an old log that is put under a database in use damages it.
    2. Copy the file to `F`.
    3. Open the database again. The open reads the file and the log. You are done, and do not take step 5.
 
@@ -367,11 +369,15 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, or any copy that does not count in
    step 4. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder.
-   - Where you have a file, copy it to `F`. Where a log and a journal were kept together with that file, copy them to `L` and
-     to `F` with `-journal` after its name, as SQLite finds them by these names alone. Never put the log of step 1 there.
+   - Where every row of every table was copied out in step 2, put no file at `F`. The rows go into a new database: a backup
+     would bring back the rows that were deleted after it was made.
+   - Otherwise, where you have a file, copy it to `F`. Where a log and a journal were kept together with that file, copy them
+     to `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. Never put the log of step 1
+     there.
    - Open the database again. Where you put no file at `F`, open it as `.madeIfMissing`, which makes a new, empty database
      there.
-   - Where you copied rows out in step 2, they are newer than those of your file. Write them into the database.
+   - Where you copied rows out in step 2, write them into the database. They are newer than those of your file: where the
+     file has a row of the same key, the one of step 2 takes its place.
    - What was written after your file was made, and was not copied out in step 2, is missing from the database now. The log
      that you moved away may hold it, but no step here takes it out of there. Keep that log, and tell the owner of the data.
 
