@@ -172,10 +172,7 @@ import Testing
   /// for it.
   @Test func theCutOfTheLogIsSynced() async throws {
     try await withScratch { folder in
-      try #require(
-        VFSByFileName.isInstalledByFirstRead,
-        "SQLite's default VFS is not the one that notes what is asked of the log of \(VFSByFileName.notedLog), want it registered: see in VFSByFileName.swift whether sqlite3_vfs_find found \"unix\", and what sqlite3_vfs_register returned"
-      )
+      try requireVFSByFileName()
       let db = try SQLiteDatabase(
         path: folder.appending(path: VFSByFileName.notedLog).path, file: .mustBeNew, readers: 0,
         busyTimeout: .seconds(1))
