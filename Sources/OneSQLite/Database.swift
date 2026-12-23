@@ -408,7 +408,8 @@ public final class SQLiteWriteTx: SQLiteReadTx, ~Sendable {
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
     let pieces = try connection(for: sql.text).insertion(of: sql.text, pieces: sql.pieces)
     let returning = SQL(pieces: pieces, binds: sql.binds)
-    let inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: true)
+    // of one column by the RETURNING that the package wrote
+    let inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: false)
     guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }
     return try row.onlyValue()
   }

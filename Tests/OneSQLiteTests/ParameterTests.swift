@@ -210,4 +210,18 @@ import Testing
     #expect(
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
+
+  @Test(arguments: [
+    (statement: "DELETE FROM \"t\" RETURNING *", want: true),
+    (statement: "DELETE FROM \"t\" returning*", want: true),
+    (statement: "DELETE FROM \"t\" RETURNING -- all\r\n /* of it */ *", want: true),
+    (statement: "DELETE FROM \"t\" RETURNING \"x\", *", want: true),
+    (statement: "DELETE FROM \"t\" RETURNING \"x\" * 2", want: false),
+    (statement: "DELETE FROM \"t\" RETURNING (SELECT count(*) FROM \"t\")", want: false),
+    (statement: "DELETE FROM \"t\" /* RETURNING * */", want: false),
+    (statement: "UPDATE \"t\" SET \"x\" = \"x\"*2 RETURNING \"x\"", want: false),
+  ])
+  func aStarThatStandsForTheColumnsOfATableIsToldFromAProduct(statement: String, want: Bool) {
+    #expect(SQL.mayReturnTheColumnsOfATable(statement) == want, "\(statement)")
+  }
 }

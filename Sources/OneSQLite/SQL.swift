@@ -72,6 +72,18 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     }.map { $0 + 1 }
   }
 
+  /// Whether a `*` of a RETURNING stands for the columns of its table: one after the word itself or after a comma, which a
+  /// product's and a `count(*)`'s never do. True also of such a `*` in a text or of a SELECT inside the statement.
+  static func mayReturnTheColumnsOfATable(_ statement: String) -> Bool {
+    let read = withoutComments(statement)
+    return read.indices.contains { i in
+      guard read[i] == UInt8(ascii: "*") else { return false }
+      let before = read[..<i].dropLast(read[..<i].reversed().prefix(while: isBlank).count)
+      let word = before.suffix(before.reversed().prefix(while: isOfAWord).count)
+      return before.last == UInt8(ascii: ",") || isWord(word, "RETURNING")
+    }
+  }
+
   /// What SQLite passes over between two words, but for U+FEFF, of which `withoutComments` makes a blank. Any other byte past
   /// ASCII is one of a name to it, that of a no-break space too.
   private static func isBlank(_ byte: UInt8) -> Bool {

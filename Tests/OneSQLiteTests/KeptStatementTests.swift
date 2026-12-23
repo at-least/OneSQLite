@@ -135,4 +135,30 @@ import Testing
       )
     }
   }
+
+  /// What a call of one column costs that runs often: the statement that is kept, and none of the package's own. Only one
+  /// that writes and returns the columns of its table by a `*` is prepared anew, after a look at the schema.
+  @Test func aCallOfOneColumnAsksNothingMoreOfSQLiteUnlessItsRETURNINGHoldsAStar() async throws {
+    try await withScratch { folder in
+      let connection = try writer(in: folder)
+      defer { connection.close() }
+      func ownRuns(ofASecondCallOf sql: String) throws -> Int {
+        func call() throws {
+          _ = try connection.rows(
+            sql, binding: [], pieces: [sql], readOnly: false, atMostOne: false, oneColumn: true)
+        }
+        try call()
+        let before = connection.ownRuns
+        try call()
+        return connection.ownRuns - before
+      }
+      #expect(try ownRuns(ofASecondCallOf: "SELECT * FROM \"t\"") == 0)
+      #expect(try ownRuns(ofASecondCallOf: "SELECT count(*) FROM \"t\"") == 0)
+      #expect(
+        try ownRuns(ofASecondCallOf: "UPDATE \"t\" SET \"x\" = \"x\" * 2 RETURNING \"x\" * 3") == 0)
+      #expect(
+        try ownRuns(ofASecondCallOf: "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\"") == 0)
+      #expect(try ownRuns(ofASecondCallOf: "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING *") == 1)
+    }
+  }
 }

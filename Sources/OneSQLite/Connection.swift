@@ -420,6 +420,8 @@ private struct Parsed {
   let firstWrite: AuthorizedWrite?
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
+  /// It writes, and may return a column more once a table has one more: only a `*` that stands for the columns does that.
+  let mayReturnAColumnMore: Bool
 
   /// SQLite gives an ALTER TABLE that checks the rows already there (ADD COLUMN … NOT NULL) a column, the check's own,
   /// and never a row.
@@ -967,7 +969,7 @@ final class ReadLimit: Sendable {
   /// step of a `SELECT count(*)`.
   fileprivate var interrupter: Interrupter { unsafe Interrupter(handle) }
 
-  /// `body` holds none of the package's own statements: a ROLLBACK stopped halfway would leave its transaction open.
+  /// `body` holds no statement of the package's own that ends the transaction: a ROLLBACK stopped halfway would leave it open.
   func limited<T>(to limit: ReadLimit, _ body: () throws -> T) throws -> T {
     self.limit = limit
     limit.begin(on: self)
@@ -1009,6 +1011,38 @@ final class ReadLimit: Sendable {
     }
     kept[exact] = (parsed, useCount)
     return parsed
+  }
+
+  /// `found`, a kept statement, for a call that reads one column, refused where it has another count. SQLite counts the
+  /// columns of a kept statement as they were when it last prepared it, and prepares it again only at its step. So where the
+  /// count is not one, or one that writes may return a column more, it is prepared anew before it is counted: one
+  /// that writes is refused before a row is written. A read that gained one is told after its first step, by `rowsLeft`,
+  /// which costs the calls that are right nothing.
+  private func ofOneColumn(_ found: Parsed, sql: String, pieces: [String]) throws(SQLiteError)
+    -> Parsed
+  {
+    if found.statement.columnCount == 1, !found.mayReturnAColumnMore { return found }
+    try readSchemaAsItStands(inCallOf: sql)
+    kept[ExactText(sql)] = nil
+    unsafe found.statement.finalize()
+    let anew = try keptStatement(for: sql, pieces: pieces)
+    guard anew.statement.columnCount == 1 else {
+      throw .notOneColumn(sql: sql, columns: anew.statement.columnNames)
+    }
+    return anew
+  }
+
+  /// SQLite prepares a statement by the schema that this connection read last, and sees only at a step that another
+  /// connection changed it since. This is such a step: what is prepared after it in the same transaction is by the schema
+  /// as it stands.
+  private func readSchemaAsItStands(inCallOf sql: String) throws(SQLiteError) {
+    do throws(SQLiteError) {
+      try runOwn("SELECT 1 FROM \"sqlite_schema\" LIMIT 0")
+    } catch {
+      // not told, and not kept for the end of the read, as stopped at the statement of the package's own
+      if let limit, case .timedOut = error { throw stop(limit, at: sql) }
+      throw Self.naming(.statement, sql: sql, in: error)
+    }
   }
 
   /// The caller finalizes the statement.
@@ -1407,37 +1441,41 @@ final class ReadLimit: Sendable {
     atMostOne: Bool,
     oneColumn: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
-    let parsed: Parsed
+    var parsed: Parsed
     do throws(SQLiteError) {
       parsed = try keptStatement(for: sql, pieces: pieces)
     } catch {
-      guard let named else { throw error }
-      throw Self.naming(.statement, sql: named, in: error)
+      throw Self.naming(.statement, sql: named ?? sql, in: error)
     }
-    let statement = parsed.statement
+    let ran = sql
     let sql = named ?? sql
-    defer { statement.resetAndClearBindings() }
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
-    if readOnly && statement.writes && !statement.isExplain {
+    if readOnly && parsed.statement.writes && !parsed.statement.isExplain {
       throw .writeInRead(sql: sql)
     }
     guard parsed.returnsRows else {
       throw .wrongCall(sql: sql, returnsRows: false)
     }
-    if oneColumn && statement.columnCount != 1 {
-      throw .notOneColumn(sql: sql, columns: statement.columnNames)
-    }
+    if oneColumn { parsed = try ofOneColumn(parsed, sql: ran, pieces: pieces) }
+    let statement = parsed.statement
+    defer { statement.resetAndClearBindings() }
     try bind(binds, to: statement, sql: sql)
-    return try rowsLeft(in: statement, sql: sql, atMostOne: atMostOne)
+    return try rowsLeft(in: statement, sql: sql, atMostOne: atMostOne, oneColumn: oneColumn)
   }
 
-  private func rowsLeft(in statement: Statement, sql: String, atMostOne: Bool)
-    throws(SQLiteError) -> [SQLiteRow]
-  {
+  private func rowsLeft(
+    in statement: Statement, sql: String, atMostOne: Bool, oneColumn: Bool = false
+  ) throws(SQLiteError) -> [SQLiteRow] {
     var columns: Columns?
     var rows: [SQLiteRow] = []
     while true {
       let code = statement.step()
+      // with no row too: the step has prepared a kept statement again where the schema changed since
+      if oneColumn, rows.isEmpty, code == SQLITE_DONE || code == SQLITE_ROW,
+        statement.columnCount != 1
+      {
+        throw .notOneColumn(sql: sql, columns: statement.columnNames)
+      }
       if code == SQLITE_DONE { return rows }
       guard code == SQLITE_ROW else { throw failureReadingForeignKeys(code, for: sql) }
       if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
@@ -1487,7 +1525,8 @@ final class ReadLimit: Sendable {
         return .success(
           Parsed(
             statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
-            firstWrite: report.firstWrite, length: length))
+            firstWrite: report.firstWrite, length: length,
+            mayReturnAColumnMore: statement.writes && SQL.mayReturnTheColumnsOfATable(sql)))
       }
     return try prepared.get()
   }
@@ -1512,6 +1551,7 @@ final class ReadLimit: Sendable {
   func check(_ sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
     // never a kept statement: SQLite parses one of those again only when it is stepped, so a column renamed since
     // would pass
+    try readSchemaAsItStands(inCallOf: sql)
     let parsed = try makeStatement(sql, pieces: pieces)
     defer { unsafe parsed.statement.finalize() }
     return parsed.returnsRows ? parsed.statement.columnNames : []

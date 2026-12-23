@@ -1,0 +1,142 @@
+import Foundation
+import OneSQLite
+import TestSupport
+import Testing
+
+/// Who changes the schema between two calls of one statement.
+enum Changer: String, CaseIterable, Sendable {
+  case theSameWrite
+  case anotherConnection
+}
+
+/// SQLite prepares a statement again at its step where the schema changed since, and until then tells of it, and of the
+/// tables, what was so before.
+@Suite struct SchemaChangedTests {
+  /// Calls `body` in a write, changes the schema by `change`, and calls `body` again in a write.
+  private func twice<T: Sendable>(
+    _ folder: URL, making: SQL, changing change: SQL, by changer: Changer,
+    _ body: @escaping @Sendable (SQLiteWriteTx) throws -> T
+  ) async throws -> (T, T) {
+    let db = try await freshDatabase(folder)
+    try await db.write { tx in try tx.execute(making) }
+    let answers: (T, T)
+    switch changer {
+    case .theSameWrite:
+      answers = try await db.write { tx in
+        let before = try body(tx)
+        try tx.execute(change)
+        return (before, try body(tx))
+      }
+    case .anotherConnection:
+      let before = try await db.write(body)
+      let other = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist)
+      try await other.write { tx in try tx.execute(change) }
+      answers = (before, try await db.write(body))
+      await other.close()
+    }
+    await db.close()
+    return answers
+  }
+
+  /// What `values` gave: its values, or the columns it was refused for.
+  private enum Read: Equatable {
+    case values([Int64])
+    case refused(columns: [String])
+  }
+  private static func read(_ sql: SQL, _ tx: SQLiteReadTx) throws -> Read {
+    do {
+      return .values(try tx.values(sql))
+    } catch .notOneColumn(let named, let columns) where named == sql.text {
+      return .refused(columns: columns)
+    }
+  }
+
+  @Test(arguments: Changer.allCases)
+  func valuesRefusesAStatementThatGainedASecondColumn(_ changer: Changer) async throws {
+    try await withScratch { folder in
+      let answers = try await twice(
+        folder, making: "CREATE TABLE \"n\" (\"a\" INTEGER) STRICT",
+        changing: "ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER", by: changer
+      ) { tx in
+        // with a row, and with none: a table of two columns is refused either way
+        [
+          try Self.read("SELECT * FROM (SELECT 1) JOIN \"n\"", tx),
+          try Self.read("SELECT * FROM \"n\"", tx),
+        ]
+      }
+      #expect(
+        answers.0 == [.refused(columns: ["1", "a"]), .values([])], "before the second column")
+      #expect(
+        answers.1 == [.refused(columns: ["1", "a", "b"]), .refused(columns: ["a", "b"])],
+        "after it")
+    }
+  }
+
+  @Test(arguments: Changer.allCases)
+  func valuesReadsAStatementThatIsLeftWithOneColumn(_ changer: Changer) async throws {
+    try await withScratch { folder in
+      let answers = try await twice(
+        folder, making: "CREATE TABLE \"n\" AS SELECT 7 AS \"a\", 8 AS \"b\"",
+        changing: "ALTER TABLE \"n\" DROP COLUMN \"b\"", by: changer
+      ) { tx in
+        [try Self.read("SELECT * FROM \"n\"", tx), try Self.read("SELECT * FROM \"n\"", tx)]
+      }
+      #expect(
+        answers.0 == [.refused(columns: ["a", "b"]), .refused(columns: ["a", "b"])],
+        "before the drop")
+      #expect(answers.1 == [.values([7]), .values([7])], "after it, twice")
+    }
+  }
+
+  /// The refusal comes before the rows are written: a body that catches it goes on and commits.
+  @Test(arguments: Changer.allCases)
+  func valuesRefusesARETURNINGThatGainedASecondColumnBeforeItsRowsAreWritten(_ changer: Changer)
+    async throws
+  {
+    try await withScratch { folder in
+      let answers = try await twice(
+        folder, making: "CREATE TABLE \"n\" (\"a\" INTEGER) STRICT",
+        changing: "ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER", by: changer
+      ) { tx in
+        let read = try Self.read("INSERT INTO \"n\" (\"a\") VALUES (5) RETURNING *", tx)
+        let rows: Int64? = try tx.value("SELECT count(*) FROM \"n\"")
+        return (read, rows)
+      }
+      #expect(answers.0 == (.values([5]), 1))
+      #expect(answers.1 == (.refused(columns: ["a", "b"]), 1), "want no second row written")
+    }
+  }
+
+  /// The version of the schema goes back with the rollback, and the next change gives the same number again.
+  @Test func aRETURNINGPreparedInAWriteThatWasRolledBackIsCountedAnew() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      struct Undone: Error {}
+      let returning: SQL = "INSERT INTO \"n\" (\"a\") VALUES (5) RETURNING *"
+      await #expect(throws: Undone.self) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER) STRICT")
+          #expect(try Self.read(returning, tx) == .values([5]))
+          throw Undone()
+        }
+      }
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER, \"b\" INTEGER) STRICT")
+        #expect(try Self.read(returning, tx) == .refused(columns: ["a", "b"]))
+        #expect(try tx.value("SELECT count(*) FROM \"n\"") == 0)
+      }
+    }
+  }
+
+  @Test(arguments: Changer.allCases)
+  func prepareGivesTheColumnsOfTheSchemaAsItStandsNow(_ changer: Changer) async throws {
+    try await withScratch { folder in
+      let answers = try await twice(
+        folder, making: "CREATE TABLE \"n\" (\"a\" INTEGER) STRICT",
+        changing: "ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER", by: changer
+      ) { tx in try tx.prepare("SELECT * FROM \"n\"") }
+      #expect(answers == (["a"], ["a", "b"]))
+    }
+  }
+}
