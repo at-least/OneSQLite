@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.1")   // .product(name: "OneSQLite", package: "one-sqlite")
+.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.2")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
