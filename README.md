@@ -61,11 +61,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
-  path, and its words and its documentation say the ways on: where a program still has the database open, with the very
-  file, with any other, and where no database is needed there. So a program that deletes a database closes it first, and
-  deletes the file before the log, where the close left one: stopped between the two, it leaves what every open refuses
-  until the log is deleted too. In the other order it leaves a file without its last writes, or a damaged one, which can
-  open as if it were whole.
+  path. Its words give the steps on, numbered in the order in which they are safe, and its documentation their
+  reasons. So a program that deletes a database closes it first, and deletes the file before the log, where the close
+  left one: stopped between the two, it leaves what every open refuses until the log is deleted too. In the other
+  order it leaves a file without its last writes, or a damaged one, which can open as if it were whole.
 - The package deletes no database file. One that `.mustBeNew` made is left where the open then fails, empty or as a
   database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
   file, and then the log (`-wal`), where one is left: a close that could not copy the log into the file, as on a full

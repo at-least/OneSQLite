@@ -101,7 +101,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "the database file at `\(path)` is missing or empty, and its log `\(path)-wal` may hold its last writes. Let nothing open this path until the end. First copy `\(path)-wal` to a new folder; then, before ending any program using the database, read OneSQLite's documentation of SQLiteError.logWithoutDatabase. Move any `\(path)-journal` away. If you have the very file, at `\(path)` when a program last wrote to the database, since written to under no other name, moved only within its volume or while no program had it open, copy it to `\(path)`. This log damages any other file (backup, older copy): for one, or to start empty, move `\(path)` and `\(path)-wal` to a second folder, copy yours to `\(path)`, and the log and journal kept with it to `\(path)-wal` and `\(path)-journal`. Open again"
+            == "no database is at `\(path)`: the file is missing or empty, and its log at `\(path)-wal` may hold the last writes of the one that was there, so the open left the log as it was. Go by these steps in their order, delete nothing, and make a new folder for each thing you copy or move away. (1) Programs may still have that database open: `lsof \(path)-wal`, run as root, names them, and lsof of the database's own path may not. End none of these before step 2 says so. Until step 4 or 5 says to open the database, let nothing else open it, by this path or by another path or link that leads there: start no program that does, let nothing start one again by itself, end each running one that lsof does not name but that may try again, as the one that printed this may, and do not look into it with sqlite3 or another tool, which would delete the log. Copy `\(path)-wal` to a new folder. (2) If lsof named programs, have each of them, while it still runs, copy every row out itself, inside a write, to a file elsewhere, and only then end it. Where one cannot do that, or fails at it, read the documentation named below before you end it. Once all are ended, move a file with bytes that their end left at `\(path)` to a new folder, as it was made of the log alone. (3) If a journal is at `\(path)-journal`, move it to a new folder. (4) Only if you have the very file this log was written beside: that is the one which the last program to write to that database had open, and which, since it stood at `\(path)`, was at most renamed, moved within its volume, or moved while no program had it open, and was written to by no program that opened it under another name; to have read it there does no harm. A copy of it counts as it only if you know that no program wrote to that database after the copy was begun. Copy it to `\(path)`, leave `\(path)-wal` where it is, and open again: you are done, and step 5 is not for you. Only if `\(path)-wal` is gone by then, and no program wrote to that database after step 1, copy the log of step 1 there before you open. (5) This log would damage any other file: a backup, or a copy that was begun before the last write, a recent one too. So if you have such a file, or none, or need no database there: move what is at `\(path)` and at `\(path)-wal` to a new folder. If you have such a file, copy it to `\(path)`, and the log and the journal that were kept together with that file, if there are any, to `\(path)-wal` and `\(path)-journal`, but never the log of step 1. Then open again, without a file as .madeIfMissing, which makes a new database, and bring it up to date with the rows of step 2, if there are any. The reasons are in the documentation of SQLiteError.logWithoutDatabase, in Sources/OneSQLite/SQLiteError.swift of github.com/at-least/one-sqlite"
         )
         let after = try filesBeside(path)
         #expect(
@@ -291,7 +291,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
         _ = try SQLiteDatabase(path: link, file: .mustExist)
       }
       #expect(
-        refused?.description.contains("copy it to `\(target)`. ") == true,
+        refused?.description.contains("Copy it to `\(target)`, leave `\(target)-wal` where it is")
+          == true,
         "it says: \(refused.map { "\($0)" } ?? "nothing")")
       try file.write(to: URL(filePath: target))
       #expect(try await rows(ofDatabaseAt: link, .mustExist) == [1, 2])
@@ -321,7 +322,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let said = await second.nextLine()
       _ = try second.kill()
       #expect(
-        said?.contains("the database file at `\(path)` is missing or empty") == true,
+        said?.contains("no database is at `\(path)`: the file is missing or empty") == true,
         "OneSQLiteCrashChild printed \(said ?? "nothing"), want the words of SQLiteError.logWithoutDatabase"
       )
       let rowsOfTheFirst: [Int64] = try await first.write { tx in
@@ -336,14 +337,16 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// A server prints them as one line at the end of its log, where a reader has to find the step that counts.
-  @Test func theWordsAreNoLongerThanAReaderOfALogTakesIn() {
+  /// Who reads the words has a server's log before them, and perhaps not the package.
+  @Test func theDocumentationIsWhereTheWordsSay() throws {
     let words = SQLiteError.logWithoutDatabase(path: "P", log: "P-wal").description
-    let count = words.split(separator: " ").count
-    #expect(
-      count <= 130,
-      "\(count) words, want 130 or fewer: what is rare, and each reason, goes to the documentation of the case"
-    )
+    let file = "Sources/OneSQLite/SQLiteError.swift"
+    let repository = "github.com/at-least/one-sqlite"
+    #expect(words.hasSuffix("in \(file) of \(repository)"), "the words end otherwise: \(words)")
+    let text = try String(contentsOf: packageRoot.appending(path: file), encoding: .utf8)
+    #expect(text.contains("  case logWithoutDatabase(path: String, log: String)"))
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    #expect(readme.contains("https://\(repository).git"))
   }
 
   /// A character of the name may take the `-` of `-wal` in, as one that begins with U+0600 does.
@@ -355,7 +358,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
     #expect(named == Array(words("/lostΩ").unicodeScalars))
   }
 
-  /// The words, and the documentation they name, are followed with a copy of the file from before the row 2, which is in the
+  /// The words are followed with a copy of the file from before the row 2, which is in the
   /// log alone. The close copies the log into the emptied file and deletes the log, but not where the database is more than
   /// 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.
   @Test(arguments: [false, true])
@@ -434,6 +437,221 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
     }
   }
+
+  /// A program goes on with its file though that was renamed: it writes the row 2, copies the log into the file, as SQLite does by
+  /// itself once a log is long, and writes to another table. Copied back before the program was ended, the file shares the
+  /// log with the one the program writes to, and lacks what was copied into that: a sound database without the row 2.
+  @Test(arguments: [true, false])
+  func theVeryFileCopiedBackHasEveryRowOnlyWhereTheProgramThatHadItOpenWasEndedFirst(
+    _ endsTheProgramFirst: Bool
+  ) async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute("CREATE TABLE \"later\" (\"x\" INTEGER NOT NULL) STRICT")
+      }
+      await making.close()
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (1)") }
+      let renamed = folder.appending(path: "renamed.db").path
+      try FileManager.default.moveItem(atPath: path, toPath: renamed)
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+
+      func copyItBack() throws { try FileManager.default.copyItem(atPath: renamed, toPath: path) }
+      if !endsTheProgramFirst { try copyItBack() }
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      try await program.emptyWriteAheadLog()
+      try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (2)") }
+      await program.close()
+      if endsTheProgramFirst { try copyItBack() }
+
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      let integrity: [String] = try await db.write { tx in
+        try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
+      }
+      #expect(integrity == ["ok"])
+      let later: [Int64] = try await db.read { tx in
+        try tx.values("SELECT \"x\" FROM \"later\" ORDER BY \"x\"")
+      }
+      #expect(later == [1, 2])
+      await db.close()
+      #expect(
+        try await rows(ofDatabaseAt: path, .mustExist) == (endsTheProgramFirst ? [1, 2] : [1]))
+    }
+  }
+
+  /// A database whose row 1 is in its file and whose row 2 is in its log alone, with the program that has it open.
+  private func programWithARowInTheLog(_ folder: URL) async throws -> (SQLiteDatabase, path: String)
+  {
+    let path = try newPath(folder)
+    let (file, _) = try await fileAndLog(folder)
+    try file.write(to: URL(filePath: path))
+    let program = try SQLiteDatabase(path: path, file: .mustExist)
+    try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+    return (program, path)
+  }
+
+  @Test func aRenamedFileThatWasReadUnderItsNewNameIsStillTheVeryFile() async throws {
+    try await withScratch { folder in
+      let (program, path) = try await programWithARowInTheLog(folder)
+      let renamed = folder.appending(path: "renamed.db").path
+      try FileManager.default.moveItem(atPath: path, toPath: renamed)
+      await program.close()
+      let before = try Data(contentsOf: URL(filePath: renamed))
+      #expect(try await rows(ofDatabaseAt: renamed, .mustExist) == [1])
+      #expect(try Data(contentsOf: URL(filePath: renamed)) == before, "the read changed the file")
+      try FileManager.default.copyItem(atPath: renamed, toPath: path)
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
+    }
+  }
+
+  /// The copy that was begun before a write is one more backup: the log was copied into the file since, and begun anew, so
+  /// the row 2 is in neither.
+  @Test(arguments: [true, false])
+  func aCopyCountsAsTheVeryFileOnlyWhereNothingWasWrittenAfterIt(_ isAfterTheLastWrite: Bool)
+    async throws
+  {
+    try await withScratch { folder in
+      let (program, path) = try await programWithARowInTheLog(folder)
+      try await program.write { tx in
+        try tx.execute("CREATE TABLE \"later\" (\"x\" INTEGER NOT NULL) STRICT")
+      }
+      let copy = folder.appending(path: "copy.db").path
+      if !isAfterTheLastWrite { try FileManager.default.copyItem(atPath: path, toPath: copy) }
+      try await program.emptyWriteAheadLog()
+      try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (1)") }
+      if isAfterTheLastWrite { try FileManager.default.copyItem(atPath: path, toPath: copy) }
+      try FileManager.default.removeItem(atPath: path)
+      await program.close()
+      try FileManager.default.copyItem(atPath: copy, toPath: path)
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      let found = try? await db.read { tx -> [Int64] in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(
+        (found == [1, 2]) == isAfterTheLastWrite,
+        "the rows are \(found.map { "\($0)" } ?? "not read")")
+      await db.close()
+    }
+  }
+
+  /// The `sqlite3` program refuses nothing: it takes a path with no file for a new database's.
+  @Test func aToolThatLooksAtThePathDeletesTheLogAndTheCopyOfItTakesItsPlace() async throws {
+    try await withScratch { folder in
+      let (program, path) = try await programWithARowInTheLog(folder)
+      let renamed = folder.appending(path: "renamed.db").path
+      try FileManager.default.moveItem(atPath: path, toPath: renamed)
+      await program.close()
+      let copyOfTheLog = folder.appending(path: "copy-of-the-log").path
+      try FileManager.default.copyItem(atPath: path + "-wal", toPath: copyOfTheLog)
+      let looked = try Child(
+        try productsFolder().appending(path: "sqlite3").path, arguments: [path, ".tables"],
+        joiningErrors: true)
+      let ended = try await onAThreadOfItsOwn {
+        try looked.toItsEnd(within: patience, awaiting: "sqlite3 to list the tables")
+      }
+      #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
+      #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "sqlite3 left the log")
+
+      let file = try Data(contentsOf: URL(filePath: renamed))
+      try file.write(to: URL(filePath: path))
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+      try file.write(to: URL(filePath: path))
+      try FileManager.default.copyItem(atPath: copyOfTheLog, toPath: path + "-wal")
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2], "with the copy of the log")
+    }
+  }
+
+  /// The program alone has the row 1, which was in the file: ended before it gave its rows, it leaves the log alone.
+  @Test func aProgramWhoseFileWasDeletedGivesEveryRowUntilItsEnd() async throws {
+    try await withScratch { folder in
+      _ = try await fileAndLog(folder)
+      let path = try realPath(folder.appending(path: "test.db"))
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
+      try FileManager.default.removeItem(atPath: path)
+      let copiedOut: [Int64] = try await program.write { tx in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(copiedOut == [1, 2, 3])
+      await program.close()
+      #expect(!FileManager.default.fileExists(atPath: path))
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+    }
+  }
+
+  /// The rows from 401 on are in the log alone, and most of the others were in the file alone.
+  @Test func aProgramWhoseFileWasEmptiedGivesTheRowsOfTheLogToNarrowReads() async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      func write(_ ids: ClosedRange<Int64>, to db: SQLiteDatabase) async throws {
+        try await db.write { tx in
+          for id in ids {
+            try tx.execute("INSERT INTO \"n\" (\"id\", \"data\") VALUES (\(id), zeroblob(200))")
+          }
+        }
+      }
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"n\" (\"id\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
+      }
+      try await write(1...400, to: making)
+      await making.close()
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await write(401...500, to: program)
+      let emptied = unsafe truncate(path, 0)
+      try #require(emptied == 0, "errno \(errno)")
+
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await program.write { tx in _ = try tx.rows("SELECT \"id\", \"data\" FROM \"n\"") }
+      }
+      guard case .failed(let failure) = refused, failure.isCorrupt else {
+        Issue.record(
+          "the read of the whole table threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with isCorrupt"
+        )
+        return
+      }
+      let newest: [Int64] = try await program.write { tx in
+        try tx.rows("SELECT \"id\", \"data\" FROM \"n\" WHERE \"id\" BETWEEN 401 AND 500").map {
+          try $0["id"]
+        }
+      }
+      #expect(newest == Array(401...500))
+      await program.close()
+    }
+  }
+
+  #if os(Linux)
+    /// The way the documentation of the error names for a program that cannot copy its rows out.
+    @Test func aDeletedFileTakenFromTheProgramThatHasItOpenIsTheVeryFile() async throws {
+      try await withScratch { folder in
+        _ = try await fileAndLog(folder)
+        let path = try realPath(folder.appending(path: "test.db"))
+        let program = try SQLiteDatabase(path: path, file: .mustExist)
+        try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
+        try FileManager.default.removeItem(atPath: path)
+        let descriptors = try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")
+        let open = try #require(
+          descriptors.first {
+            // nil: a descriptor closed since the listing
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/" + $0))
+              == path + " (deleted)"
+          }, "no descriptor of this process is of \(path) (deleted)")
+        let taken = try Data(contentsOf: URL(filePath: "/proc/self/fd/" + open))
+        await program.close()
+        try taken.write(to: URL(filePath: path))
+        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2, 3])
+      }
+    }
+  #endif
 
   // Apple's file systems take no name that is not UTF-8
   #if os(Linux)
