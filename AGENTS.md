@@ -1,13 +1,13 @@
 # OneSQLite
 
-- The gate is `onegate test`, OneGate's command, which onegate.json describes: run before each stage's commit, it runs
-  every check and the test steps whose `reads` hold a change. `onegate test --all`, every step of the system it runs on,
+- The gate is `one-gate test`, OneGate's command, which one-gate.json describes: run before each stage's commit, it runs
+  every check and the test steps whose `reads` hold a change. `one-gate test --all`, every step of the system it runs on,
   runs at a push to main, Linux's on GitHub's machine (.github/workflows/gate.yml, OneGate's workflow) and macOS's on the
-  mini, by its `onegate test-main`. Each notes the commit's pass, and a tag waits for `onegate passed origin/main` to say
-  so for both; a run by hand before a tag notes it only as `onegate test --all --note`. It needs the network. Built and
+  mini, by its `one-gate test-main`. Each notes the commit's pass, and a tag waits for `one-gate passed origin/main` to say
+  so for both; a run by hand before a tag notes it only as `one-gate test --all --note`. It needs the network. Built and
   gated on boss (x86_64).
 - A rule on the repository's own files that no regex over lines says whole is a test in Tests/RepositoryTests, whose
-  error says what to write; the tests of scripts/ stand there too. onegate.json runs each of its suites as a check.
+  error says what to write; the tests of scripts/ stand there too. one-gate.json runs each of its suites as a check.
 - NOTICE's first section and Tests/OneSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never
   edit them by hand: of NOTICE the gate reads only the SHA-256 lines, and a wrong Pinned.swift fails VersionTests with no
   word of the script.
@@ -22,5 +22,5 @@
 ## On macOS
 
 Run from the checkout on boss with `on-mini` (dotfiles bin/on-mini), on what that checkout holds, a change not committed yet
-too: the same gate (arm64), `on-mini onegate test`, and a build for iOS,
+too: the same gate (arm64), `on-mini one-gate test`, and a build for iOS,
 `on-mini xcodebuild -scheme OneSQLite -destination 'generic/platform=iOS' build`.

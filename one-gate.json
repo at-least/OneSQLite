@@ -39,7 +39,7 @@
           "check": "build",
           "run": ["swift", "build", "--build-tests"],
           "stops-after": 900,
-          "fix": "mend the errors swift build printed above; when it was stopped past its bound and printed none, another swift process holds the lock of .build: let it end, or end it, and run onegate test again"
+          "fix": "mend the errors swift build printed above; when it was stopped past its bound and printed none, another swift process holds the lock of .build: let it end, or end it, and run one-gate test again"
         },
         {
           "check": "names",
@@ -67,12 +67,12 @@
         },
         {
           "step": "upstream",
-          "why": "it tests the script itself on a release OSV knows affected; OSV's answer may change while no file does, which onegate test --all meets",
+          "why": "it tests the script itself on a release OSV knows affected; OSV's answer may change while no file does, which one-gate test --all meets",
           "run": ["scripts/upstream-check.sh", "3.43.0"],
           "must-fail": true,
           "prints": ["SQLite: newer upstream:", "SQLite: OSV knows, affecting this commit:", "CVE-2023-7104"],
           "reads": ["scripts/upstream-check.sh"],
-          "fix": "where a source did not answer, named above, run onegate test again once it does; else mend scripts/upstream-check.sh, which has to end with 1 and name CVE-2023-7104 among what OSV knows affecting that commit"
+          "fix": "where a source did not answer, named above, run one-gate test again once it does; else mend scripts/upstream-check.sh, which has to end with 1 and name CVE-2023-7104 among what OSV knows affecting that commit"
         },
         {
           "step": "news",

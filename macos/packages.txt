@@ -1,10 +1,10 @@
 # OneSQLite's Homebrew formulae: those its macOS gate needs beyond Xcode and what macOS carries. Every word not
 # after a # is a formula. Sections are headed by a line that is only `# build` or `# run`:
-#   build   what `onegate test` runs on macOS; the Mac that runs the macOS gate installs them
+#   build   what `one-gate test` runs on macOS; the Mac that runs the macOS gate installs them
 #   run     what a release loads or reads at run time
 
 # build
-# coreutils: its timeout bounds scripts/upstream-check.sh's ask of SQLite's git mirror; onegate.json's steps upstream and
+# coreutils: its timeout bounds scripts/upstream-check.sh's ask of SQLite's git mirror; one-gate.json's steps upstream and
 # news and its check scripts run the script
 coreutils
 

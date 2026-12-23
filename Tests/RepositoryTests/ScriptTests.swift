@@ -7,7 +7,7 @@ import Testing
   /// Each runs the script itself with programs of its own in place of those that ask the network.
   ///
   /// One at a time, as Linux refuses to start a file that is open for writing ("Text file busy"): a child that another
-  /// test starts while a program is written here holds that file open from its fork to its exec. onegate.json runs this
+  /// test starts while a program is written here holds that file open from its fork to its exec. one-gate.json runs this
   /// suite alone, so no other suite starts a child meanwhile. No other suite writes a program that it starts.
   @Suite(.serialized) struct ScriptTests {
     @Test(

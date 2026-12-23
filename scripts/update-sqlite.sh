@@ -108,8 +108,8 @@ today=$(date -u +%Y-%m-%d)
 mv "$work/NOTICE" "$notice"
 if [[ $had == "$version" ]]; then
   echo "SQLite $version ($released), SHA3-256 $sha3, was vendored already: its files are written again, in ${SECONDS} s:" \
-    "run onegate test where git status shows a change"
+    "run one-gate test where git status shows a change"
 else
   echo "vendored SQLite $version ($released), SHA3-256 $sha3, where ${had:-no release} was, in ${SECONDS} s:" \
-    "run onegate test, whose tests say what it changed"
+    "run one-gate test, whose tests say what it changed"
 fi
