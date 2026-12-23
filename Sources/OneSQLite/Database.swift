@@ -22,7 +22,8 @@ public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
   /// The longest that the open and each later call wait for a lock that another connection holds: the `busyTimeout` given
-  /// to the open, kept as given where it is zero or less, or `busyTimeoutLeftOut` where none was given.
+  /// to the open, kept as given where it is zero or less, or the package's own `busyTimeoutLeftOut` where none was given: this
+  /// property reads the wait there is.
   ///
   /// `PRAGMA busy_timeout` does not tell it: it reads 0 in every body, as SQLite knows that number only of its own way to
   /// wait, and each connection here waits by a handler of the package's.
@@ -32,10 +33,10 @@ public final class SQLiteDatabase: Sendable {
   /// leaves it there, empty or as a database with no table.
   ///
   /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds:
-  /// `busyTimeoutLeftOut` where it is left out, and zero or less waits for none. Past it the open throws
-  /// `SQLiteError.cannotOpen` with a failure of the code SQLITE_BUSY (5), and a call `SQLiteError.busy`; the words of both
-  /// name the wait. For `emptyWriteAheadLog()` a read of this database holds a lock too. SQLite's own tries for the log's
-  /// index, some ten seconds, heed no `busyTimeout` (README, "Use").
+  /// the package's own `busyTimeoutLeftOut` where it is left out, which `busyTimeout` of the open database then reads, and
+  /// zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a failure of the code SQLITE_BUSY
+  /// (5), and a call `SQLiteError.busy`; the words of both name the wait. For `emptyWriteAheadLog()` a read of this database
+  /// holds a lock too. SQLite's own tries for the log's index, some ten seconds, heed no `busyTimeout` (README, "Use").
   public convenience init(
     path: String, file: SQLiteFile, busyTimeout: Duration = SQLiteDatabase.busyTimeoutLeftOut
   ) throws(SQLiteError) {

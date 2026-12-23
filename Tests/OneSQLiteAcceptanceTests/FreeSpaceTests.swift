@@ -131,13 +131,17 @@ import Testing
         empty?.description
           == "filesHolding(_:ofDatabaseAt:) was given an empty text, which no search finds: give the words to look for"
       )
-      let withNUL = #expect(throws: SQLiteTestingError.self) {
-        try filesHolding("a", ofDatabaseAt: path + "\0")
+      let loop = folder.appending(path: "loop.db").path
+      try FileManager.default.createSymbolicLink(atPath: loop, withDestinationPath: "loop.db")
+      for noFilesName in [path + "\0", loop] {
+        let refused = #expect(throws: SQLiteTestingError.self) {
+          try filesHolding("a", ofDatabaseAt: noFilesName)
+        }
+        #expect(
+          refused?.description
+            == "filesHolding(_:ofDatabaseAt:) was given the path \(noFilesName.debugDescription), of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, as a link on the way leads back to itself, or as a folder on the way is a file or one this process may not search: give the path the database was opened with, mend such a link, and let this process search the folders"
+        )
       }
-      #expect(
-        withNUL?.description.hasSuffix(
-          "test.db\\0\", of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, or as a folder on the way is a file or one this process may not search: give the path the database was opened with, and let this process search its folders"
-        ) == true, "it says: \(withNUL.map { "\($0)" } ?? "nothing")")
       let folderThere = #expect(throws: SQLiteTestingError.self) {
         try filesHolding("a", ofDatabaseAt: folder.path)
       }

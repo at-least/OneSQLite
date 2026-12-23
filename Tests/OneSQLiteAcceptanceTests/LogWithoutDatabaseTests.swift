@@ -278,8 +278,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// Put at the path the caller gave, the file would replace the link: SQLite would look for the log beside `link.db`, find
-  /// none, and open the file without the row 2.
+  /// Moved to the path the caller gave, as `mv` does, the file would replace the link: SQLite would look for the log beside
+  /// `link.db`, find none, and open the file without the row 2. `cp` writes through a link whose target is there, and GNU's
+  /// refuses one whose target is missing.
   @Test func theFileCopiedWhereTheWordsSayBehindALinkHasTheRowsOfTheFileAndOfTheLog() async throws {
     try await withScratch { folder in
       let (file, log) = try await fileAndLog(folder)
