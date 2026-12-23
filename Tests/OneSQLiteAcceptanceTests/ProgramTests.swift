@@ -1,4 +1,3 @@
-import Dispatch
 import Foundation
 import OneSQLite
 import TestSupport
@@ -36,7 +35,7 @@ import Testing
   }
 
   /// The lines SQLite's program prints for each of `statements` on the file `freshDatabase` makes, opened for reading
-  /// alone. Throws `NeverHappened` where it had not ended its output within `patience`.
+  /// alone. Throws `NeverHappened` where it had not ended within `patience`.
   private func sqlite3(_ folder: URL, _ statements: String...) async throws -> [String] {
     let program = try Child(
       try productsFolder().appending(path: "sqlite3").path,
@@ -44,23 +43,10 @@ import Testing
       arguments: [
         "-init", "/dev/null", "-batch", "-readonly", folder.appending(path: "test.db").path,
       ] + statements)
-    // killed at `patience`, its output ends too
-    let killedAtPatience = Counter()
-    let end = DispatchWorkItem {
-      killedAtPatience.add()
-      _ = Foundation.kill(program.pid, SIGKILL)
+    let ended = try await onAThreadOfItsOwn {
+      try program.toItsEnd(within: patience, awaiting: "the end of sqlite3 for \(statements)")
     }
-    DispatchQueue.global().asyncAfter(deadline: .now() + patience, execute: end)
-    defer {
-      end.cancel()
-      _ = program.kill()
-    }
-    var lines: [String] = []
-    while let line = await program.nextLine() { lines.append(line) }
-    if killedAtPatience.now > 0 {
-      throw NeverHappened(
-        "the end of the output of sqlite3 for \(statements), which had printed \(lines)")
-    }
-    return lines
+    // the last is what stands behind the last newline: nothing
+    return ended.printed.components(separatedBy: "\n").dropLast()
   }
 #endif

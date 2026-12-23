@@ -17,7 +17,7 @@ import Testing
       let child = try Child(
         try productsFolder().appending(path: "OneSQLiteCrashChild").path, arguments: [path])
       let said = await child.nextLine()
-      #expect(child.kill() == SIGKILL)
+      #expect(try child.kill() == SIGKILL)
       #expect(
         said == "inside the second write transaction",
         "OneSQLiteCrashChild printed \(said ?? "nothing"), want \"inside the second write transaction\", which it prints once its second write holds 200 rows: what stopped it before is on standard error"

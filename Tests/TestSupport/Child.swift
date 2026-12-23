@@ -13,9 +13,12 @@ import Synchronization
 /// Not Foundation's Process: on Linux it reads the list of this process's open files before it starts a program, and past
 /// some 1,300 of them reads beyond the end of its buffer, which at times ends the whole run of the tests with signal 11.
 /// The tests run side by side, and each database holds several files open.
-public struct Child: Sendable {
-  public let pid: Int32
+public final class Child: Sendable {
+  private let executable: String
+  private let pid: Int32
   private let output: Int32
+  /// Whether `kill()` or `toItsEnd(within:awaiting:)` was called, each of which gives `pid` and `output` free.
+  private let isEnded = Mutex(false)
 
   /// One child starts at a time, so that none is started between the making of another's pipe and its close-on-exec flags.
   private static let starting = Mutex(())
@@ -23,6 +26,7 @@ public struct Child: Sendable {
   /// `joiningErrors`: what the program writes to its standard error comes in its output, in the order written; else it
   /// goes where this process's own goes.
   public init(_ executable: String, arguments: [String], joiningErrors: Bool = false) throws {
+    self.executable = executable
     (pid, output) = try Self.starting.withLock { _ in
       try Self.start(executable, arguments: arguments, joiningErrors: joiningErrors)
     }
@@ -98,23 +102,47 @@ public struct Child: Sendable {
   }
 
   /// Kills the program and what it started in its process group, waits for its end and closes its output. Returns the signal
-  /// that ended it: SIGKILL, another where one had ended it before this call, or 0 where it had exited.
-  public func kill() -> Int32 {
-    let status = killedStatus()
-    close(output)
-    return status & 0x7f
+  /// that ended it: SIGKILL, another where one had ended it before this call, or 0 where it had exited. Stops the tests where
+  /// `kill` or `toItsEnd` was called before.
+  public func kill(file: String = #fileID, line: Int = #line) throws -> Int32 {
+    endOnce(by: "kill()", file: file, line: line)
+    defer { close(output) }
+    signalKill()
+    return try status() & 0x7f
   }
 
-  private func killedStatus() -> Int32 {
+  private func endOnce(by call: String, file: String, line: Int) {
+    let wasEnded = isEnded.withLock { isEnded in
+      defer { isEnded = true }
+      return isEnded
+    }
+    guard !wasEnded else {
+      fatalError(
+        "Child's \(call), called at \(file):\(line), found \(executable) ended by an earlier kill() or toItsEnd(within:awaiting:), wanted the one call that ends it: "
+          + "its pid and its descriptor may be another program's and another test's by now; delete this call, or the earlier one"
+      )
+    }
+  }
+
+  /// To the program itself too: it may have left the group it was started in.
+  private func signalKill() {
     _ = Foundation.kill(-pid, SIGKILL)
-    return status()
+    _ = Foundation.kill(pid, SIGKILL)
   }
 
   /// As waitpid gives it, which waits for the program's end and gives its pid free.
-  private func status() -> Int32 {
-    var status: Int32 = 0
-    unsafe waitpid(pid, &status, 0)
-    return status
+  private func status() throws -> Int32 {
+    while true {
+      var status: Int32 = 0
+      let answer = unsafe waitpid(pid, &status, 0)
+      let code = errno
+      if answer == pid { return status }
+      if answer == -1, code == EINTR { continue }
+      throw TestSupportFailure(
+        "Child could not learn how \(executable) ended: waitpid(\(pid)) gave \(answer) with errno \(code), \(unsafe String(cString: strerror(code))), wanted \(pid): "
+          + "the fix cannot be known from here; look for what else in this process waits for its children, or ignores SIGCHLD"
+      )
+    }
   }
 
   public struct Ended: Sendable {
@@ -125,15 +153,16 @@ public struct Child: Sendable {
 
   /// Holds its thread until the program has ended, and gives all that it printed. Called in place of `nextLine` and `kill`.
   /// Where the program has not ended within `patience` it is killed with what it started in its process group, and
-  /// `NeverHappened` thrown.
+  /// `NeverHappened` thrown, with what it had printed. Stops the tests where `kill` or `toItsEnd` was called before.
   public func toItsEnd(
     within patience: DispatchTimeInterval, awaiting event: String,
     file: String = #fileID, line: Int = #line
   ) throws -> Ended {
+    endOnce(by: "toItsEnd(within:awaiting:)", file: file, line: line)
     let printed = Printed()
     let ended = DispatchSemaphore(value: 0)
-    Thread {
-      printed.bytes.withLock { $0 = outputToItsEnd() }
+    Thread { [self] in
+      readToItsEnd(into: printed)
       close(output)
       // the pid stays the program's until `status()`, so that the kill below can meet no other one
       _ = withUnsafeTemporaryAllocation(of: siginfo_t.self, capacity: 1) {
@@ -142,27 +171,33 @@ public struct Child: Sendable {
       ended.signal()
     }.start()
     guard ended.wait(timeout: .now() + patience) == .success else {
-      _ = killedStatus()
-      throw NeverHappened(event, waited: patience, file: file, line: line)
+      signalKill()
+      // for the last of what it printed; bounded, as a program that it started in another group may hold the output open.
+      // Not by the caller's patience, which may be too short for the reading thread to run
+      _ = ended.wait(timeout: .now() + TestSupport.patience)
+      _ = try status()
+      throw NeverHappened(
+        "\(event) (it had printed \(printed.text.debugDescription))", waited: patience, file: file,
+        line: line)
     }
-    let status = status()
+    let status = try status()
     let signal = status & 0x7f
     return Ended(
       status: signal == 0 ? status >> 8 & 0xff : signal,
-      printed: String(decoding: printed.bytes.withLock { $0 }, as: UTF8.self))
+      printed: printed.text)
   }
 
   private final class Printed: Sendable {
     let bytes = Mutex<[UInt8]>([])
+    var text: String { String(decoding: bytes.withLock { $0 }, as: UTF8.self) }
   }
 
-  private func outputToItsEnd() -> [UInt8] {
-    var bytes: [UInt8] = []
+  private func readToItsEnd(into printed: Printed) {
     var some = [UInt8](repeating: 0, count: 4096)
     while true {
       let count = unsafe read(output, &some, some.count)
-      guard count > 0 else { return bytes }
-      bytes += some.prefix(count)
+      guard count > 0 else { return }
+      printed.bytes.withLock { $0 += some.prefix(count) }
     }
   }
 }

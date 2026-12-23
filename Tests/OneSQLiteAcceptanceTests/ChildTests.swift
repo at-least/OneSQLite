@@ -9,7 +9,7 @@ import Testing
     @Test func theOutputOfAChildEndsOnceTheChildClosesIt() async throws {
       // it stays, stopped, so that only its close can end the output
       let child = try Child("/bin/sh", arguments: ["-c", "exec 1>&-; kill -STOP $$"])
-      defer { _ = child.kill() }
+      defer { #expect(throws: Never.self) { try child.kill() } }
       let ended = Counter()
       Task { if await child.nextLine() == nil { ended.add() } }
       try await until({ ended.now == 1 }, awaiting: "the end of the output that sh closed")
@@ -30,12 +30,76 @@ import Testing
     @Test func aProgramThatDoesNotEndIsKilledWhereThePatienceRunsOut() async throws {
       try await withScratch { folder in
         let writing = try NamedPipe(in: folder)
-        let late = await #expect(throws: NeverHappened.self) {
-          _ = try await toItsEnd(
-            "exec 3>'\(writing.path)'; kill -STOP $$", within: .milliseconds(500))
+        let child = try Child(
+          "/bin/sh",
+          arguments: ["-c", "echo said; exec 3>'\(writing.path)'; echo >&3; kill -STOP $$"],
+          joiningErrors: true)
+        // the patience begins after it: a pipe not open yet looks as one whose program was killed
+        do { try await writing.untilAProgramWroteALine() } catch {
+          _ = try child.kill()
+          throw error
         }
-        #expect(late?.event == "the end of sh")
+        let late = await #expect(throws: NeverHappened.self) {
+          try await onAThreadOfItsOwn {
+            _ = try child.toItsEnd(within: .milliseconds(100), awaiting: "the end of sh")
+          }
+        }
+        #expect(late?.event == "the end of sh (it had printed \"said\\n\")")
         try await writing.untilNoProgramWrites()
+      }
+    }
+
+    /// It joins the group of the tests. Where nothing kills it, it exits by itself, and `kill` gives 0.
+    @Test func aProgramThatLeftItsGroupIsKilledToo() async throws {
+      let child = try Child(
+        "/usr/bin/perl",
+        arguments: [
+          "-e",
+          "$| = 1; setpgrp(0, getpgrp(getppid)) or die $!; print getpgrp == $$ ? 'stayed' : 'left', qq(\\n); select(undef, undef, undef, 20)",
+        ], joiningErrors: true)
+      let said = await child.nextLine()
+      #expect(try child.kill() == SIGKILL)
+      #expect(said == "left")
+    }
+
+    /// In a process of its own, whose children the system forgets as they end. A status of 0 would say that it ended well.
+    @Test func aProgramWhoseEndTheSystemDoesNotTellIsAnError() async {
+      await #expect(processExitsWith: .success) {
+        _ = signal(SIGCHLD, SIG_IGN)
+        for end in [
+          { try $0.kill() },
+          { try $0.toItsEnd(within: patience, awaiting: "the end of sh").status },
+        ] as [(Child) throws -> Int32] {
+          let child = try Child("/bin/sh", arguments: ["-c", "exit 3"])
+          let failure = #expect(throws: TestSupportFailure.self) { try end(child) }
+          #expect(
+            failure?.description.contains(
+              "gave -1 with errno \(ECHILD), \(unsafe String(cString: strerror(ECHILD))), wanted ")
+              == true)
+        }
+      }
+    }
+
+    @Test func aSecondEndOfAProgramStopsTheTestsAndNamesTheCall() async throws {
+      let killed = try await #require(
+        processExitsWith: .failure, observing: [\.standardErrorContent]
+      ) {
+        let child = try Child("/bin/sh", arguments: ["-c", "exit 0"])
+        _ = try child.toItsEnd(within: patience, awaiting: "the end of sh")
+        _ = try child.kill()
+      }
+      let awaited = try await #require(
+        processExitsWith: .failure, observing: [\.standardErrorContent]
+      ) {
+        let child = try Child("/bin/sh", arguments: ["-c", "exit 0"])
+        _ = try child.kill()
+        _ = try child.toItsEnd(within: patience, awaiting: "the end of sh")
+      }
+      for (stopped, call) in [(killed, "kill()"), (awaited, "toItsEnd(within:awaiting:)")] {
+        let said = String(decoding: stopped.standardErrorContent, as: UTF8.self)
+        #expect(
+          said.contains("Child's \(call), called at OneSQLiteAcceptanceTests/ChildTests.swift:"))
+        #expect(said.contains("found /bin/sh ended by an earlier kill() or toItsEnd"))
       }
     }
 
@@ -51,7 +115,7 @@ import Testing
             "/bin/sh -c 'exec 3<>\"\(writing.path)\"; echo started; read line <&3'; echo ended",
           ], joiningErrors: true)
         let said = await child.nextLine()
-        #expect(child.kill() == SIGKILL)
+        #expect(try child.kill() == SIGKILL)
         #expect(said == "started")
         try await writing.untilNoProgramWrites()
       }
@@ -80,6 +144,13 @@ import Testing
       try #require(
         descriptor >= 0, "\(path) opened for reading gave \(descriptor), want a descriptor")
       reading = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    func untilAProgramWroteALine() async throws {
+      var byte: UInt8 = 0
+      try await until(
+        { unsafe read(reading.fileDescriptor, &byte, 1) == 1 },
+        awaiting: "an empty line written to \(path)")
     }
 
     func untilNoProgramWrites() async throws {
