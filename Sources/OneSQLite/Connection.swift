@@ -793,22 +793,22 @@ final class ReadLimit: Sendable {
   /// an error of its own: a caller may treat an empty file otherwise than a file of another kind. All come before any
   /// statement, but for the file of a first start cut short, which SQLite takes back to empty at the first one.
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
+    // the names SQLite made of the caller's path: by that path the system may find nothing, and beside a link nothing stands
+    let ownName: UnsafePointer<CChar> = unsafe sqlite3_db_filename(handle, "main")
+    let log: UnsafePointer<CChar> = unsafe sqlite3_filename_wal(ownName)
     // before the file is looked at: another process making the database now writes page 1 before its log has a byte. A
     // missing log counts as one of no bytes
-    let logHasBytes = unsafe Self.isFileWithBytes(
-      sqlite3_filename_wal(sqlite3_db_filename(handle, "main")))
+    let logHasBytes = unsafe Self.isFileWithBytes(log)
     var found = stat()
-    // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
-    let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
+    // where it fails the size stays 0
+    let answer = unsafe stat(ownName, &found)
     let reason = errno
     let isEmpty =
       found.st_size == 1
       ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
     // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked
     if isEmpty, logHasBytes {
-      throw .logWithoutDatabase(
-        path: path,
-        log: unsafe String(cString: sqlite3_filename_wal(sqlite3_db_filename(handle, "main"))))
+      throw .logWithoutDatabase(path: path, log: unsafe String(cString: log))
     }
     if file == .mustExist {
       guard answer == 0 else {
@@ -823,7 +823,7 @@ final class ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log (-wal) and the journal (-journal) that stand beside the path to another folder before anything is put or opened there, as the log may hold its last writes",
+        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal that stand at `\(unsafe String(cString: log))` and `\(unsafe String(cString: sqlite3_filename_journal(ownName)))` to another folder before anything is put or opened there, as the log may hold its last writes",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }

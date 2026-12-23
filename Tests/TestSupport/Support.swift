@@ -275,3 +275,14 @@ public func goldenDates() throws -> [GoldenDate] {
       readBack: back)
   }
 }
+
+/// The path of what is there, with no link in it, as SQLite names the files of a database in that folder.
+public func realPath(_ there: URL) throws -> String {
+  guard let real = unsafe realpath(there.path, nil) else {
+    throw TestSupportFailure(
+      "realpath(\(there.path)) gave no path, errno \(errno), wanted that of a file or a folder that is there"
+    )
+  }
+  defer { unsafe free(real) }
+  return unsafe String(cString: real)
+}

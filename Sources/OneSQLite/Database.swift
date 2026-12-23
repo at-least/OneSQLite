@@ -3,7 +3,7 @@ public import Foundation
 /// What the caller expects at the path it opens. Never left unsaid: a path written wrong would be an empty database.
 ///
 /// Each of the three throws `SQLiteError.logWithoutDatabase` where the file is missing or empty and a log (`-wal`) that is
-/// not empty stands beside it, and changes nothing: the log may hold the last writes of a database that was there.
+/// not empty stands beside it, and leaves the log as it was: it may hold the last writes of a database that was there.
 public enum SQLiteFile: Hashable, Sendable {
   /// No file there: `SQLiteError.noFile`, and none is made. An empty one: `SQLiteError.emptyFile`, and it stays empty.
   /// The same for a first start that was cut short, whose file and journal do not stay: see `SQLiteError.emptyFile`.

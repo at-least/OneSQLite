@@ -58,17 +58,17 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   there, and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
   `SQLiteError.emptyFile` says.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
-  `SQLiteError.logWithoutDatabase`, with nothing made, written or deleted. A database was there, and the log may hold
-  its last writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the
-  log's path, and its words and its documentation say the ways on: where a program still has the database open, with the
-  very file, with an older copy alone, and where no database is needed there. So a program that deletes a database
-  closes it first, and where a log is left deletes the log before the file: stopped between the two in the other order,
-  it leaves what the next open refuses. Stopped between the two in this order, it leaves a file without its last writes,
-  which opens and is still to be deleted.
+  `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
+  writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
+  path, and its words and its documentation say the ways on: where a program still has the database open, with the very
+  file, with any other, and where no database is needed there. So a program that deletes a database closes it first, and
+  deletes the file before the log, where the close left one: stopped between the two, it leaves what every open refuses
+  until the log is deleted too. In the other order it leaves a file without its last writes, or a damaged one, which can
+  open as if it were whole.
 - The package deletes no database file. One that `.mustBeNew` made is left where the open then fails, empty or as a
-  database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the log
-  (`-wal`), where one is left, and then the file, in this order: a close that could not copy the log into the file, as
-  on a full disk, leaves the log.
+  database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
+  file, and then the log (`-wal`), where one is left: a close that could not copy the log into the file, as on a full
+  disk, leaves it.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON

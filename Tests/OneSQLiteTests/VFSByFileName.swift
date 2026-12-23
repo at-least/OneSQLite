@@ -80,6 +80,9 @@ enum VFSByFileName {
   /// volume on an Apple system.
   static let onFAT = "on-fat.db"
 
+  /// Its file takes no write, as on a full disk: in WAL SQLite writes there as it copies the log into it.
+  static let refusesTheCopyOfItsLog = "refuses-the-copy-of-its-log.db"
+
   /// The sizes of the file and of its log after each call that changed one of the two or its journal, for one test alone.
   static let watchedStart = "watched-start.db"
   private static let moments = Mutex<[Moment]>([])
@@ -157,6 +160,14 @@ enum VFSByFileName {
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.deletedOnceOpened) {
         _ = unsafe unlink(path)
+      }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.refusesTheCopyOfItsLog),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        let refusing = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+        unsafe refusing.initialize(to: methods.pointee)
+        unsafe refusing.pointee.xWrite = { _, _, _, _ in SQLITE_FULL }
+        unsafe file.pointee.pMethods = unsafe UnsafePointer(refusing)
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.notedLog + "-wal"), let file = unsafe file
       {

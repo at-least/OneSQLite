@@ -63,12 +63,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   private func newPath(_ folder: URL) throws -> String {
     let home = folder.appending(path: "home")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
-    guard let real = unsafe realpath(home.path, nil) else {
-      throw TestSupportFailure(
-        "realpath(\(home.path)) gave no path, errno \(errno), wanted that of the folder just made")
-    }
-    defer { unsafe free(real) }
-    return unsafe String(cString: real) + "/lost.db"
+    return try realPath(home) + "/lost.db"
   }
 
   private func filesBeside(_ path: String) throws -> [String: Data] {
@@ -106,7 +101,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "no database is at `\(path)`: the file is missing or empty, but its log is still at `\(path)-wal`, and may hold the last writes of the database that was there, so the open changed nothing; if a program still has that database open, do this before anything else: copy the log to another folder, copy the rows out through that program, inside a write, and end it, and where its end left a file with bytes at `\(path)` and no log, move that file to another folder and put the copy of the log at `\(path)-wal`; if you have the very file the log belongs to, not written to under another name since, move a journal at `\(path)-journal`, if there is one, to another folder, put the file at `\(path)` and open again; if you have only an older copy, or that file written to since, which this log would damage, or need no database there, move the log and that journal to another folder first, then put the file you have, if any, at `\(path)` and open again"
+            == "no database is at `\(path)`: the file is missing or empty, but its log is still at `\(path)-wal`, and may hold the last writes of the database that was there, so the open left the log as it was; copy the log to another folder first, as each step after this can change or delete it; if a program still has that database open, copy the rows out through that program, inside a write, end it, and move a file with bytes that its end left at `\(path)` to another folder, as it was made of the log alone; if you have the very file this log was written beside, the last database that stood at `\(path)`, renamed or moved within its volume, or moved while no program had it open, and written to under no other name since, keep a copy of it, move a journal at `\(path)-journal`, if there is one, to another folder, put the file at `\(path)` and open again; this log would damage any other file, as a backup or a copy is: for such a file, or where no database is needed there, move what stands at `\(path)`, `\(path)-wal` and `\(path)-journal` to another folder, put your file, if any, at `\(path)`, and the log and the journal that were kept with it, if any, at `\(path)-wal` and `\(path)-journal`, and open again"
         )
         let after = try filesBeside(path)
         #expect(
@@ -163,7 +158,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       guard case .logWithoutDatabase(path, let logThere) = refused else {
         Issue.record(
-          "SQLiteDatabase(path: \(path), file: .\(file)) of \(lost.rawValue) beside a log threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.logWithoutDatabase with that path"
+          "SQLiteDatabase(path: \(path), file: \(file)) of \(lost.rawValue) beside a log threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.logWithoutDatabase with that path"
         )
         return
       }
@@ -345,36 +340,91 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// What the words say of a program that still has the database open, whose close here copies the log into the emptied file
-  /// and deletes the log. The row 1 is in the file that was emptied, and the row 2 in the log alone.
-  @Test func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheWordsAreFollowed() async throws {
+  /// A character of the name may take the `-` of `-wal` in, as one that begins with U+0600 does.
+  @Test func theWordsNameTheFileOfALogByTheBytesOfItsName() {
+    func words(_ file: String) -> String {
+      SQLiteError.logWithoutDatabase(path: file, log: file + "-wal").description
+    }
+    let named = words("/lost\u{600}").unicodeScalars.map { $0 == "\u{600}" ? "Ω" : $0 }
+    #expect(named == Array(words("/lostΩ").unicodeScalars))
+  }
+
+  /// The words are followed with a copy of the file from before the row 2, which is in the log alone. The close copies the
+  /// log into the emptied file and deletes the log, but not where the database is more than 64 KiB larger than the two:
+  /// SQLite then takes the log for damaged and leaves both.
+  @Test(arguments: [false, true])
+  func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheWordsAreFollowed(
+    _ closeLeavesTheLog: Bool
+  ) async throws {
     try await withScratch { folder in
       let path = try newPath(folder)
-      let made = try await fileAndLog(folder)
-      try made.file.write(to: URL(filePath: path))
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute("CREATE TABLE \"b\" (\"bytes\" BLOB NOT NULL) STRICT")
+        if closeLeavesTheLog {
+          try tx.execute("INSERT INTO \"b\" (\"bytes\") VALUES (zeroblob(200000))")
+        }
+      }
+      await making.close()
+      let copy = try Data(contentsOf: URL(filePath: path))
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      let theVeryFile = try Data(contentsOf: URL(filePath: path))
       let emptied = unsafe truncate(path, 0)
       try #require(emptied == 0, "errno \(errno)")
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
 
-      let copyOfTheLog = try Data(contentsOf: URL(filePath: path + "-wal"))
+      let moved = folder.appending(path: "moved")
+      try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: false)
+      try FileManager.default.copyItem(
+        atPath: path + "-wal", toPath: moved.appending(path: "copy-of-the-log").path)
       let copiedOut: [Int64] = try await program.write { tx in
         try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
       #expect(copiedOut == [1, 2])
       await program.close()
       let left = try filesBeside(path)
-      #expect(left["lost.db-wal"] == nil, "the close left the log")
-      #expect(left["lost.db"]?.isEmpty == false, "the close left the file empty or none")
-      try FileManager.default.moveItem(
-        atPath: path, toPath: folder.appending(path: "left.db").path)
-      try copyOfTheLog.write(to: URL(filePath: path + "-wal"))
+      #expect((left["lost.db-wal"] != nil) == closeLeavesTheLog, "\(left.mapValues(\.count))")
+      #expect(left["lost.db"]?.isEmpty == closeLeavesTheLog, "\(left.mapValues(\.count))")
+      for name in ["lost.db", "lost.db-wal"] where left[name] != nil {
+        try FileManager.default.moveItem(
+          atPath: URL(filePath: path).deletingLastPathComponent().appending(path: name).path,
+          toPath: moved.appending(path: name).path)
+      }
 
-      try theVeryFile.write(to: URL(filePath: path))
+      try copy.write(to: URL(filePath: path))
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      let integrity: [String] = try await db.write { tx in
+        try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
+      }
+      #expect(integrity == ["ok"])
+      await db.close()
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1])
+    }
+  }
+
+  /// As the words say. The row 2 of the copy is in the log that was kept with it, and the row 3 in the log of the lost
+  /// database alone.
+  @Test func anOlderCopyPutThereWithTheLogKeptWithItHasTheRowsOfBoth() async throws {
+    try await withScratch { folder in
+      let kept = try await fileAndLog(folder)
+      let path = try newPath(folder)
+      try kept.file.write(to: URL(filePath: path))
+      try kept.log.write(to: URL(filePath: path + "-wal"))
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
+      try FileManager.default.removeItem(atPath: path)
+      await db.close()
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      try FileManager.default.moveItem(
+        atPath: path + "-wal", toPath: folder.appending(path: "moved-wal").path)
+      try kept.file.write(to: URL(filePath: path))
+      try kept.log.write(to: URL(filePath: path + "-wal"))
       #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
     }
   }

@@ -85,7 +85,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
-          "SQLiteDatabase(path: \(path), file: .\(file)) of \(given.testDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+          "SQLiteDatabase(path: \(path), file: \(file)) of \(given.testDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         return
       }
@@ -207,7 +207,8 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// What the words of the refusal keep off. The open cannot: SQLite's own first start that was cut short looks the same.
+  /// What the words of the refusal keep off. The open does not tell it by the log, which no first start has
+  /// beside its journal.
   @Test func theVeryFilePutBackBesideAFirstStartsJournalIsCutToNoBytesAndItsLogDeleted()
     async throws
   {
@@ -231,6 +232,38 @@ struct WrongFileCase: CustomTestStringConvertible {
       try moveAway(path + "-journal", in: folder)
       try file.write(to: URL(filePath: path))
       #expect(try await rows(ofDatabaseAt: path) == [1])
+    }
+  }
+
+  /// README's order of a deletion: the file, and then the log. The program's end could not copy the log into the file, as on a
+  /// full disk or where the program is killed, so the row 2 is in the log alone.
+  @Test(arguments: [false, true])
+  func aDeletionStoppedAfterTheFileIsRefusedAndOneAfterTheLogOpensWithoutTheLastWrite(
+    _ deletesTheLogFirst: Bool
+  ) async throws {
+    try await withScratch { folder in
+      let (lost, file) = try await lostBesideAFirstStartsJournal(folder)
+      try moveAway(lost + "-journal", in: folder)
+      let path = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
+      try file.write(to: URL(filePath: path))
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      await db.close()
+      try #require((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
+      try FileManager.default.removeItem(atPath: deletesTheLogFirst ? path + "-wal" : path)
+      if deletesTheLogFirst {
+        #expect(try await rows(ofDatabaseAt: path) == [1])
+      } else {
+        let refused = #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+        }
+        guard case .logWithoutDatabase(path, _) = refused else {
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: .madeIfMissing), whose file was deleted and whose log was not, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.logWithoutDatabase with that path"
+          )
+          return
+        }
+      }
     }
   }
 
@@ -261,7 +294,7 @@ struct WrongFileCase: CustomTestStringConvertible {
   /// Two programs start on a path where nothing is, and the other makes its database between this one's first look at the
   /// file and its look at the log. With the file not looked at again, this one would have found no file and then a log.
   @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew])
-  func aDatabaseThatAnotherProgramMakesBetweenTheTwoLooksIsNotTakenForALostOne(_ file: SQLiteFile)
+  func aDatabaseThatAnotherProgramMakesAfterTheFirstLookIsNotTakenForALostOne(_ file: SQLiteFile)
     async throws
   {
     try await withScratch { folder in
@@ -327,7 +360,7 @@ struct WrongFileCase: CustomTestStringConvertible {
   /// Another program closes the database, which deletes the log, and then deletes the file, right before this one's first
   /// look at the file. With the log looked at before the file, this one would name a log that is not there.
   @Test(arguments: [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing])
-  func aDatabaseThatAnotherProgramClosesAndDeletesBetweenTheLooksHasNoLogToRefuseFor(
+  func aDatabaseThatAnotherProgramClosesAndDeletesBeforeTheFirstLookHasNoLogToRefuseFor(
     _ file: SQLiteFile
   ) async throws {
     try await withScratch { folder in
