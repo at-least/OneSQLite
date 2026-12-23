@@ -813,6 +813,20 @@ extension StatementTests {
     }
   }
 
+  /// The body returned the row, so its transaction was committed before a column of it was read.
+  @Test func aRowReadAfterItsWriteCommittedIsRefusedWithItsRowStillWritten() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let row = try await db.write { tx in
+        try tx.row("INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\"")
+      }
+      let written = try #require(row)
+      #expect(throws: SQLiteError.self) { let _: String = try written["x"] }
+      #expect(throws: SQLiteError.self) { let _: Int64 = try written["y"] }
+      #expect(try await rowCountOfT(in: db) == 1)
+    }
+  }
+
   @Test func aCallRefusedAfterItsStatementReadSaysNothingOfRowsWritten() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

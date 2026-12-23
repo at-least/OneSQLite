@@ -520,9 +520,10 @@ At run time, before SQLite runs anything, a call is refused when
 - its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
   9999.
 
-After the statement ran, a call is refused as below. A statement that writes has changed its rows by then. Where the error leaves
-the body all is rolled back, and a body that catches it and goes on commits them, so let it leave: the words of `severalRows` and
-`notUTF8` say so. It is refused when
+After the statement ran, a call is refused as below. A statement that writes has changed its rows by then. Where the error
+leaves the body, all is rolled back, and a body that catches it and goes on commits the rows, so let it leave: the words of
+`severalRows` and `notUTF8` say so. A row can also be read after its transaction was committed, where the body returned it.
+Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
 
 - `row`, `value` or `insert` finds a second row, or `insert` none;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
