@@ -1066,7 +1066,7 @@ final class ReadLimit: Sendable {
   }
 
   /// By the pieces, not the text: a value and a parameter written by hand in its place make one text. With the
-  /// schema's version, as what the table is decides what is refused.
+  /// schema's version, as what the table is decides what is refused. None outlives a rollback: see `rollbackIfOpen`.
   private var insertions: [[ExactText]: (made: [String], schemaVersion: String)] = [:]
 
   /// The pieces `insert` runs for a statement it was given: a RETURNING of the rowid where the statement ends, its `;`
@@ -1358,6 +1358,9 @@ final class ReadLimit: Sendable {
   }
 
   func rollbackIfOpen() {
+    // also where SQLite has rolled back by itself: the schema's version went back too, and the next change of the schema
+    // gives the same number to another one
+    insertions = [:]
     guard isInTransaction else { return }
     // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
     var refusal = ""

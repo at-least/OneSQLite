@@ -129,6 +129,50 @@ enum Changer: String, CaseIterable, Sendable {
     }
   }
 
+  @Test func insertGivesTheRowsIdAfterAWriteThatMadeItsTableOtherwiseWasRolledBack() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      struct Undone: Error {}
+      let sql: SQL = "INSERT INTO \"n\" VALUES (7)"
+      await #expect(throws: Undone.self) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER) STRICT")
+          #expect(try tx.insert(sql) == 1)
+          throw Undone()
+        }
+      }
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"rowid\" INTEGER) STRICT")
+        return try tx.insert(sql)
+      }
+      #expect(id == 1, "insert gave \(id), want the row's id, and 7 is the column named rowid")
+    }
+  }
+
+  /// By an OR ROLLBACK, in a body that goes on after it.
+  @Test func insertGivesTheRowsIdAfterSQLiteItselfRolledBackAWriteThatMadeItsTableOtherwise()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"n\" VALUES (7)"
+      await #expect(throws: SQLiteError.rolledBack(sql: nil)) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER UNIQUE) STRICT")
+          #expect(try tx.insert(sql) == 1)
+          #expect(throws: SQLiteError.self) {
+            try tx.execute("INSERT OR ROLLBACK INTO \"n\" VALUES (7)")
+          }
+        }
+      }
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"rowid\" INTEGER) STRICT")
+        return try tx.insert(sql)
+      }
+      #expect(id == 1, "insert gave \(id), want the row's id, and 7 is the column named rowid")
+    }
+  }
+
   @Test(arguments: Changer.allCases)
   func prepareGivesTheColumnsOfTheSchemaAsItStandsNow(_ changer: Changer) async throws {
     try await withScratch { folder in
