@@ -106,7 +106,7 @@ private func notADatabase(_ file: String) -> String {
           refused?.description
             == "cannot open `\(path)`: \(there) is there, which holds no database: give the path of a file on disk"
         )
-        guard case .cannotOpen(path, let failure) = refused else {
+        guard case .cannotOpen(path, _, let failure) = refused else {
           Issue.record(
             "SQLiteDatabase(path: \(path), file: .mustExist) of \(there) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
           )
@@ -250,7 +250,7 @@ private func notADatabase(_ file: String) -> String {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: file)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: \(file)) of a file that holds \(holding.debugDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -338,7 +338,9 @@ private func notADatabase(_ file: String) -> String {
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
       try Data().write(to: URL(filePath: path))
-      let refused = #expect(throws: SQLiteError.emptyFile(path: path)) {
+      let refused = #expect(
+        throws: SQLiteError.emptyFile(path: path, log: try logPath(besideFileAt: path))
+      ) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
       #expect(
@@ -347,6 +349,53 @@ private func notADatabase(_ file: String) -> String {
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
+    }
+  }
+
+  /// README's steps go by the path of the log, which stands beside the target. None is there in either of the two.
+  @Test(arguments: ["", "no database"])
+  func aRefusedFileBehindALinkIsToldWithWhereItsLogWouldStand(_ holding: String) async throws {
+    try await withScratch { folder in
+      let file = folder.appending(path: "target.db")
+      try Data(holding.utf8).write(to: file)
+      let link = folder.appending(path: "link.db").path
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "target.db")
+      let log = try realPath(file) + "-wal"
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: link, file: .mustExist)
+      }
+      switch refused {
+      case .emptyFile(link, log) where holding.isEmpty: break
+      case .cannotOpen(link, log, let failure) where failure.isNotADatabase && !holding.isEmpty:
+        break
+      default:
+        Issue.record(
+          "a link to a file that holds \(holding.debugDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), with other values than the link and \(log)"
+        )
+      }
+      #expect(!FileManager.default.fileExists(atPath: log))
+    }
+  }
+
+  @Test(arguments: ["", ":memory:", "a\0.db", "loop.db", "missing/new.db"])
+  func aPathOfNoFileIsToldWithNoLogAndOneInAMissingFolderWithWhereItWouldStand(_ name: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let loop = folder.appending(path: "loop.db").path
+      try FileManager.default.createSymbolicLink(atPath: loop, withDestinationPath: loop)
+      let isInTheFolder = ["loop.db", "missing/new.db"].contains(name)
+      let path = isInTheFolder ? try realPath(folder) + "/" + name : name
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+      guard case .cannotOpen(path, let log, _) = refused else {
+        Issue.record(
+          "SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
+        return
+      }
+      #expect(log == (name == "missing/new.db" ? path + "-wal" : nil))
     }
   }
 
@@ -365,7 +414,7 @@ private func notADatabase(_ file: String) -> String {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: url.path, file: file)
       }
-      guard case .cannotOpen(url.path, let failure) = refused else {
+      guard case .cannotOpen(url.path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(url.path), file: \(file)) of the first 511 bytes of a database threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )

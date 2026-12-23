@@ -189,7 +189,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
   private func outcomeWithNoLog(_ path: String, _ file: SQLiteFile, _ lost: Lost) -> Outcome {
     switch (file, lost) {
     case (.mustExist, .missing): .refused(.noFile(path: path))
-    case (.mustExist, .empty), (.mustExist, .emptyOnFAT): .refused(.emptyFile(path: path))
+    case (.mustExist, .empty), (.mustExist, .emptyOnFAT):
+      .refused(.emptyFile(path: path, log: path + "-wal"))
     case (.mustBeNew, .empty), (.mustBeNew, .emptyOnFAT): .refused(.fileExists(path: path))
     case (.mustBeNew, .missing), (.madeIfMissing, _): .opened(tables: 0)
     }

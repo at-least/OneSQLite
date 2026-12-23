@@ -91,7 +91,7 @@ import Testing
     let failure = SQLiteFailure(
       code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
-      SQLiteError.cannotOpen(path: "P", failure).description
+      SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
         == "SQLite cannot open `P` (11): M; the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     )
   }
@@ -100,7 +100,7 @@ import Testing
     let failure = SQLiteFailure(
       code: 15, extendedCode: 15, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
-      SQLiteError.cannotOpen(path: "P", failure).description
+      SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
         == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     )
   }

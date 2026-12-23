@@ -286,3 +286,8 @@ public func realPath(_ there: URL) throws -> String {
   defer { unsafe free(real) }
   return unsafe String(cString: real)
 }
+
+/// Where the log of a database whose file is at `path` stands or would stand, as SQLite names it.
+public func logPath(besideFileAt path: String) throws -> String {
+  try realPath(URL(filePath: path)) + "-wal"
+}

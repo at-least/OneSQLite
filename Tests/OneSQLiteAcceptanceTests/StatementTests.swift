@@ -404,7 +404,7 @@ import Testing
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -476,7 +476,7 @@ import Testing
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: .madeIfMissing), whose folder is not there, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )

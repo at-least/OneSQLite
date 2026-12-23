@@ -685,10 +685,11 @@ final class ReadLimit: Sendable {
   private var timedOutError: SQLiteError?
 
   private static func refusedToOpen(
-    _ path: String, code: Int32 = SQLITE_MISUSE, saying words: String, busyTimeout: Duration
+    _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: String,
+    busyTimeout: Duration
   ) -> SQLiteError {
     .cannotOpen(
-      path: path,
+      path: path, log: log,
       SQLiteFailure(
         code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
         busyTimeout: busyTimeout))
@@ -722,13 +723,13 @@ final class ReadLimit: Sendable {
     // `:memory:` and the empty path would give each connection a database of its own
     guard !path.isEmpty, path != ":memory:" else {
       throw Self.refusedToOpen(
-        path, saying: "the path names no file: give the path of a file on disk",
+        path, log: nil, saying: "the path names no file: give the path of a file on disk",
         busyTimeout: busyTimeout)
     }
     // C would end the path at a NUL, and open the file named by what stands before it
     guard !path.utf8.contains(0) else {
       throw Self.refusedToOpen(
-        path, saying: "the path holds a NUL character: give the path of a file on disk",
+        path, log: nil, saying: "the path holds a NUL character: give the path of a file on disk",
         busyTimeout: busyTimeout)
     }
   }
@@ -742,7 +743,7 @@ final class ReadLimit: Sendable {
   private static func refuseLogWithoutDatabase(at path: String) throws(SQLiteError) {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
-    let log = Array(resolved.dropLast()) + "-wal".utf8CString
+    let log = Self.log(beside: resolved)
     // another program may act between two of these. One that closes the database, which deletes the log, and then deletes the
     // file still has its file at the first look. One that makes the database has page 1 in the file before its log has a
     // byte, and one that puts the file back has it there: the last look finds either. Where the log alone is deleted after
@@ -750,8 +751,26 @@ final class ReadLimit: Sendable {
     guard !FileLayer.holdsSomething(at: resolved), unsafe Self.isFileWithBytes(log),
       !FileLayer.holdsSomething(at: resolved)
     else { return }
-    throw .logWithoutDatabase(
-      path: path, log: String(decoding: log.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self))
+    throw .logWithoutDatabase(path: path, log: Self.said(log))
+  }
+
+  /// The path of the log beside the file at `resolved`, both as bytes and the 0 that ends them.
+  private static func log(beside resolved: [CChar]) -> [CChar] {
+    Array(resolved.dropLast()) + "-wal".utf8CString
+  }
+
+  private static func said(_ path: [CChar]) -> String {
+    String(decoding: path.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
+  }
+
+  /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.
+  private static func log(ofDatabaseAt path: String) -> String? {
+    FileLayer.resolved(path).map { said(log(beside: $0)) }
+  }
+
+  /// The path of the log as SQLite has it: by the caller's path the system may find nothing, and beside a link nothing stands.
+  private var ownLog: String {
+    unsafe String(cString: sqlite3_filename_wal(sqlite3_db_filename(handle, "main")))
   }
 
   /// Whether a log that may hold writes is at `path`: a folder there is none, and a checkpoint may leave one of no bytes.
@@ -772,16 +791,17 @@ final class ReadLimit: Sendable {
     let reason = errno
     guard made >= 0 else {
       if reason == EEXIST { throw .fileExists(path: path) }
-      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
+      throw Self.refusedBySystem(
+        path, log: Self.log(ofDatabaseAt: path), errno: reason, busyTimeout: busyTimeout)
     }
     _ = Foundation.close(made)
   }
 
-  private static func refusedBySystem(_ path: String, errno reason: Int32, busyTimeout: Duration)
-    -> SQLiteError
-  {
+  private static func refusedBySystem(
+    _ path: String, log: String?, errno reason: Int32, busyTimeout: Duration
+  ) -> SQLiteError {
     .cannotOpen(
-      path: path,
+      path: path, log: log,
       SQLiteFailure(
         code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
         message: unsafe String(cString: strerror(reason)), sql: "", step: .open,
@@ -804,7 +824,8 @@ final class ReadLimit: Sendable {
         default: "something other than a file"
         }
       throw Self.refusedToOpen(
-        path, saying: "\(there) is there, which holds no database: give the path of a file on disk",
+        path, log: Self.log(ofDatabaseAt: path),
+        saying: "\(there) is there, which holds no database: give the path of a file on disk",
         busyTimeout: busyTimeout)
     }
   }
@@ -830,22 +851,23 @@ final class ReadLimit: Sendable {
       ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
     // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked
     if isEmpty, logHasBytes {
-      throw .logWithoutDatabase(path: path, log: unsafe String(cString: log))
+      throw .logWithoutDatabase(path: path, log: ownLog)
     }
     if file == .mustExist {
       guard answer == 0 else {
         // deleted since SQLite opened it, and the readers would find none
         if Self.isOfNoFile(reason) { throw .noFile(path: path) }
-        throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyWait.timeout)
+        throw Self.refusedBySystem(
+          path, log: ownLog, errno: reason, busyTimeout: busyWait.timeout)
       }
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
       // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
-      if isEmpty { throw .emptyFile(path: path) }
+      if isEmpty { throw .emptyFile(path: path, log: ownLog) }
     }
     let notADatabase = Self.refusedToOpen(
-      path, code: SQLITE_NOTADB,
+      path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal, if they are there, at `\(unsafe String(cString: log))` and `\(unsafe String(cString: sqlite3_filename_journal(ownName)))` to another folder before anything is put or opened there, as the log may hold its last writes",
+        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal, if they are there, at `\(ownLog)` and `\(unsafe String(cString: sqlite3_filename_journal(ownName)))` to another folder before anything is put or opened there, as the log may hold its last writes",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
@@ -861,7 +883,7 @@ final class ReadLimit: Sendable {
     }
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
     if try pragma("PRAGMA page_count", during: .open) == "0", file == .mustExist {
-      throw .emptyFile(path: path)
+      throw .emptyFile(path: path, log: ownLog)
     }
   }
 
@@ -929,7 +951,7 @@ final class ReadLimit: Sendable {
       unsafe sqlite3_close_v2(opened)
       if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(
-        path: path,
+        path: path, log: Self.log(ofDatabaseAt: path),
         SQLiteFailure(
           code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
           busyTimeout: busyTimeout))
@@ -949,12 +971,13 @@ final class ReadLimit: Sendable {
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
         guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
           throw Self.refusedToOpen(
-            path, saying: "this process may read the file but not write it: make the file writable",
+            path, log: ownLog,
+            saying: "this process may read the file but not write it: make the file writable",
             busyTimeout: busyTimeout)
         }
         guard mode == "wal" else {
           throw Self.refusedToOpen(
-            path,
+            path, log: ownLog,
             saying:
               "the file stays in journal mode \(mode) after asking for WAL: give a writable file on a local disk",
             busyTimeout: busyTimeout)
@@ -962,10 +985,12 @@ final class ReadLimit: Sendable {
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
+      let log = ownLog
       close()
       // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
       switch error {
-      case .failed(let cause), .busy(let cause): throw .cannotOpen(path: path, cause)
+      case .failed(let cause), .busy(let cause):
+        throw .cannotOpen(path: path, log: log, cause)
       default: break
       }
       throw error

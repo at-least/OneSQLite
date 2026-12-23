@@ -263,8 +263,9 @@ and then delete the log.
 
 The steps name two paths by a letter:
 
-- `L` is the path of the log, which ends in `-wal`. The error names it. Where the name is not UTF-8 the error cannot give it
-  as it is, so take it from the folder.
+- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase` name it, and a program reads it as the
+  `log` of that error, of `emptyFile` and of `cannotOpen`, of the last two whether or not a log is there. Where the name is not
+  UTF-8 the error cannot give it as it is, so take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F` is
   the target of the link, and not the link.
 

@@ -231,7 +231,7 @@ extension FileTests {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: .madeIfMissing) of a file this process may only read threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -252,7 +252,7 @@ extension FileTests {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: .madeIfMissing) of a file that holds 300 exclamation marks threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -335,7 +335,7 @@ extension FileTests {
       let noFile = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: ":memory:", file: .madeIfMissing)
       }
-      guard case .cannotOpen(_, let check) = noFile else {
+      guard case .cannotOpen(_, _, let check) = noFile else {
         Issue.record(
           "SQLiteDatabase(path: \":memory:\", file: .madeIfMissing) threw \(noFile.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen"
         )
@@ -346,7 +346,7 @@ extension FileTests {
       let noFolder = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: missing, file: .madeIfMissing)
       }
-      guard case .cannotOpen(_, let sqlites) = noFolder else {
+      guard case .cannotOpen(_, _, let sqlites) = noFolder else {
         Issue.record(
           "SQLiteDatabase(path: \(missing), file: .madeIfMissing), whose folder is not there, threw \(noFolder.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen"
         )

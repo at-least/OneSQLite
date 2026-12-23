@@ -236,7 +236,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// another folder before the path is opened as `.madeIfMissing`.
   ///
   /// An empty file beside a log with bytes is refused as `logWithoutDatabase`.
-  case emptyFile(path: String)
+  ///
+  /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
+  /// README's steps call `L`. It does not say that a log is there, and one that is there has no bytes.
+  case emptyFile(path: String, log: String)
   /// The file at `path` is missing or empty, and beside it stands a log (`-wal`) that is not empty. Every kind of open is
   /// refused so (`.mustExist`, `.mustBeNew` and `.madeIfMissing`), and leaves the log as it was. A database was there: none
   /// that is being made, or whose making was cut short, has a log before its file has bytes, but that a power loss may leave
@@ -283,7 +286,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// Beside a journal of a write that did not end, SQLite writes the journal's pages into such a file before it reads it, and
   /// into a file of zeros with no log beside it, and deletes the journal, also where the open is then refused.
-  case cannotOpen(path: String, SQLiteFailure)
+  ///
+  /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
+  /// README's steps call `L`. It does not say that a log is there. Nil where SQLite makes the name of no file of `path`: an
+  /// empty path, `:memory:`, a path that holds a NUL or is too long, and a link that leads back to itself.
+  case cannotOpen(path: String, log: String?, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var description: String {
@@ -396,14 +403,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path):
       "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
-    case .emptyFile(let path):
+    case .emptyFile(let path, _):
       "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, put all of them at its target, under the target's name, as a file moved to the link's path replaces the link); if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
     case .logWithoutDatabase(let path, let log):
       // what is safe at once whatever happened, and no step more: the steps stand in README alone
       "no database is at \(quoted(path)): the file is missing or empty, and its log at \(quoted(log)) may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy \(quoted(log)) to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
-    case .cannotOpen(let path, let failure):
+    case .cannotOpen(let path, _, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.code == SQLITE_BUSY {

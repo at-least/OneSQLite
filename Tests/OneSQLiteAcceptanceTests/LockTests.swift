@@ -55,7 +55,7 @@ import Testing
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: file)
       }
-      guard case .cannotOpen(path, let failure) = refused, failure.isNotADatabase else {
+      guard case .cannotOpen(path, _, let failure) = refused, failure.isNotADatabase else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: \(file)), whose first bytes were overwritten, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path, of a file that is no database"
         )

@@ -99,7 +99,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: file)
       }
-      guard case .cannotOpen(path, let failure) = refused else {
+      guard case .cannotOpen(path, _, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: \(file)) of \(given.testDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -231,7 +231,7 @@ struct WrongFileCase: CustomTestStringConvertible {
     try await withScratch { folder in
       let (path, file) = try await lostBesideAFirstStartsJournal(folder)
       try file.write(to: URL(filePath: path))
-      #expect(throws: SQLiteError.emptyFile(path: path)) {
+      #expect(throws: SQLiteError.emptyFile(path: path, log: try logPath(besideFileAt: path))) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
@@ -468,7 +468,9 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       let expected = folder.appending(path: "expected.db").path
       try leave(at: expected)
-      #expect(throws: SQLiteError.emptyFile(path: expected)) {
+      #expect(
+        throws: SQLiteError.emptyFile(path: expected, log: try logPath(besideFileAt: expected))
+      ) {
         _ = try SQLiteDatabase(path: expected, file: .mustExist)
       }
       #expect(try Data(contentsOf: URL(filePath: expected)) == Data())
@@ -520,7 +522,9 @@ struct WrongFileCase: CustomTestStringConvertible {
       try journal.write(to: URL(filePath: emptied + "-journal"))
       let journalLeft: Data?
       if file == .mustExist {
-        #expect(throws: SQLiteError.emptyFile(path: emptied)) {
+        #expect(
+          throws: SQLiteError.emptyFile(path: emptied, log: try logPath(besideFileAt: emptied))
+        ) {
           _ = try SQLiteDatabase(path: emptied, file: file)
         }
         journalLeft = journal
