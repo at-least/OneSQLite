@@ -658,6 +658,34 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// As README says under "An empty file without a log": the end of the program copies no log into a file that has another name
+  /// now, and leaves the two together.
+  @Test func aLogMovedTogetherWithItsFileStaysBesideItAtTheProgramsEndAndHasTheLastWrites()
+    async throws
+  {
+    try await withScratch { folder in
+      let (program, path) = try await programWithARowInTheLog(folder)
+      let moved = folder.appending(path: "moved.db").path
+      for end in ["", "-wal"] {
+        try FileManager.default.moveItem(atPath: path + end, toPath: moved + end)
+      }
+      try Data().write(to: URL(filePath: path))
+      #expect(throws: SQLiteError.emptyFile(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
+      await program.close()
+
+      let log = try Data(contentsOf: URL(filePath: moved + "-wal"))
+      let file = try Data(contentsOf: URL(filePath: moved))
+      try file.write(to: URL(filePath: path))
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+      try log.write(to: URL(filePath: path + "-wal"))
+      try file.write(to: URL(filePath: path))
+      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2, 3], "with the log")
+    }
+  }
+
   /// The program alone has the row 1, which was in the file: ended before it gave its rows, it leaves the log alone.
   @Test func aProgramWhoseFileWasDeletedGivesEveryRowUntilItsEnd() async throws {
     try await withScratch { folder in
@@ -716,6 +744,67 @@ private let refusedForTheLog = everyKind.flatMap { file in
         }
       }
       #expect(newest == Array(401...500))
+      await program.close()
+    }
+  }
+
+  /// The rows from 1501 to 1550 were copied into the file before it was emptied, and are in the program's memory alone. That
+  /// holds about 500 pages, and a read of a page that is missing takes the place of another.
+  @Test(arguments: [true, false])
+  func aProgramWhoseFileWasEmptiedGivesTheRowsOfItsMemoryToReadsFromTheHighestKeyDown(
+    _ fromTheHighest: Bool
+  ) async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      func write(_ ids: ClosedRange<Int64>, to db: SQLiteDatabase) async throws {
+        try await db.write { tx in
+          for id in ids {
+            try tx.execute("INSERT INTO \"n\" (\"id\", \"data\") VALUES (\(id), zeroblob(3000))")
+          }
+        }
+      }
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"n\" (\"id\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
+      }
+      try await write(1...1500, to: making)
+      await making.close()
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await write(1501...1550, to: program)
+      try await program.emptyWriteAheadLog()
+      let emptied = unsafe truncate(path, 0)
+      try #require(emptied == 0, "errno \(errno)")
+      try await write(1551...1555, to: program)
+
+      let keys = [Int64](1...1555)
+      var read: [Int64] = []
+      for key in fromTheHighest ? keys.reversed() : keys {
+        // nil: refused, as its page is missing
+        let row = try? await program.write { tx in
+          try tx.row("SELECT \"id\", \"data\" FROM \"n\" WHERE \"id\" = \(key)")
+        }
+        if let row { read.append(try row["id"]) }
+      }
+      if fromTheHighest {
+        #expect(read.sorted().suffix(55) == Array(1501...1555))
+      } else {
+        #expect(read == Array(1551...1555), "the rows that the log has")
+      }
+      // why each key has a write of its own
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await program.write { tx in
+          _ = try? tx.row("SELECT \"data\" FROM \"n\" WHERE \"id\" = 1")
+        }
+      }
+      if case .failed(let failure) = refused {
+        #expect(failure.isCorrupt)
+        #expect(failure.step == .commit)
+      } else {
+        Issue.record(
+          "a write whose body caught the error of a read threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
+      }
       await program.close()
     }
   }
