@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.2")   // .product(name: "OneSQLite", package: "one-sqlite")
+.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.0")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
@@ -54,12 +54,20 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   which another process is making a database now, and nothing tells the three apart. So a program that catches
   `.emptyFile` stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
   where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less
-  the process's umask. The package deletes no database file: one `.mustBeNew` made is left where the open then fails,
-  empty, and where the caller's first write into it fails, which calls `close()` and removes the one file. A log (`-wal`)
-  or a journal (`-journal`) left beside a missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew`
-  makes a database there, though the log may hold the last writes of a database that was there; `.mustExist`, which
-  refuses an empty file, leaves both as they are, but not those of a first start that was cut short, as the documentation
-  of `SQLiteError.emptyFile` says.
+  the process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database is made
+  there, and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
+  `SQLiteError.emptyFile` says.
+- A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
+  `SQLiteError.logWithoutDatabase`, with nothing made, written or deleted. A database was there, and the log may hold
+  its last writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the
+  log's path, and its words and its documentation say the ways on: the very file is put back beside the log, with no
+  journal there, or, where no database is needed there, the log is moved away. So a program that deletes a database
+  closes it first, and where a log is left deletes the log before the file: stopped between the two in the other order,
+  it leaves what the next open refuses.
+- The package deletes no database file. One that `.mustBeNew` made is left where the open then fails, empty or as a
+  database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the log
+  (`-wal`), where one is left, and then the file, in this order: a close that could not copy the log into the file, as
+  on a full disk, leaves the log.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON

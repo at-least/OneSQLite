@@ -207,17 +207,49 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   case noFile(path: String)
   /// A file with no bytes, opened as `.mustExist`. It is one of three things, and nothing tells them apart:
-  /// - a database whose file was emptied: a log (`-wal`) beside it may hold its last writes;
+  /// - a database whose file was emptied;
   /// - a file that a program made and stopped before it wrote a database into it, or while it did: of the latter the open
   ///   itself takes the file back to no bytes, by the journal (`-journal`) beside it, which it deletes;
   /// - a file in which another process is making a database now.
   ///
   /// So a program that catches this stops and tells its user. It does not delete the file, which can be the one that the
   /// other process is making its database in. It opens the file as `.madeIfMissing` by itself only where it is sure that no
-  /// database it needs was at that path: that open makes a new, empty database there and deletes the log and a journal
-  /// beside it. This refusal leaves both as they are where the file had no bytes; where it took the file back to none, SQLite
-  /// has deleted both.
+  /// database it needs was at that path: that open makes a new, empty database there and deletes a journal beside it. This
+  /// refusal leaves the journal as it is where the file had no bytes; where it took the file back to none, SQLite has deleted
+  /// it.
+  ///
+  /// An empty file beside a log with bytes is refused as `logWithoutDatabase`.
   case emptyFile(path: String)
+  /// The file at `path` is missing or empty, and beside it stands a log (`-wal`) that is not empty. Every kind of open is
+  /// refused so (`.mustExist`, `.mustBeNew` and `.madeIfMissing`), before it makes, writes or deletes any file. A database
+  /// was there: none that is being made, or whose making was cut short, has a log before its file has bytes, but that a power
+  /// loss may leave one so on an Apple system. The log may hold its last writes, which are in no other file, and SQLite would
+  /// delete it as it makes a database there.
+  ///
+  /// `log` is the whole path of the log as SQLite opens it, beside the target where a link is at `path`, so a program can
+  /// move or delete that very file. Only where a link leads to a name that is not UTF-8 does it not name that file, as a
+  /// String cannot.
+  ///
+  /// There are two ways on:
+  /// - who has the very file that the log belongs to, moved or renamed, moves a journal (`-journal`) that stands at the
+  ///   path to another folder, puts the file back and opens again, and the open reads both. By a journal that is not its
+  ///   own SQLite would cut that file to no bytes, and delete the log. An older copy, as a backup is, does not go beside
+  ///   this log: SQLite would mix the log's pages into it, and the database would be damaged. The log is moved to another
+  ///   folder first, and then the copy is put there;
+  /// - who needs no database at that path moves the log to another folder and opens again.
+  ///
+  /// A program that still has the database open holds it whole where the file was deleted or renamed: it is not to be ended
+  /// before its rows are copied out through it, inside a `write`. A `read` may be refused there, as SQLite opens the log for a
+  /// reader at its first read, by the path of the file that is gone. Of a file that was emptied in place such a program has no
+  /// more than the pages in the log and in its memory.
+  ///
+  /// By itself, a program whose database can be made anew from elsewhere, a cache, deletes the file at `log` and opens
+  /// again. Any other stops and tells its user.
+  ///
+  /// A log of no bytes holds nothing and is no reason to refuse, nor is a journal, nor a folder at the log's path. Where the
+  /// file is deleted or emptied by another program during the open itself, the open throws this too, and as `.madeIfMissing`
+  /// it may then leave an empty file at the path; the log is kept.
+  case logWithoutDatabase(path: String, log: String)
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes neither
   /// the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The log may hold
@@ -343,9 +375,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path):
-      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; if a database was there, a log (-wal) left beside the path may hold its last writes: copy it to another folder before an open makes a database there, as that open deletes it; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
+      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
     case .emptyFile(let path):
-      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as that open deletes both and the log may hold the database's last writes; if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
+      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there; if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
+    case .logWithoutDatabase(let path, let log):
+      "no database is at \(quoted(path)), where the file is missing or empty, but its log is still at \(quoted(log)): a database was there, and the log may hold its last writes, so the open changed nothing; if you have the very file the log belongs to, move a journal (-journal) that stands beside that path to another folder, put the file back at that path and open again (an older copy beside this log gives a damaged database); if no database at that path is needed, move the log to another folder and open again"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
     case .cannotOpen(let path, let failure):
@@ -515,7 +549,7 @@ enum ForeignKeysUnread: Hashable {
       .writeInRead, .severalRows, .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
-      .emptyFile, .fileExists, .cannotOpen:
+      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen:
       fatalError(
         "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.naming(foreignKeysBreakableBy:of:in:)"
       )

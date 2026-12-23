@@ -17,7 +17,7 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at; if a database was there, a log (-wal) left beside the path may hold its last writes: copy it to another folder before an open makes a database there, as that open deletes it; to make one, in a folder that is there, call SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
+          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
       )
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
       #expect(left == [])
@@ -171,24 +171,6 @@ private let notADatabase =
     }
   }
 
-  /// The log of a database deleted without its side files: its rows are of no file made after it.
-  @Test func aNewFileTakesNoRowsFromALogLeftAtItsPath() async throws {
-    try await withScratch { folder in
-      let old = try await freshDatabase(folder)
-      try await old.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      let path = folder.appending(path: "new.db").path
-      try FileManager.default.copyItem(
-        atPath: folder.appending(path: "test.db-wal").path, toPath: path + "-wal")
-      let db = try SQLiteDatabase(path: path, file: .mustBeNew)
-      let tables: Int64? = try await db.read { tx in
-        try tx.value("SELECT count(*) FROM sqlite_schema")
-      }
-      #expect(tables == 0)
-      await db.close()
-      await old.close()
-    }
-  }
-
   @Test(arguments: [
     (SQLiteFile.mustExist, "!", notADatabase),
     (.madeIfMissing, "!", notADatabase),
@@ -279,38 +261,10 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as that open deletes both and the log may hold the database's last writes; if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there; if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
-    }
-  }
-
-  /// The file may be a database's that was emptied, and the log may then hold its last writes.
-  @Test(arguments: ["emptied.db", "emptied.db/"])
-  func anEmptyFileIsRefusedWithTheLogAndTheJournalBesideItKeptAsTheyAre(_ name: String)
-    async throws
-  {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder)
-      let path = folder.appending(path: "emptied.db").path
-      try Data().write(to: URL(filePath: path))
-      try FileManager.default.copyItem(
-        atPath: folder.appending(path: "test.db-wal").path, toPath: path + "-wal")
-      await db.close()
-      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
-      #expect(log.count > 0)
-      let journal = Data("a journal".utf8)
-      try journal.write(to: URL(filePath: path + "-journal"))
-      let given = folder.path + "/" + name
-      #expect(throws: SQLiteError.emptyFile(path: given)) {
-        _ = try SQLiteDatabase(path: given, file: .mustExist)
-      }
-      #expect(try Data(contentsOf: URL(filePath: path)) == Data())
-      let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-      #expect(left.sorted() == ["emptied.db", "emptied.db-journal", "emptied.db-wal", "test.db"])
-      #expect(FileManager.default.contents(atPath: path + "-wal") == log)
-      #expect(FileManager.default.contents(atPath: path + "-journal") == journal)
     }
   }
 
@@ -338,26 +292,6 @@ private let notADatabase =
       #expect(failure.isCorrupt, "the code is \(failure.code)")
       #expect(try Data(contentsOf: url) == start)
       #expect(FileManager.default.contents(atPath: url.path + "-wal") == Data())
-    }
-  }
-
-  /// What README says is deleted, which SQLite does.
-  @Test(arguments: [
-    (SQLiteFile.mustBeNew, false), (.madeIfMissing, false), (.madeIfMissing, true),
-  ])
-  func theLogAndTheJournalOfADatabaseThatIsGoneAreDeletedWhereOneIsMade(
-    _ file: SQLiteFile, besideAnEmptyFile: Bool
-  ) async throws {
-    try await withScratch { folder in
-      let path = folder.appending(path: "new.db").path
-      let left = Data("of a database that is gone".utf8)
-      for suffix in ["-wal", "-journal"] { try left.write(to: URL(filePath: path + suffix)) }
-      if besideAnEmptyFile { try Data().write(to: URL(filePath: path)) }
-      let db = try SQLiteDatabase(path: path, file: file)
-      #expect(!FileManager.default.fileExists(atPath: path + "-journal"))
-      // the new database has a log of its own there
-      #expect(FileManager.default.contents(atPath: path + "-wal")?.starts(with: left) != true)
-      await db.close()
     }
   }
 

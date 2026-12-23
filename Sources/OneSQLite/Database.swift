@@ -1,18 +1,19 @@
 public import Foundation
 
 /// What the caller expects at the path it opens. Never left unsaid: a path written wrong would be an empty database.
+///
+/// Each of the three throws `SQLiteError.logWithoutDatabase` where the file is missing or empty and a log (`-wal`) that is
+/// not empty stands beside it, and changes nothing: the log may hold the last writes of a database that was there.
 public enum SQLiteFile: Hashable, Sendable {
   /// No file there: `SQLiteError.noFile`, and none is made. An empty one: `SQLiteError.emptyFile`, and it stays empty.
-  /// The same for a first start that was cut short, whose file, journal and log do not stay: see `SQLiteError.emptyFile`.
+  /// The same for a first start that was cut short, whose file and journal do not stay: see `SQLiteError.emptyFile`.
   /// What is no file on disk (a folder, a pipe, a device), or what SQLite cannot open: `SQLiteError.cannotOpen`.
   case mustExist
   /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
-  /// Where the file is made, a log (`-wal`) and a journal (`-journal`) left at the path are deleted. The log may hold the
-  /// last writes of a database that was there.
+  /// Where the file is made, a journal (`-journal`) left at the path is deleted.
   case mustBeNew
-  /// A database there is opened. Where no file is, or an empty one, a new database is made, and a log (`-wal`) and a journal
-  /// (`-journal`) left beside it are deleted. The log may hold the last writes of a database that was there: see
-  /// `SQLiteError.emptyFile`.
+  /// A database there is opened. Where no file is, or an empty one, a new database is made, and a journal (`-journal`) left
+  /// beside it is deleted. An empty file may be a database's that was emptied: see `SQLiteError.emptyFile`.
   case madeIfMissing
 }
 
@@ -27,7 +28,7 @@ public final class SQLiteDatabase: Sendable {
   public let busyTimeout: Duration
 
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
-  /// leaves it there, empty.
+  /// leaves it there, empty or as a database with no table.
   ///
   /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds: ten seconds
   /// where it is left out, and zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a

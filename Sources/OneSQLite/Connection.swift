@@ -683,6 +683,7 @@ final class ReadLimit: Sendable {
     if file == .mustExist, unsafe stat(path, &found) == 0 {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
+    try Self.refuseLogWithoutDatabase(at: path, busyTimeout: busyTimeout)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -708,6 +709,36 @@ final class ReadLimit: Sendable {
         path, saying: "the path holds a NUL character: give the path of a file on disk",
         busyTimeout: busyTimeout)
     }
+  }
+
+  /// SQLite deletes the log (`-wal`) beside a missing or an empty file at its first statement, though it may hold the last
+  /// writes of a database whose file was lost. No first start that was cut short leaves the two so: SQLite makes the log
+  /// after page 1 is in the file and synced. The fsync of Apple's systems may not keep that order through a power loss: what
+  /// that leaves is refused too, and kept.
+  ///
+  /// Before the open, which makes a missing file.
+  private static func refuseLogWithoutDatabase(at path: String, busyTimeout: Duration)
+    throws(SQLiteError)
+  {
+    // where SQLite finds no file name in the path, its open says so
+    guard let resolved = FileLayer.resolved(path) else { return }
+    let log = resolved.appending("-wal")
+    do throws(FileLayer.Refusal) {
+      // the log first: another process that makes the database now has page 1 in the file before its log has a byte. Asked
+      // of the file first, both answers could be right and the refusal wrong
+      guard try FileLayer.holdsSomething(at: log),
+        log.found.map({ $0.st_mode & S_IFMT == S_IFREG }) == true,
+        try !FileLayer.holdsSomething(at: resolved)
+      else { return }
+    } catch {
+      throw .cannotOpen(
+        path: path,
+        SQLiteFailure(
+          code: error.code & 0xff, extendedCode: error.code,
+          message: unsafe String(cString: sqlite3_errstr(error.code)), sql: "", step: .open,
+          busyTimeout: busyTimeout))
+    }
+    throw .logWithoutDatabase(path: path, log: log.text)
   }
 
   /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
@@ -770,6 +801,12 @@ final class ReadLimit: Sendable {
     // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
     let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
     let reason = errno
+    // the file was there as `refuseLogWithoutDatabase` looked, and was deleted or emptied since
+    if found.st_size == 0, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
+      throw .logWithoutDatabase(
+        path: path,
+        log: unsafe String(cString: sqlite3_filename_wal(sqlite3_db_filename(handle, "main"))))
+    }
     if file == .mustExist {
       guard answer == 0 else {
         // deleted since SQLite opened it, and the readers would find none

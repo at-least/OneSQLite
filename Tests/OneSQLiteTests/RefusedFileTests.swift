@@ -163,6 +163,108 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
+  /// As the words of the refusal say. By the journal SQLite would cut the file that was put back to no bytes, and delete the
+  /// log.
+  @Test func theVeryFilePutBackOnceAFirstStartsJournalIsMovedAwayHasEveryRow() async throws {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder, readers: 1)
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      await made.close()
+      let own = folder.appending(path: "test.db").path
+      let db = try SQLiteDatabase(path: own, file: .mustExist)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      let file = try Data(contentsOf: URL(filePath: own))
+      let log = try Data(contentsOf: URL(filePath: own + "-wal"))
+      await db.close()
+
+      let path = folder.appending(path: "lost.db").path
+      try log.write(to: URL(filePath: path + "-wal"))
+      try await firstStartCutShort(folder).journal.write(to: URL(filePath: path + "-journal"))
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+      #expect(
+        refused?.description.contains(
+          "move a journal (-journal) that stands beside that path to another folder, put the file back at that path and open again"
+        ) == true, "it says: \(refused.map { "\($0)" } ?? "nothing")")
+      try FileManager.default.moveItem(
+        atPath: path + "-journal", toPath: folder.appending(path: "moved-journal").path)
+      try file.write(to: URL(filePath: path))
+      let putBack = try SQLiteDatabase(path: path, file: .mustExist)
+      let rows: [Int64] = try await putBack.read { tx in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(rows == [1, 2])
+      await putBack.close()
+    }
+  }
+
+  /// The order the refusal of a log without its database rests on. A SQLite that wrote the log before page 1 would leave, cut
+  /// short, what that refusal takes for a lost database.
+  @Test func noMomentOfAFirstStartHasALogWithBytesBesideAMissingOrAnEmptyFile() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let db = try SQLiteDatabase(
+        path: folder.appending(path: VFSByFileName.watchedStart).path, file: .madeIfMissing)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      }
+      await db.close()
+      let moments = VFSByFileName.momentsOfTheWatchedStart
+      let wrong = moments.filter { ($0.log ?? 0) > 0 && ($0.file ?? 0) == 0 }
+      #expect(
+        wrong.isEmpty,
+        "a log with bytes beside a missing or an empty file \(wrong), of a first start's moments \(moments): see in Sources/CSQLite/sqlite3.c what the SQLite carried writes first, and whether Connection.refuseLogWithoutDatabase(at:busyTimeout:) may still refuse"
+      )
+      #expect(
+        moments.contains { $0.file == 0 && $0.log == nil },
+        "no moment has the file SQLite made, empty: \(moments)")
+      #expect(moments.contains { ($0.log ?? 0) > 0 }, "no moment has a log with bytes: \(moments)")
+    }
+  }
+
+  /// Two programs start on a path where nothing is, and the other makes its database between this one's look at the log and
+  /// its look at the file. With the file looked at first, this one would find no file and then a log.
+  @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew])
+  func aDatabaseThatAnotherProgramMakesBetweenTheTwoLooksIsNotTakenForALostOne(_ file: SQLiteFile)
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLook).path
+      let other = Mutex<Handover<Connection>?>(nil)
+      defer { other.withLock { $0 }?.take()?.close() }
+      VFSByFileName.once(in: folder) {
+        #expect(throws: Never.self) {
+          let making = try Connection(
+            writing: path, file: .madeIfMissing, busyTimeout: .seconds(1))
+          try making.control(
+            "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", during: .statement)
+          try making.control("INSERT INTO \"t\" (\"x\") VALUES (41)", during: .statement)
+          let made = Handover(making)
+          other.withLock { $0 = made }
+        }
+        return SQLITE_OK
+      }
+      let opened: SQLiteDatabase?
+      if file == .mustBeNew {
+        opened = nil
+        #expect(throws: SQLiteError.fileExists(path: path)) {
+          _ = try SQLiteDatabase(path: path, file: file)
+        }
+      } else {
+        opened = try SQLiteDatabase(path: path, file: file)
+      }
+      try #require(
+        other.withLock { $0 != nil }, "the other program made its database after the first look")
+      let db = try opened ?? SQLiteDatabase(path: path, file: .mustExist)
+      #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
+      let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
+      #expect(rows == [41])
+      await db.close()
+    }
+  }
+
   @Test func aDiskThatFailsAsTheFirstBytesAreReadIsToldAsTheDisks() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()

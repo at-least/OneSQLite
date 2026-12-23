@@ -67,6 +67,52 @@ enum VFSByFileName {
     acts.withLock { $0[folder.lastPathComponent] = act }
   }
 
+  /// On an open by this name in a folder given to `once(in:_:)`, what was given there is run once: right after SQLite's layer
+  /// was asked for the first time whether the file is there, or whether its log is, whichever the open asks first.
+  static let actedOnAfterTheFirstLook = "acted-on-after-the-first-look.db"
+
+  fileprivate static func takeAct(for path: String) -> Act? {
+    acts.withLock { $0.removeValue(forKey: folderName(path)) }
+  }
+
+  /// The sizes of the file and of its log after each call that changed one of the two or its journal, for one test alone.
+  static let watchedStart = "watched-start.db"
+  private static let moments = Mutex<[Moment]>([])
+
+  struct Moment: CustomStringConvertible {
+    let call: String
+    /// Nil where there is none.
+    let file: Int?
+    let log: Int?
+    var description: String {
+      func said(_ size: Int?) -> String { size.map { "\($0) bytes" } ?? "none" }
+      return "after \(call): file \(said(file)), log \(said(log))"
+    }
+  }
+
+  static var momentsOfTheWatchedStart: [Moment] { moments.withLock { $0 } }
+
+  /// `path`: that of the file changed. By the system's stat, which opens no file: a close would drop SQLite's locks.
+  fileprivate static func noteAMoment(after call: String, of path: String) {
+    guard let end = path.range(of: watchedStart, options: .backwards)?.upperBound else { return }
+    func size(_ path: String) -> Int? {
+      var found = stat()
+      return unsafe stat(path, &found) == 0 ? Int(found.st_size) : nil
+    }
+    let database = String(path[..<end])
+    let moment = Moment(
+      call: "\(call) \(path.split(separator: "/").last ?? "")", file: size(database),
+      log: size(database + "-wal"))
+    moments.withLock { $0.append(moment) }
+  }
+
+  fileprivate static let watchedOpenFiles = Mutex<[UInt: WatchedFile]>([:])
+
+  @safe fileprivate struct WatchedFile: Sendable {
+    let path: String
+    nonisolated(unsafe) let methods: UnsafePointer<sqlite3_io_methods>
+  }
+
   private static func folderName(_ path: String) -> String {
     URL(filePath: path).deletingLastPathComponent().lastPathComponent
   }
@@ -102,9 +148,18 @@ enum VFSByFileName {
       {
         unsafe file.pointee.pMethods = unsafe notingMethods(as: file.pointee.pMethods)
       }
+      if code == SQLITE_OK, path.contains("/" + VFSByFileName.watchedStart), let file = unsafe file,
+        let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe watchingMethods(as: methods)
+        VFSByFileName.noteAMoment(after: "the open of", of: path)
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods,
-        let act = VFSByFileName.acts.withLock({ $0.removeValue(forKey: folderName(path)) })
+        let act = VFSByFileName.takeAct(for: path)
       {
         VFSByFileName.actsByOpenFile.withLock {
           $0[UInt(bitPattern: file)] = unsafe ActOnFile(act: act, methods: methods)
@@ -127,7 +182,23 @@ enum VFSByFileName {
       guard let vfs = unsafe posix, let delete = unsafe vfs.pointee.xDelete else {
         return SQLITE_IOERR
       }
-      return unsafe delete(vfs, name, syncsFolder)
+      let code = unsafe delete(vfs, name, syncsFolder)
+      VFSByFileName.noteAMoment(after: "the deletion of", of: path)
+      return code
+    }
+    unsafe byName.pointee.xAccess = { _, name, question, answer in
+      guard let vfs = unsafe posix, let ask = unsafe vfs.pointee.xAccess else {
+        return SQLITE_IOERR
+      }
+      let code = unsafe ask(vfs, name, question, answer)
+      let path = unsafe name.map { unsafe String(cString: $0) } ?? ""
+      let looked = VFSByFileName.actedOnAfterTheFirstLook
+      guard question == SQLITE_ACCESS_EXISTS,
+        path.hasSuffix(looked) || path.hasSuffix(looked + "-wal"),
+        let act = VFSByFileName.takeAct(for: path)
+      else { return code }
+      let acted = act()
+      return acted == SQLITE_OK ? code : acted
     }
     return unsafe sqlite3_vfs_register(byName, 1) == SQLITE_OK
   }()
@@ -152,6 +223,31 @@ private func notingMethods(as methods: UnsafePointer<sqlite3_io_methods>)
     return unsafe methodsNoted.pointee.xSync(file, flags)
   }
   return unsafe UnsafePointer(noting)
+}
+
+/// `methods`, but for the calls that change a file, each noted by `VFSByFileName.noteAMoment(after:of:)` once it is done.
+private func watchingMethods(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let watching = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe watching.initialize(to: methods.pointee)
+  unsafe watching.pointee.xWrite = { file, bytes, count, offset in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xWrite(file, bytes, count, offset)
+    VFSByFileName.noteAMoment(after: "a write to", of: watched.path)
+    return code
+  }
+  unsafe watching.pointee.xTruncate = { file, size in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xTruncate(file, size)
+    VFSByFileName.noteAMoment(after: "a cut of", of: watched.path)
+    return code
+  }
+  return unsafe UnsafePointer(watching)
+}
+
+private func watched(_ file: UnsafeMutablePointer<sqlite3_file>?) -> VFSByFileName.WatchedFile? {
+  VFSByFileName.watchedOpenFiles.withLock { $0[UInt(bitPattern: file)] }
 }
 
 /// `methods`, but for the read and the lock at which an act of `VFSByFileName.once(in:_:)` is run.
