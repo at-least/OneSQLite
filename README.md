@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:at-least/one-sqlite.git", exact: "0.17.0")   // .product(name: "OneSQLite", package: "one-sqlite")
+.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.0")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
@@ -35,6 +35,15 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 }
 ```
 
+- To SwiftPM `https://github.com/at-least/one-sqlite.git`, which needs no key of GitHub's, and
+  `git@github.com:at-least/one-sqlite.git` are one package, so each package of a build may give either address. The
+  repository's former address, `at-least/OneSQLite`, is another package to SwiftPM, and a build that holds both is
+  refused with "multiple similar targets 'CSQLite', 'OneSQLite', 'OneSQLiteTesting'". To mend it, change the former
+  address to one of these two in every package of the build that still gives it.
+- SwiftPM checks the package out to `.build/checkouts/one-sqlite`, named by the address. A program that calls `swiftc` by
+  itself on a file that imports a module built on OneSQLite gives it
+  `-Xcc -fmodule-map-file=.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap`; without it `swiftc` says
+  "missing required module 'CSQLite'".
 - An open says what is expected at the path, so a path written wrong is never taken for an empty database:
   `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is, as a program leaves
   that made the file and stopped before it wrote a database into it; `.mustBeNew` makes the file and throws
@@ -218,7 +227,7 @@ system's `sqlite3` may show another plan than the program gets, and a plan seen 
 again here. The package carries SQLite's own command-line program, built from the same files with the same options:
 
 ```
-swift run -c release --package-path .build/checkouts/OneSQLite sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
+swift run -c release --package-path .build/checkouts/one-sqlite sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
 ```
 
 The path is the one SwiftPM checks the package out to, so the program is of the release the caller is pinned to. It is
