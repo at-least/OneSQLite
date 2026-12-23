@@ -220,6 +220,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// refusal leaves the journal as it is where the file had no bytes; where it took the file back to none, SQLite has deleted
   /// it, and a log that stood there.
   ///
+  /// The journal beside a file with no bytes holds no row of a database written in WAL alone, as each of this package's is: only
+  /// the making of the file and its change to WAL are journaled. Of one that another program writes in another journal mode it
+  /// holds rows where that program was stopped in a transaction: those of the pages that the transaction changed, as they were
+  /// before it, which may stand in no other file. Where such a program may have written at that path, the journal is copied to
+  /// another folder before the path is opened as `.madeIfMissing`.
+  ///
   /// An empty file beside a log with bytes is refused as `logWithoutDatabase`.
   case emptyFile(path: String)
   /// The file at `path` is missing or empty, and beside it stands a log (`-wal`) that is not empty. Every kind of open is

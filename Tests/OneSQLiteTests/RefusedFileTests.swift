@@ -478,4 +478,71 @@ struct WrongFileCase: CustomTestStringConvertible {
       await db.close()
     }
   }
+
+  /// A program that keeps its database in the journal mode DELETE is stopped in a transaction that changes every row, once its
+  /// journal is synced, and the file is then emptied: every row as it was before stands in the journal, and in no other file.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func aJournalThatHoldsRowsIsLeftBesideAnEmptyFileByMustExistAndDeletedByMadeIfMissing(
+    _ file: SQLiteFile
+  ) async throws {
+    try await withScratch { folder in
+      let count = 1000
+      let running = folder.appending(path: "running.db").path
+      // with a cache of 10 pages SQLite syncs the journal and writes changed pages to the file before the commit
+      let program = try unsafe otherConnection(
+        running, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+        running: """
+          PRAGMA journal_mode = DELETE;
+          PRAGMA cache_size = 10;
+          CREATE TABLE "t" ("x" INTEGER NOT NULL, "text" TEXT NOT NULL) STRICT;
+          WITH RECURSIVE "n" ("i") AS (SELECT 1 UNION ALL SELECT "i" + 1 FROM "n" WHERE "i" < \(count))
+            INSERT INTO "t" SELECT "i", 'before-' || "i" || '-' || hex(zeroblob(50)) FROM "n";
+          BEGIN;
+          UPDATE "t" SET "text" = 'after-' || "x" || '-' || hex(zeroblob(50))
+          """)
+      let stopped = try Data(contentsOf: URL(filePath: running))
+      let journal = try Data(contentsOf: URL(filePath: running + "-journal"))
+      unsafe sqlite3_close_v2(program)
+      func rowsAsBefore(in bytes: Data) -> Int {
+        (1...count).count { bytes.range(of: Data("before-\($0)-".utf8)) != nil }
+      }
+      try #require(rowsAsBefore(in: stopped) < count, "the transaction has written to the file")
+      #expect(rowsAsBefore(in: journal) == count)
+
+      let emptied = folder.appending(path: "emptied.db").path
+      try Data().write(to: URL(filePath: emptied))
+      try journal.write(to: URL(filePath: emptied + "-journal"))
+      let journalLeft: Data?
+      if file == .mustExist {
+        #expect(throws: SQLiteError.emptyFile(path: emptied)) {
+          _ = try SQLiteDatabase(path: emptied, file: file)
+        }
+        journalLeft = journal
+      } else {
+        let db = try SQLiteDatabase(path: emptied, file: file)
+        let tables: Int? = try await db.read { tx in
+          try tx.value("SELECT count(*) FROM sqlite_schema")
+        }
+        #expect(tables == 0)
+        await db.close()
+        journalLeft = nil
+      }
+      let after = FileManager.default.contents(atPath: emptied + "-journal")
+      #expect(
+        after == journalLeft,
+        "the open as \(file) left \(after.map { "\($0.count) bytes" } ?? "no file") at emptied.db-journal, want \(journalLeft.map { "the \($0.count) bytes that were there" } ?? "no file")"
+      )
+
+      // the journal is a sound one: beside the file as the stop left it, SQLite takes every row back by it
+      let back = folder.appending(path: "back.db").path
+      try stopped.write(to: URL(filePath: back))
+      try journal.write(to: URL(filePath: back + "-journal"))
+      let db = try SQLiteDatabase(path: back, file: .mustExist)
+      let rows: Int? = try await db.read { tx in
+        try tx.value("SELECT count(*) FROM \"t\" WHERE \"text\" LIKE 'before-%'")
+      }
+      #expect(rows == count)
+      await db.close()
+    }
+  }
 }

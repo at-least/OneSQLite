@@ -5,11 +5,12 @@ public import Foundation
 /// Each of the three throws `SQLiteError.logWithoutDatabase` where the file is missing or empty and a log (`-wal`) that is
 /// not empty stands beside it, and leaves the log as it was: it may hold the last writes of a database that was there.
 public enum SQLiteFile: Hashable, Sendable {
-  /// No file there: `SQLiteError.noFile`, and none is made. An empty one: `SQLiteError.emptyFile`, and it stays empty.
-  /// The same for a first start that was cut short, whose file and journal do not stay: see `SQLiteError.emptyFile`.
+  /// No file there: `SQLiteError.noFile`, and none is made. An empty one: `SQLiteError.emptyFile`, and no database is
+  /// made in it. The same for a first start that was cut short, whose file and journal do not stay: see `SQLiteError.emptyFile`.
   /// What is no file on disk (a folder, a pipe, a device), or what SQLite cannot open: `SQLiteError.cannotOpen`.
   case mustExist
-  /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
+  /// Anything there: `SQLiteError.fileExists`, and it is not touched; but a file of no bytes beside a log that is not empty is
+  /// `SQLiteError.logWithoutDatabase`, as above. Of two processes making one, the second is refused.
   /// Where the file is made, a journal (`-journal`) left at the path is deleted.
   case mustBeNew
   /// A database there is opened. Where no file is, or an empty one, a new database is made, and a journal (`-journal`) left

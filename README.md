@@ -48,15 +48,16 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   "missing required module 'CSQLite'".
 - An open says what is expected at the path, so a path written wrong is never taken for an empty database:
   `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes
-  the file and throws `.fileExists` where anything is, also when another process made it a moment before;
-  `.madeIfMissing` opens the database that is there, and makes one where no file is or an empty one. An empty file is a
-  database whose file was emptied, a file that a program made and stopped before it wrote a database into it, or one in
-  which another process is making a database now, and nothing tells the three apart. So a program that catches
-  `.emptyFile` stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
-  where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less
-  the process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database is made
-  there, and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
-  `SQLiteError.emptyFile` says.
+  the file and throws `.fileExists` where anything is, also when another process made it a moment before, but
+  `.logWithoutDatabase` where a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the
+  database that is there, and makes one where no file is or an empty one. An empty file is a database whose file was
+  emptied, a file that a program made and stopped before it wrote a database into it, or one in which another process
+  is making a database now, and nothing tells the three apart. So a program that catches `.emptyFile` stops and tells
+  its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no
+  database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
+  journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
+  left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
+  says.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
