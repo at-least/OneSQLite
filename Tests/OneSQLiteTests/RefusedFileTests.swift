@@ -17,6 +17,8 @@ enum WrongFile: String, CaseIterable {
   case word = "the 5 bytes `hello`"
   case startOfTheFirstBytes = "the 6 bytes `SQLite`"
   case fewZeros = "5 zero bytes"
+  /// All but the last of the 16, which is a 0, as is every byte that a read cut short does not give.
+  case allButTheLastOfTheFirstBytes = "the 15 bytes `SQLite format 3`"
 
   func bytes(inPlaceOf database: Data) -> Data {
     switch self {
@@ -27,6 +29,7 @@ enum WrongFile: String, CaseIterable {
     case .word: Data("hello".utf8)
     case .startOfTheFirstBytes: Data("SQLite".utf8)
     case .fewZeros: Data(repeating: 0, count: 5)
+    case .allButTheLastOfTheFirstBytes: Data("SQLite format 3".utf8)
     }
   }
 }
@@ -53,8 +56,11 @@ struct WrongFileCase: CustomTestStringConvertible {
         [false, true].map { WrongFileCase(wrong: wrong, log: log, besideAJournal: $0) }
       }
     }
-    + [WrongFile.word, .startOfTheFirstBytes, .fewZeros].flatMap { wrong in
-      [LogBeside.none, .ofARow].map { WrongFileCase(wrong: wrong, log: $0, besideAJournal: false) }
+    + [WrongFile.word, .startOfTheFirstBytes, .fewZeros, .allButTheLastOfTheFirstBytes].flatMap {
+      wrong in
+      [LogBeside.none, .ofARow, .withTheFirstPage].map {
+        WrongFileCase(wrong: wrong, log: $0, besideAJournal: false)
+      }
     } + [
       WrongFileCase(wrong: .startOfTheDatabase, log: .ofARow, besideAJournal: false),
       WrongFileCase(wrong: .text, log: .none, besideAJournal: true),

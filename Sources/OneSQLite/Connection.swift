@@ -833,7 +833,9 @@ final class ReadLimit: Sendable {
       // the file back to empty. The log is made after page 1 is synced, so zeros beside its bytes are no such file's. The fsync
       // of Apple's systems may not keep that order through a power loss: such a file is refused too, and kept
       let mayBeAFirstStart = !logHasBytes && start.allSatisfy { $0 == 0 }
-      guard start == Self.startOfADatabase || mayBeAFirstStart else { throw notADatabase }
+      // the last of the 16 is a 0, as is what `firstBytes` gives for a byte that a shorter file has not
+      let isADatabase = found.st_size >= start.count && start == Self.startOfADatabase
+      guard isADatabase || mayBeAFirstStart else { throw notADatabase }
     }
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
     if try pragma("PRAGMA page_count", during: .open) == "0", file == .mustExist {
@@ -849,8 +851,8 @@ final class ReadLimit: Sendable {
   private static let byteOfAnEmptyFile = UInt8(ascii: "S")
 
   /// Read through the file SQLite has open: a descriptor of the package's own would, as it closes, take from every other
-  /// connection of this process its locks on the file (https://sqlite.org/howtocorrupt.html, 2.2). A file with fewer has
-  /// zeros for those missing.
+  /// connection of this process its locks on the file (https://sqlite.org/howtocorrupt.html, 2.2). For each that a
+  /// shorter file has not a zero is given, which only the file's size tells from one of the file's own.
   private func firstBytes(_ count: Int) throws(SQLiteError) -> [UInt8] {
     var file: UnsafeMutablePointer<sqlite3_file>?
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_FILE_POINTER, &file)
