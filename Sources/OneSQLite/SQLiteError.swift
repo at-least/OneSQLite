@@ -186,6 +186,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case handParameter(sql: String)
   case valueNotAParameter(sql: String, valueNumber: Int)
   case valueOrdersNothing(sql: String, valueNumber: Int)
+  /// A list in parentheses right after `=`, `<>`, `<`, `IS` or another comparison, where SQLite would use its first element
+  /// alone and an empty list as NULL.
+  case listTakenForOneValue(sql: String, valueNumber: Int)
   case wrongCall(sql: String, returnsRows: Bool)
   case writeInRead(sql: String)
   case severalRows(sql: String)
@@ -314,6 +317,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
     case .valueOrdersNothing(let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) stands where ORDER BY, GROUP BY or PARTITION BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
+    case .listTakenForOneValue(let sql, let valueNumber):
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is a list right after =, <>, <, IS or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
@@ -553,8 +558,9 @@ enum ForeignKeysUnread: Hashable {
       self = .schemaNotRead(cause.words)
     case .mismatch(let column, _, _, let found): self = .schemaHolds(found, inColumn: column)
     case .noStatement, .severalStatements, .transactionControl, .connectionSetting, .nulInSQL,
-      .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing, .wrongCall,
-      .writeInRead, .severalRows, .notOneColumn, .nothingInserted, .notAnInsert,
+      .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing,
+      .listTakenForOneValue, .wrongCall, .writeInRead, .severalRows, .notOneColumn,
+      .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
       .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen:

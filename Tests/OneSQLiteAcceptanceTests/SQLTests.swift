@@ -373,4 +373,35 @@ extension SQLTests {
         "the refusal of a value read as a column says: \(words)")
     }
   }
+
+  /// SQLite takes the first element: the DELETE would take one row of the two, and one of an empty list none.
+  @Test func aListAfterAnEqualsSignIsRefusedBeforeARowIsReadOrWritten() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let none: [Int64] = []
+      let reading: SQL = "SELECT \"x\" FROM \"t\" WHERE \"x\" = (\([2, 3])) AND \"x\" < \(9)"
+      let deleting: [SQL] = [
+        "DELETE FROM \"t\" WHERE \"x\" = (\([2, 3]))",
+        "DELETE FROM \"t\" WHERE \"x\" <> (\([2, 3]))",
+        "DELETE FROM \"t\" WHERE \"x\" = (\(none))",
+      ]
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        #expect(throws: SQLiteError.listTakenForOneValue(sql: reading.text, valueNumber: 1)) {
+          let read: [Int64] = try tx.values(reading)
+          Issue.record("the read gave \(read)")
+        }
+        #expect(throws: SQLiteError.listTakenForOneValue(sql: reading.text, valueNumber: 1)) {
+          try tx.prepare(reading)
+        }
+        for sql in deleting {
+          #expect(throws: SQLiteError.listTakenForOneValue(sql: sql.text, valueNumber: 1)) {
+            let deleted = try tx.execute(sql)
+            Issue.record("\(sql.text) deleted \(deleted)")
+          }
+        }
+        #expect(try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"") == [1, 2, 3])
+      }
+    }
+  }
 }

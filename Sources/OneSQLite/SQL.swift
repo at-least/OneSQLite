@@ -95,6 +95,38 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return whole
   }
 
+  /// The first value that is a list in parentheses right after a comparison, or after the `=` of a SET. SQLite takes the
+  /// `SELECT` that a list is written as for one value there, that of its first row.
+  static func numberOfAListTakenForOneValue(in pieces: [String]) -> Int? {
+    guard pieces.count > 1 else { return nil }
+    let tokens = tokens(of: pieces)
+    for (i, token) in tokens.enumerated() {
+      guard case .value(let number) = token, tokens[..<i].hasSuffix(openingOfAList),
+        i + 1 < tokens.count, tokens[i + 1] == .mark(UInt8(ascii: ")"))
+      else { continue }
+      let list = i - openingOfAList.count...i + 1
+      // more beside it in the parentheses is a subquery that the caller wrote, as one with a LIMIT
+      let whole = inParentheses(list, of: tokens)
+      if whole != list, endsInAComparison(tokens[..<whole.lowerBound]) { return number }
+    }
+    return nil
+  }
+  private static let openingOfAList = tokens(of: [listOpening])
+
+  private static func endsInAComparison(_ tokens: ArraySlice<Token>) -> Bool {
+    let before = tokens.dropLast().last
+    switch tokens.last {
+    case .mark(UInt8(ascii: "=")): return true
+    // and not `<<`
+    case .mark(UInt8(ascii: "<")): return before != .mark(UInt8(ascii: "<"))
+    // and not `>>`, `->` or `->>`
+    case .mark(UInt8(ascii: ">")):
+      return before != .mark(UInt8(ascii: ">")) && before != .mark(UInt8(ascii: "-"))
+    case let word?: return word.isWord("IS") || word.isWord("NOT") && before?.isWord("IS") == true
+    case nil: return false
+    }
+  }
+
   /// Whether a `*` of a RETURNING stands for the columns of its table: one after the word itself or after a comma, which a
   /// product's and a `count(*)`'s never do. True also of such a `*` of a SELECT inside the statement.
   static func mayReturnTheColumnsOfATable(_ statement: String) -> Bool {
@@ -336,6 +368,10 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       appendInterpolation(literal: Int64(literal))
     }
   }
+}
+
+extension ArraySlice where Element: Equatable {
+  fileprivate func hasSuffix(_ end: [Element]) -> Bool { suffix(end.count).elementsEqual(end) }
 }
 
 /// Each quote doubled by the scalar, as SQLite reads it: to Swift one with a combining mark after it is another Character.

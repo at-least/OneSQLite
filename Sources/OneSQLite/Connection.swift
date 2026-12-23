@@ -1074,6 +1074,9 @@ final class ReadLimit: Sendable {
       if let valueNumber = SQL.orderingValueNumber(in: pieces) {
         throw .valueOrdersNothing(sql: sql, valueNumber: valueNumber)
       }
+      if let valueNumber = SQL.numberOfAListTakenForOneValue(in: pieces) {
+        throw .listTakenForOneValue(sql: sql, valueNumber: valueNumber)
+      }
     } catch {
       unsafe made.finalize()
       throw error

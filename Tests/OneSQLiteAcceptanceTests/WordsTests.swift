@@ -38,6 +38,10 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     "interpolated value 1 (shown as :value1) of `S` stands where ORDER BY, GROUP BY or PARTITION BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
   ),
   (
+    .listTakenForOneValue(sql: "S", valueNumber: 2),
+    "interpolated value 2 (shown as :value2) of `S` is a list right after =, <>, <, IS or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list"
+  ),
+  (
     .wrongCall(sql: "S", returnsRows: true),
     "`S` returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
   ),

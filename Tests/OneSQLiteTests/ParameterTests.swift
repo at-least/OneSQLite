@@ -242,6 +242,50 @@ import Testing
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
 
+  private static let ids = [2, 3]
+
+  @Test(
+    arguments: [
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids))", "SELECT 1 FROM \"t\" WHERE \"x\" == (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" <> (\(ids))", "SELECT 1 FROM \"t\" WHERE \"x\" != (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" < (\(ids))", "SELECT 1 FROM \"t\" WHERE \"x\" > (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" <= (\(ids))", "SELECT 1 FROM \"t\" WHERE \"x\" >= (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" IS (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" is not (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\"=(\(ids)) AND 1",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = ((\(ids)))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = ( \(ids) )",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = /* any of them */ (\(ids) -- all\n)",
+      "SELECT 1 FROM \"t\" WHERE \"x\" IS -- not\r\n NOT (\(ids))",
+      "DELETE FROM \"t\" WHERE \"x\" = (\([String]()))", "UPDATE \"t\" SET \"x\" = (\(ids))",
+    ] as [SQL])
+  func aListThatSQLiteWouldTakeForOneValueIsNamed(_ sql: SQL) {
+    let got = SQL.numberOfAListTakenForOneValue(in: sql.pieces)
+    #expect(got == 1, "the list in \(sql.text) taken for one value")
+  }
+
+  @Test(
+    arguments: [
+      "SELECT 1 FROM \"t\" WHERE \"x\" IN (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" NOT IN (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND \"x\" IN /* = */ (\(ids))",
+      "SELECT 1 FROM (\(ids))", "SELECT 1 WHERE EXISTS (\(ids))",
+      "WITH \"ids\" AS (\(ids)) SELECT 1 FROM \"ids\"",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\(1))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = '=' AND 1 IN (\(ids))",
+      // the caller's own subquery, of the largest
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids) ORDER BY 1 DESC LIMIT 1)",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (SELECT max(\"value\") FROM (\(ids)))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\"x\" IN (\(ids)))",
+      // no comparison
+      "SELECT 1 << (\(ids))", "SELECT 1 >> (\(ids))", "SELECT '[1]' -> (\(ids))",
+      "SELECT '[1]' ->> (\(ids))",
+    ] as [SQL])
+  func aListThatIsTakenWholeOrStandsElsewhereIsNotNamed(_ sql: SQL) {
+    let got = SQL.numberOfAListTakenForOneValue(in: sql.pieces)
+    #expect(got == nil, "the list in \(sql.text) taken for one value")
+  }
+
   @Test(arguments: [
     (statement: "DELETE FROM \"t\" RETURNING *", want: true),
     (statement: "DELETE FROM \"t\" returning*", want: true),
