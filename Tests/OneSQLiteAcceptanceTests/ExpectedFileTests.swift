@@ -345,7 +345,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, put all of them at its target, under the target's name, as a file moved to the link's path replaces the link); if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+          == "an empty file is at `\(path)`, which was opened as .mustExist. Nothing tells whether another program is making its database in it now, no database was there yet, or one was and its file was emptied. If the path is wrong, give the path the database is at. If no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call L is `\(try logPath(besideFileAt: path))`"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])

@@ -342,8 +342,11 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.
-  @Test func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps() throws {
-    let words = SQLiteError.logWithoutDatabase(path: "P", log: "P-wal").description
+  @Test(arguments: [
+    SQLiteError.logWithoutDatabase(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),
+  ])
+  func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
+    let words = error.description
     let link = try #require(
       words.firstMatch(of: /https:\/\/(github\.com\/[^# ]+)#([^ ]+)/),
       "the words have no link: \(words)")
@@ -718,6 +721,18 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   #if os(Linux)
+    /// The bytes of the file that was deleted from `path` and that this process has open.
+    private func openAndDeleted(_ path: String) throws -> Data {
+      let descriptors = try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")
+      let open = try #require(
+        descriptors.first {
+          // nil: a descriptor closed since the listing
+          (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/" + $0))
+            == path + " (deleted)"
+        }, "no descriptor of this process is of \(path) (deleted)")
+      return try Data(contentsOf: URL(filePath: "/proc/self/fd/" + open))
+    }
+
     /// README says how, under "A log without its database", for a program that cannot copy its rows out: from another
     /// process, which stops the program first and kills it after. This one writes nothing in between.
     @Test func aDeletedFileTakenFromTheProgramThatHasItOpenIsTheVeryFile() async throws {
@@ -727,17 +742,41 @@ private let refusedForTheLog = everyKind.flatMap { file in
         let program = try SQLiteDatabase(path: path, file: .mustExist)
         try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
         try FileManager.default.removeItem(atPath: path)
-        let descriptors = try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")
-        let open = try #require(
-          descriptors.first {
-            // nil: a descriptor closed since the listing
-            (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/" + $0))
-              == path + " (deleted)"
-          }, "no descriptor of this process is of \(path) (deleted)")
-        let taken = try Data(contentsOf: URL(filePath: "/proc/self/fd/" + open))
+        let taken = try openAndDeleted(path)
         await program.close()
         try taken.write(to: URL(filePath: path))
         #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2, 3])
+      }
+    }
+
+    /// As README says under "An empty file without a log", from another process as above. The row 2 is in the log alone.
+    @Test(arguments: ["deleted", "renamed"])
+    func aDeletedLogTakenFromTheProgramThatHasItOpenHasTheRowsThatItsFileLacks(_ fileWas: String)
+      async throws
+    {
+      try await withScratch { folder in
+        let (program, path) = try await programWithARowInTheLog(folder)
+        let kept = folder.appending(path: "kept.db")
+        if fileWas == "renamed" {
+          try FileManager.default.moveItem(atPath: path, toPath: kept.path)
+        } else {
+          try FileManager.default.removeItem(atPath: path)
+        }
+        try FileManager.default.removeItem(atPath: path + "-wal")
+        try Data().write(to: URL(filePath: path))
+        #expect(throws: SQLiteError.emptyFile(path: path, log: path + "-wal")) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        if fileWas == "deleted" { try openAndDeleted(path).write(to: kept) }
+        let log = try openAndDeleted(path + "-wal")
+        await program.close()
+
+        let file = try Data(contentsOf: kept)
+        try file.write(to: URL(filePath: path))
+        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+        try file.write(to: URL(filePath: path))
+        try log.write(to: URL(filePath: path + "-wal"))
+        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2], "with the log")
       }
     }
   #endif

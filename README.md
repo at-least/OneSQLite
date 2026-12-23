@@ -52,8 +52,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `.logWithoutDatabase` where a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the
   database that is there, and makes one where no file is or an empty one. An empty file is a database whose file was
   emptied, a file that a program made and stopped before it wrote a database into it, or one in which another process
-  is making a database now, and nothing tells the three apart. So a program that catches `.emptyFile` stops and tells
-  its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no
+  is making a database now, and nothing tells the three apart. The words of `.emptyFile` say what to do at once, and
+  "An empty file without a log" below has the steps. So a program that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no
   database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
@@ -263,8 +263,8 @@ and then delete the log.
 
 The steps name two paths by a letter:
 
-- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase` name it, and a program reads it as the
-  `log` of that error, of `emptyFile` and of `cannotOpen`, of the last two whether or not a log is there. Where the name is not
+- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase` and of `emptyFile` name it, and a
+  program reads it as the `log` of the two and of `cannotOpen`, whether or not a log is there. Where the name is not
   UTF-8 the error cannot give it as it is, so take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F` is
   the target of the link, and not the link.
@@ -278,7 +278,8 @@ Three rules hold for all of them:
   belongs to root, and an open that may not write it is refused.
 
 A database is its file, with the log and the journal that stood beside it at the same moment. Pieces of two moments mix. They
-give a damaged database, or one that lacks rows and that `PRAGMA integrity_check` still calls `ok`.
+give a damaged database, or one that lacks rows and that `PRAGMA integrity_check` still calls `ok`. A file at `F` with `-shm`
+after its name holds no rows: leave it where it is, as SQLite makes it anew.
 
 1. **Find the programs that have the database open, keep every other one out, and copy the log.**
    - Run `sudo lsof 'L'` on the machine itself, with the path in single quotes. It names the programs that have the log open,
@@ -337,7 +338,8 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
        or nowhere.
      - *The file was emptied.* The program has only the pages in the log and in its memory. So a read of a whole table can
        fail as damaged. Read a few keys at a time instead: that still gives the rows of those pages, the newest among them.
-       Then end the program. The other rows are in a backup, or nowhere.
+       Go through all keys, to past the highest one, and go on after each read that fails, as a later one can succeed. The
+       error of such a read tells of `.recover`, which is not for this file, as it is empty. Then end the program. The other rows are in a backup, or nowhere.
    - Where a supervisor starts a program again that you ended, stop it through the supervisor before you go on.
    - Go on only when every program that had the database open is ended. While one runs, the open of a file that you put at `F`
      can fail with a disk I/O error, or the program's end writes its log over that file.
@@ -392,6 +394,61 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
    - What was written after your file was made, and was not copied out in step 2, is missing from the database now. The log
      that you moved away may hold it, and so may a file that you moved away from `F` at the end of step 2, but no step here
      takes it out of them. Keep both, and tell the owner of the data.
+
+## An empty file without a log
+
+An open as `.mustExist` throws `SQLiteError.emptyFile` where the file is empty and no log with bytes is beside it. Nothing in
+the folder tells which of these is so: another program is making its database in the file now; no database was there yet; or one
+was there, and its file was emptied, or was renamed or deleted and an empty one made in its place. A step that is taken wrong, or
+before its turn, can lose rows.
+
+`L`, `F` and the three rules are those of "A log without its database" above. Where a step here sends you to a step of that
+section, take it as it stands there, with what is said here for it.
+
+1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one. Where you
+   cannot find it out, take it that one was there, and go on to step 2.
+   - Where one was there, go on to step 2.
+   - Where none was, open the path as `.madeIfMissing`. That makes a new, empty database, and opens the one that another
+     program has made there meanwhile. You are done, and do not take step 2.
+
+2. **Look whether there is a log with bytes by now**, with `ls -l 'L'`. A program that still has the database open may have
+   written since. Where there is one, leave this section, and take the steps of "A log without its database" from its first
+   on. Look again before each step here, until every program that had the database open is ended.
+
+3. **Take step 1 of "A log without its database": find the programs that have the database open, and keep every other one
+   out.** With no log there to copy, and none for `lsof 'L'` to go by, this is other than there:
+   - `sudo lsof +L1` lists the open files of every program that were deleted. It names each program that still has the lost
+     file or its log.
+   - It does not name one whose file was renamed or emptied. So look also at each program that uses this database with
+     `sudo lsof -p <pid>`. A program has the log open where a file with the name of `L` is in that list, also a deleted one.
+
+4. **Before you end any of these programs, take a deleted log from it.** Do this before step 5. Where the log was deleted, the
+   last writes may be in it alone, and it is gone with the end of the last program that has it open. Where `lsof +L1` names
+   no log, go on to step 5.
+   - Where the program can copy every row out, have it do so, as step 2 of "A log without its database" says, and end it.
+   - Where it cannot, on Linux:
+     1. Run `sudo kill -STOP <pid>` for every program that has the log or the file open.
+     2. Find the number of the log in `sudo ls -l /proc/<pid>/fd` of one of them. It is shown as `L (deleted)`.
+     3. Make one new folder for the log and the file that it belongs to. Run `sudo cp /proc/<pid>/fd/<number> <folder>/db-wal`.
+        Where several numbers show the same name, they are all the same file, so take any one of them.
+     4. Copy the file to `<folder>/db`. Where it was deleted too, copy it from `/proc/<pid>/fd` in the same way. Where it was
+        renamed, copy it from its new name. Where it was emptied, there is no file that goes with this log any more: keep the
+        log, and put it beside no other file. Then, before you go on, have the programs run again with
+        `sudo kill -CONT <pid>`, and take step 5 for them, as they may still give some rows.
+     5. Where you have both, compare each with what it was copied from, by `sudo cmp`, as the originals may be gone with the
+        programs. Then run `sudo kill -KILL <pid>` for every program that you stopped.
+   - On macOS no way is known to take a deleted log out. Keep the program running as long as there is a chance that it gives
+     its rows.
+
+5. **Take step 2 of "A log without its database" for the programs that still run and have the database open: have each give its
+   rows, and then end it.** Where there is none, go on to step 6.
+
+6. **Take step 3 of "A log without its database", which moves a journal away, and then its step 5.** Its step 4 is not for
+   you, also where the file was renamed, as there is no log at `L`. For its step 5:
+   - Take the newest file that you have. One that you took from a program in step 4 or 5, or that was renamed, is newer than
+     every backup.
+   - Where you took a log out together with that file in step 4, it is the log that was kept with it: copy it to `L`.
+     The log that would damage a file is one of another moment, and this one is of the same.
 
 ## Ask a statement's plan
 

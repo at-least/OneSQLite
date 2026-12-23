@@ -232,8 +232,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The journal beside a file with no bytes holds no row of a database written in WAL alone, as each of this package's is: only
   /// the making of the file and its change to WAL are journaled. Of one that another program writes in another journal mode it
   /// holds rows where that program was stopped in a transaction: those of the pages that the transaction changed, as they were
-  /// before it, which may stand in no other file. Where such a program may have written at that path, the journal is copied to
-  /// another folder before the path is opened as `.madeIfMissing`.
+  /// before it, which may stand in no other file.
+  ///
+  /// The steps by which a database that was there is brought back stand in README alone, under "An empty file without a log",
+  /// which the error's words link to.
   ///
   /// An empty file beside a log with bytes is refused as `logWithoutDatabase`.
   ///
@@ -403,8 +405,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path):
       "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
-    case .emptyFile(let path, _):
-      "an empty file is at \(quoted(path)), which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: move a journal (-journal) that stands beside it to another folder and put a copy of the database there, with the log and the journal that were kept with it, if any, beside it under its name with -wal and -journal after it (where a link is there, put all of them at its target, under the target's name, as a file moved to the link's path replaces the link); if no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
+    case .emptyFile(let path, let log):
+      // as for the next: what is safe at once whatever happened, and the steps in README alone
+      "an empty file is at \(quoted(path)), which was opened as .mustExist. Nothing tells whether another program is making its database in it now, no database was there yet, or one was and its file was emptied. If the path is wrong, give the path the database is at. If no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call L is \(quoted(log))"
     case .logWithoutDatabase(let path, let log):
       // what is safe at once whatever happened, and no step more: the steps stand in README alone
       "no database is at \(quoted(path)): the file is missing or empty, and its log at \(quoted(log)) may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy \(quoted(log)) to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order"
