@@ -214,7 +214,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       let wrong = moments.filter { ($0.log ?? 0) > 0 && ($0.file ?? 0) == 0 }
       #expect(
         wrong.isEmpty,
-        "a log with bytes beside a missing or an empty file \(wrong), of a first start's moments \(moments): see in Sources/CSQLite/sqlite3.c what the SQLite carried writes first, and whether Connection.refuseLogWithoutDatabase(at:busyTimeout:) may still refuse"
+        "a log with bytes beside a missing or an empty file \(wrong), of a first start's moments \(moments): see in Sources/CSQLite/sqlite3.c what the SQLite carried writes first, and whether Connection.refuseLogWithoutDatabase(at:) may still refuse"
       )
       #expect(
         moments.contains { $0.file == 0 && $0.log == nil },
@@ -262,6 +262,43 @@ struct WrongFileCase: CustomTestStringConvertible {
       let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(rows == [41])
       await db.close()
+    }
+  }
+
+  /// Another program closes the database between this one's look at the log and its look at the file, which deletes the log,
+  /// and then deletes the file. With the log not asked again, this one would name a log that is not there.
+  @Test(arguments: [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing])
+  func aDatabaseThatAnotherProgramClosesAndDeletesBetweenTheLooksHasNoLogToRefuseFor(
+    _ file: SQLiteFile
+  ) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLook).path
+      let making = try Connection(writing: path, file: .mustBeNew, busyTimeout: .seconds(1))
+      try making.control("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", during: .statement)
+      try #require((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
+      let other = Mutex<Handover<Connection>?>(Handover(making))
+      defer { other.withLock { $0 }?.take()?.close() }
+      VFSByFileName.once(in: folder) {
+        other.withLock { $0 }?.take()?.close()
+        #expect(!FileManager.default.fileExists(atPath: path + "-wal"))
+        #expect(throws: Never.self) { try FileManager.default.removeItem(atPath: path) }
+        return SQLITE_OK
+      }
+      if file == .mustExist {
+        #expect(throws: SQLiteError.noFile(path: path)) {
+          _ = try SQLiteDatabase(path: path, file: file)
+        }
+      } else {
+        let db = try SQLiteDatabase(path: path, file: file)
+        let tables: Int64? = try await db.read { tx in
+          try tx.value("SELECT count(*) FROM sqlite_schema")
+        }
+        #expect(tables == 0)
+        await db.close()
+      }
+      try #require(
+        other.withLock { $0 }?.take() == nil, "the other program closed it after the first look")
     }
   }
 

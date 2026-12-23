@@ -683,7 +683,7 @@ final class ReadLimit: Sendable {
     if file == .mustExist, unsafe stat(path, &found) == 0 {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
-    try Self.refuseLogWithoutDatabase(at: path, busyTimeout: busyTimeout)
+    try Self.refuseLogWithoutDatabase(at: path)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -717,28 +717,18 @@ final class ReadLimit: Sendable {
   /// that leaves is refused too, and kept.
   ///
   /// Before the open, which makes a missing file.
-  private static func refuseLogWithoutDatabase(at path: String, busyTimeout: Duration)
-    throws(SQLiteError)
-  {
+  private static func refuseLogWithoutDatabase(at path: String) throws(SQLiteError) {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
-    let log = resolved.appending("-wal")
-    do throws(FileLayer.Refusal) {
-      // the log first: another process that makes the database now has page 1 in the file before its log has a byte. Asked
-      // of the file first, both answers could be right and the refusal wrong
-      guard try FileLayer.holdsSomething(at: log),
-        log.found.map({ $0.st_mode & S_IFMT == S_IFREG }) == true,
-        try !FileLayer.holdsSomething(at: resolved)
-      else { return }
-    } catch {
-      throw .cannotOpen(
-        path: path,
-        SQLiteFailure(
-          code: error.code & 0xff, extendedCode: error.code,
-          message: unsafe String(cString: sqlite3_errstr(error.code)), sql: "", step: .open,
-          busyTimeout: busyTimeout))
-    }
-    throw .logWithoutDatabase(path: path, log: log.text)
+    let log = resolved + "-wal"
+    var found = stat()
+    // the log before the file: another program that makes the database now has page 1 in the file before its log has a byte.
+    // And the log again after it: another that closes the database now deletes the log, and may then delete the file. Asked
+    // once, on either side, each answer could be right and the refusal wrong
+    guard FileLayer.holdsSomething(at: log), !FileLayer.holdsSomething(at: resolved),
+      unsafe stat(log, &found) == 0, found.st_mode & S_IFMT == S_IFREG, found.st_size > 0
+    else { return }
+    throw .logWithoutDatabase(path: path, log: log)
   }
 
   /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
