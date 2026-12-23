@@ -190,8 +190,11 @@ import Testing
     }
   }
 
+  /// A program calls it after each open. The open leaves no log of a file just made or just put in WAL, so nothing is there
+  /// to empty: the call has SQLite make the log, finds it empty and throws nothing, and so again with the log there. That a
+  /// log with bytes is emptied, the tests above hold.
   @Test(arguments: [SQLiteFile.mustBeNew, .mustExist])
-  func theLogOfAFileJustOpenedIsEmptied(_ file: SQLiteFile) async throws {
+  func aFileJustOpenedHasNoLogAndTheCallMakesAnEmptyOne(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "opened.db").path
       if file == .mustExist {
@@ -202,8 +205,12 @@ import Testing
               "PRAGMA journal_mode = DELETE; CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT"))
       }
       let db = try SQLiteDatabase(path: path, file: file)
-      try await db.emptyWriteAheadLog()
-      try await db.emptyWriteAheadLog()
+      func log() -> Data? { FileManager.default.contents(atPath: path + "-wal") }
+      #expect(log() == nil, "the open left a log: it may have bytes to empty")
+      for call in 1...2 {
+        try await db.emptyWriteAheadLog()
+        #expect(log() == Data(), "after call \(call) of emptyWriteAheadLog()")
+      }
       await db.close()
     }
   }
