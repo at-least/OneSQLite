@@ -417,6 +417,7 @@ private struct Parsed {
   let statement: Statement
   let makesSchema: Bool
   let altersTable: Bool
+  let analyzes: Bool
   let firstWrite: AuthorizedWrite?
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
@@ -424,10 +425,12 @@ private struct Parsed {
   let mayReturnAColumnMore: Bool
 
   /// It is an INSERT, an UPDATE or a DELETE: each asks leave for its own write first, and what changes the schema for one of
-  /// the schema's own table. SQLite's counts do not tell the two apart: it counts the rows that a DROP TABLE deletes where a
-  /// foreign key refers to the table, and those that a full-text index writes into its own tables meanwhile, as when it is made.
+  /// the schema's own table. An ANALYZE of a table or an index asks first to delete from sqlite_stat1, where that is there: the
+  /// caller's own DELETE from it asks for the same, and no leave to analyze. SQLite's counts do not tell them apart: it counts
+  /// the rows that a DROP TABLE deletes where a foreign key refers to the table, and those that a full-text index writes into
+  /// its own tables meanwhile, as when it is made.
   var writesRows: Bool {
-    guard let firstWrite else { return false }
+    guard let firstWrite, !analyzes else { return false }
     return !Self.tablesOfTheSchema.contains(firstWrite.table)
   }
   private static let tablesOfTheSchema = [
@@ -443,6 +446,7 @@ private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
   var altersTable = false
+  var analyzes = false
   /// The statement's own.
   var firstWrite: AuthorizedWrite?
   /// The bytes of the name of the table that a DROP TABLE drops. Its first write is of sqlite_schema.
@@ -537,6 +541,7 @@ private let authorize:
       mode: authorizer.mode)
     authorizer.report.note(verdict)
     if action == SQLITE_ALTER_TABLE { authorizer.report.altersTable = true }
+    if action == SQLITE_ANALYZE { authorizer.report.analyzes = true }
     if action == SQLITE_DROP_TABLE {
       authorizer.report.droppedTable = unsafe name.map { unsafe bytes(of: $0) }
     }
@@ -1539,7 +1544,7 @@ final class ReadLimit: Sendable {
         return .success(
           Parsed(
             statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
-            firstWrite: report.firstWrite, length: length,
+            analyzes: report.analyzes, firstWrite: report.firstWrite, length: length,
             mayReturnAColumnMore: statement.writes && SQL.mayReturnTheColumnsOfATable(sql)))
       }
     return try prepared.get()

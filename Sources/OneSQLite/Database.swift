@@ -390,7 +390,8 @@ public final class SQLiteWriteTx: SQLiteReadTx, ~Sendable {
     super.init(connection, readOnly: false)
   }
 
-  /// The rows it changed itself: a trigger's and a cascade's not counted, 0 for no INSERT, UPDATE or DELETE.
+  /// The rows it changed itself: a trigger's and a cascade's not counted. 0 for what is no INSERT, UPDATE or DELETE (a change
+  /// of the schema, a REINDEX, an ANALYZE), whatever rows SQLite writes and counts meanwhile.
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     let executed = try connection(for: sql.text).execute(

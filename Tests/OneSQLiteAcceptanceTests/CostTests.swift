@@ -204,4 +204,45 @@ import Testing
       }
     }
   }
+
+  /// Where statistics are there already, SQLite asks leave first to delete those of the table or index named: a write of
+  /// rows by its kind, and not one of the caller's.
+  @Test func anANALYZEAfterAnEarlierOneChangesNoRowsThoughAFullTextIndexWritesItsOwn() async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let analyzing: [(sql: SQL, theIndexWrites: Bool)] = [
+        ("ANALYZE \"t\"", true), ("ANALYZE \"byX\"", true), ("ANALYZE main.\"t\"", true),
+        ("REINDEX \"t\"", true), ("ANALYZE", false), ("ANALYZE \"shown\"", false),
+        ("ANALYZE \"found\"", false), ("ANALYZE \"sqlite_schema\"", false),
+      ]
+      try await db.write { tx in
+        try tx.execute("CREATE INDEX \"byX\" ON \"t\" (\"x\")")
+        try tx.execute("CREATE VIEW \"shown\" AS SELECT \"x\" FROM \"t\"")
+        try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)")
+        try tx.execute("ANALYZE")
+      }
+      for (sql, theIndexWrites) in analyzing {
+        let counts = try await db.write { tx in
+          try tx.execute("INSERT INTO \"found\" (\"words\") VALUES ('a'), ('b'), ('c')")
+          return try Self.counts(of: sql, tx)
+        }
+        #expect(counts.changed == 0, "\(sql.text)")
+        #expect((counts.counted > 0) == theIndexWrites, "\(sql.text)")
+      }
+    }
+  }
+
+  @Test func aDeleteOfTheStatisticsByTheCallerIsCounted() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let deleted = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)")
+        try tx.execute("ANALYZE")
+        return try tx.execute("DELETE FROM \"sqlite_stat1\" WHERE \"tbl\" = 't'")
+      }
+      #expect(deleted == 1)
+    }
+  }
 }
