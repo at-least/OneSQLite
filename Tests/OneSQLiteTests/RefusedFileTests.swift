@@ -213,7 +213,7 @@ struct WrongFileCase: CustomTestStringConvertible {
     return rows
   }
 
-  /// The words of the refusal say so, and LogWithoutDatabaseTests holds them.
+  /// As README's steps say, under "A log without its database".
   @Test func theVeryFilePutBackOnceAFirstStartsJournalIsMovedAwayHasEveryRow() async throws {
     try await withScratch { folder in
       let (path, file) = try await lostBesideAFirstStartsJournal(folder)
@@ -223,8 +223,8 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// What the words of the refusal keep off, for the reason its documentation says. The open does not tell it by the log,
-  /// which no first start has beside its journal.
+  /// What README's steps keep off, under "A log without its database", for the reason they give. The open does not tell it
+  /// by the log, which no first start has beside its journal.
   @Test func theVeryFilePutBackBesideAFirstStartsJournalIsCutToNoBytesAndItsLogDeleted()
     async throws
   {
@@ -240,8 +240,8 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// As the words of the refusal say, for the reasons its documentation says: the log would be mixed into the copy, and the
-  /// journal cut it to no bytes.
+  /// As README's steps say, under "A log without its database", for the reasons they give: the log would be mixed into the
+  /// copy, and the journal cut it to no bytes.
   @Test func anOlderCopyPutThereOnceTheLogAndTheJournalAreMovedAwayHasItsRows() async throws {
     try await withScratch { folder in
       let (path, file) = try await lostBesideAFirstStartsJournal(folder)

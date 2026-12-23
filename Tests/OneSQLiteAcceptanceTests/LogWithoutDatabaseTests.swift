@@ -101,7 +101,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "no database is at `\(path)`: the file is missing or empty, and its log at `\(path)-wal` may hold the last writes of the one that was there, so the open left the log as it was. Go by these steps in their order, delete nothing, and make a new folder for each thing you copy or move away. (1) Programs may still have that database open: `lsof \(path)-wal`, run as root, names them, and lsof of the database's own path may not. End none of these before step 2 says so. Until step 4 or 5 says to open the database, let nothing else open it, by this path or by another path or link that leads there: start no program that does, let nothing start one again by itself, end each running one that lsof does not name but that may try again, as the one that printed this may, and do not look into it with sqlite3 or another tool, which would delete the log. Copy `\(path)-wal` to a new folder. (2) If lsof named programs, have each of them, while it still runs, copy every row out itself, inside a write, to a file elsewhere, and only then end it. Where one cannot do that, or fails at it, read the documentation named below before you end it. Once all are ended, move a file with bytes that their end left at `\(path)` to a new folder, as it was made of the log alone. (3) If a journal is at `\(path)-journal`, move it to a new folder. (4) Only if you have the very file this log was written beside: that is the one which the last program to write to that database had open, and which, since it stood at `\(path)`, was at most renamed, moved within its volume, or moved while no program had it open, and was written to by no program that opened it under another name; to have read it there does no harm. A copy of it counts as it only if you know that no program wrote to that database after the copy was begun. Copy it to `\(path)`, leave `\(path)-wal` where it is, and open again: you are done, and step 5 is not for you. Only if `\(path)-wal` is gone by then, and no program wrote to that database after step 1, copy the log of step 1 there before you open. (5) This log would damage any other file: a backup, or a copy that was begun before the last write, a recent one too. So if you have such a file, or none, or need no database there: move what is at `\(path)` and at `\(path)-wal` to a new folder. If you have such a file, copy it to `\(path)`, and the log and the journal that were kept together with that file, if there are any, to `\(path)-wal` and `\(path)-journal`, but never the log of step 1. Then open again, without a file as .madeIfMissing, which makes a new database, and bring it up to date with the rows of step 2, if there are any. The reasons are in the documentation of SQLiteError.logWithoutDatabase, in Sources/OneSQLite/SQLiteError.swift of github.com/at-least/one-sqlite"
+            == "no database is at `\(path)`: the file is missing or empty, and its log at `\(path)-wal` may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy `\(path)-wal` to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order"
         )
         let after = try filesBeside(path)
         #expect(
@@ -280,8 +280,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
 
   /// Moved to the path the caller gave, as `mv` does, the file would replace the link: SQLite would look for the log beside
   /// `link.db`, find none, and open the file without the row 2. `cp` writes through a link whose target is there, and GNU's
-  /// refuses one whose target is missing.
-  @Test func theFileCopiedWhereTheWordsSayBehindALinkHasTheRowsOfTheFileAndOfTheLog() async throws {
+  /// refuses one whose target is missing. The log that the words name is the target's, and README's steps, under "A log
+  /// without its database", put the file at the path of the log without its `-wal`.
+  @Test func theFileCopiedBesideTheLogTheWordsNameBehindALinkHasTheRowsOfBoth() async throws {
     try await withScratch { folder in
       let (file, log) = try await fileAndLog(folder)
       let target = try newPath(folder)
@@ -292,7 +293,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         _ = try SQLiteDatabase(path: link, file: .mustExist)
       }
       #expect(
-        refused?.description.contains("Copy it to `\(target)`, leave `\(target)-wal` where it is")
+        refused?.description.contains("its log at `\(target)-wal` may hold the last writes")
           == true,
         "it says: \(refused.map { "\($0)" } ?? "nothing")")
       try file.write(to: URL(filePath: target))
@@ -301,8 +302,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   /// Another process that began a new database there would delete the log, which the first program still writes to and which
-  /// alone holds its rows. The first itself goes on by the log it has open, refusal or not. It reads inside a write, as the
-  /// documentation of the error says: SQLite cannot open the log for a reader that has read nothing before the file went.
+  /// alone holds its rows. The first itself goes on by the log it has open, refusal or not. It reads inside a write, as
+  /// README says under "A log without its database": SQLite cannot open the log for a reader that has read nothing before
+  /// the file went.
   @Test(.timeLimit(.minutes(1)))
   func theLogOfAProgramWhoseFileIsMovedWhileItIsOpenIsKeptFromAnotherProcessThatOpensThePath()
     async throws
@@ -338,32 +340,47 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// Who reads the words has a server's log before them, and perhaps not the package.
-  @Test func theDocumentationIsWhereTheWordsSay() throws {
+  /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.
+  @Test func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps() throws {
     let words = SQLiteError.logWithoutDatabase(path: "P", log: "P-wal").description
-    let file = "Sources/OneSQLite/SQLiteError.swift"
-    let repository = "github.com/at-least/one-sqlite"
-    #expect(words.hasSuffix("in \(file) of \(repository)"), "the words end otherwise: \(words)")
-    let text = try String(contentsOf: packageRoot.appending(path: file), encoding: .utf8)
-    #expect(text.contains("  case logWithoutDatabase(path: String, log: String)"))
+    let link = try #require(
+      words.firstMatch(of: /https:\/\/(github\.com\/[^# ]+)#([^ ]+)/),
+      "the words have no link: \(words)")
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    #expect(readme.contains("https://\(repository).git"))
-  }
-
-  /// A character of the name may take the `-` of `-wal` in, as one that begins with U+0600 does.
-  @Test func theWordsNameTheFileOfALogByTheBytesOfItsName() {
-    func words(_ file: String) -> String {
-      SQLiteError.logWithoutDatabase(path: file, log: file + "-wal").description
+    #expect(readme.contains("https://\(link.1).git"), "README gives another address of the package")
+    var isInCode = false
+    var links: [String] = []
+    var sectionsWithSteps: [String] = []
+    for line in readme.split(separator: "\n") {
+      if line.hasPrefix("```") { isInCode.toggle() }
+      if !isInCode, let heading = line.wholeMatch(of: /#{1,6} +(.+)/) {
+        links.append(linkOnGitHub(ofHeading: heading.1))
+      } else if !isInCode, line.hasPrefix("1. "), let last = links.last {
+        sectionsWithSteps.append(last)
+      }
     }
-    let named = words("/lost\u{600}").unicodeScalars.map { $0 == "\u{600}" ? "Ω" : $0 }
-    #expect(named == Array(words("/lostΩ").unicodeScalars))
+    #expect(
+      links.filter { $0 == link.2 }.count == 1,
+      "the words link to #\(link.2), and README's headings are \(links): give the heading of the steps the name of the link, or the words the link of the heading"
+    )
+    #expect(
+      sectionsWithSteps.contains(String(link.2)),
+      "README has no numbered step under the heading that the words link to: a line that begins with \"1. \""
+    )
   }
 
-  /// The words are followed with a copy of the file from before the row 2, which is in the
-  /// log alone. The close copies the log into the emptied file and deletes the log, but not where the database is more than
-  /// 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.
+  /// In lower case, with a hyphen for each space, and without what is no letter, digit, hyphen or underscore.
+  private func linkOnGitHub(ofHeading heading: Substring) -> String {
+    heading.lowercased().replacing(" ", with: "-").filter {
+      $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_"
+    }
+  }
+
+  /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
+  /// is in the log alone. The close copies the log into the emptied file and deletes the log, but not where the database is
+  /// more than 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.
   @Test(arguments: [false, true])
-  func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheWordsAreFollowed(
+  func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheStepsAreFollowed(
     _ closeLeavesTheLog: Bool
   ) async throws {
     try await withScratch { folder in
@@ -416,8 +433,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// As the words say. The row 2 of the copy is in the log that was kept with it, and the row 3 in the log of the lost
-  /// database alone.
+  /// As step 5 of README's "A log without its database" says. The row 2 of the copy is in the log that was kept with it,
+  /// and the row 3 in the log of the lost database alone.
   @Test func anOlderCopyPutThereWithTheLogKeptWithItHasTheRowsOfBoth() async throws {
     try await withScratch { folder in
       let kept = try await fileAndLog(folder)
@@ -541,6 +558,75 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// A copy by `VACUUM INTO` has every row, those of the log too, but on other pages than the log has them: so many rows were
+  /// deleted here before that the pages lie otherwise in it. README's steps, under "A log without its database", take it as
+  /// any other file, for which the log is moved away.
+  @Test func aCopyByVACUUMINTOIsDamagedByTheLogAndHasEveryRowOnceTheLogIsMovedAway() async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"t\" (\"x\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
+        for x: Int64 in 1...600 {
+          try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), zeroblob(200))")
+        }
+        try tx.execute("DELETE FROM \"t\" WHERE \"x\" <= 300")
+      }
+      await making.close()
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await program.write { tx in
+        for x: Int64 in 601...700 {
+          try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), zeroblob(200))")
+        }
+      }
+      let copy = folder.appending(path: "copy.db").path
+      let copying = try Child(
+        try productsFolder().appending(path: "sqlite3").path,
+        arguments: [path, "VACUUM INTO '\(copy)'"], joiningErrors: true)
+      let ended = try await onAThreadOfItsOwn {
+        try copying.toItsEnd(within: patience, awaiting: "sqlite3 to copy the database")
+      }
+      #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
+      try FileManager.default.removeItem(atPath: path)
+      await program.close()
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+
+      func found() async throws -> (rows: [Int64]?, integrity: [String]?) {
+        let db = try SQLiteDatabase(path: path, file: .mustExist)
+        // nil: refused as damaged
+        let rows = try? await db.read { tx -> [Int64] in
+          try tx.rows("SELECT \"x\", \"data\" FROM \"t\" ORDER BY \"x\"").map { try $0["x"] }
+        }
+        let integrity = try? await db.write { tx -> [String] in
+          try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
+        }
+        await db.close()
+        return (rows, integrity)
+      }
+      let every = [Int64](301...700)
+      let log = folder.appending(path: "moved-wal").path
+      try FileManager.default.moveItem(atPath: path + "-wal", toPath: log)
+      try FileManager.default.copyItem(atPath: copy, toPath: path)
+      let alone = try await found()
+      #expect(alone.rows == every)
+      #expect(alone.integrity == ["ok"])
+
+      for name in try filesBeside(path).keys {
+        try FileManager.default.removeItem(
+          at: URL(filePath: path).deletingLastPathComponent().appending(path: name))
+      }
+      try FileManager.default.copyItem(atPath: copy, toPath: path)
+      try FileManager.default.copyItem(atPath: log, toPath: path + "-wal")
+      let besideTheLog = try await found()
+      // which pages of the two mix decides how: a read that fails, rows that lack, or an integrity check that says so
+      let harmed = besideTheLog.rows != every || besideTheLog.integrity != ["ok"]
+      #expect(harmed, "the log did the copy no harm: it has every row, and its integrity is ok")
+    }
+  }
+
   /// The `sqlite3` program refuses nothing: it takes a path with no file for a new database's.
   @Test func aToolThatLooksAtThePathDeletesTheLogAndTheCopyOfItTakesItsPlace() async throws {
     try await withScratch { folder in
@@ -631,7 +717,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   #if os(Linux)
-    /// The way the documentation of the error names for a program that cannot copy its rows out.
+    /// README says how, under "A log without its database", for a program that cannot copy its rows out: from another
+    /// process, which stops the program first and kills it after. This one writes nothing in between.
     @Test func aDeletedFileTakenFromTheProgramThatHasItOpenIsTheVeryFile() async throws {
       try await withScratch { folder in
         _ = try await fileAndLog(folder)
