@@ -765,4 +765,65 @@ extension StatementTests {
       #expect(id == 1, "insert gave \(id), want the row's id, and 7 is the column named rowid")
     }
   }
+
+  /// Each is refused after SQLite has changed every row, so a body that catches the error and goes on commits them.
+  @Test func aCallRefusedAfterItsStatementWroteSaysThatItsRowsAreWrittenAndToLetTheErrorLeave()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let calls: [(what: String, rows: Int64, call: @Sendable (SQLiteWriteTx) throws -> Void)] = [
+        ("insert of two", 2, { _ = try $0.insert("INSERT INTO \"t\" (\"x\") VALUES (1), (2)") }),
+        (
+          "row of two", 2,
+          { _ = try $0.row("INSERT INTO \"t\" (\"x\") VALUES (1), (2) RETURNING \"x\"") }
+        ),
+        (
+          "value of two after a WITH", 2,
+          {
+            let _: Int64? = try $0.value(
+              "WITH \"n\" (\"x\") AS (VALUES (1), (2)) INSERT INTO \"t\" SELECT \"x\" FROM \"n\" RETURNING \"x\""
+            )
+          }
+        ),
+        (
+          "value of a text that is not UTF-8", 1,
+          {
+            let _: String? = try $0.value(
+              "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING CAST(x'FF' AS TEXT)")
+          }
+        ),
+      ]
+      for (what, rows, call) in calls {
+        try await db.write { tx in try tx.execute("DELETE FROM \"t\"") }
+        let words = try await db.write { tx in
+          let refused = #expect(throws: SQLiteError.self, "\(what)") { try call(tx) }
+          return refused?.description ?? "nothing"
+        }
+        #expect(try await rowCountOfT(in: db) == rows, "after the caught \(what)")
+        #expect(
+          words.hasSuffix(
+            "; the statement has changed its rows by now: let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+          ), "\(what) says: \(words)")
+
+        try await db.write { tx in try tx.execute("DELETE FROM \"t\"") }
+        await #expect(throws: SQLiteError.self, "\(what)") { try await db.write(call) }
+        #expect(try await rowCountOfT(in: db) == 0, "after the \(what) that left the body")
+      }
+    }
+  }
+
+  @Test func aCallRefusedAfterItsStatementReadSaysNothingOfRowsWritten() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let words = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)")
+        let refused = #expect(throws: SQLiteError.self) {
+          try tx.row("SELECT \"x\", 'DELETE' AS \"word\" FROM \"t\"")
+        }
+        return refused?.description ?? "nothing"
+      }
+      #expect(words.hasSuffix("or read tx.rows or tx.values"), "it says: \(words)")
+    }
+  }
 }

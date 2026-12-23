@@ -127,6 +127,26 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     }
   }
 
+  /// Whether a statement that SQLite has run changes rows: it is an INSERT, a REPLACE, an UPDATE or a DELETE, after a WITH too.
+  static func changesRows(_ statement: String) -> Bool {
+    let tokens = tokens(of: [statement])
+    func isWord(_ token: Token) -> Bool { if case .word = token { true } else { false } }
+    var verb = tokens.first(where: isWord)
+    if verb?.isWord("WITH") == true {
+      // each table of the WITH ends in a parenthesis, and so do the names of its columns, before an AS: the statement's own
+      // word is the first other one that follows a parenthesis outside of all
+      var open = 0
+      verb =
+        zip(tokens, tokens.dropFirst()).first { token, next in
+          if token == .mark(UInt8(ascii: "(")) { open += 1 }
+          guard token == .mark(UInt8(ascii: ")")) else { return false }
+          open -= 1
+          return open == 0 && isWord(next) && !next.isWord("AS")
+        }?.1
+    }
+    return verb?.isWord(among: ["INSERT", "REPLACE", "UPDATE", "DELETE"]) ?? false
+  }
+
   /// Whether a `*` of a RETURNING stands for the columns of its table: one after the word itself or after a comma, which a
   /// product's and a `count(*)`'s never do. True also of such a `*` of a SELECT inside the statement.
   static func mayReturnTheColumnsOfATable(_ statement: String) -> Bool {

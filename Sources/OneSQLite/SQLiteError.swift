@@ -326,8 +326,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
     case .notUTF8(let column, let sql):
       "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
+        + ofRowsWritten(by: sql)
     case .severalRows(let sql):
       "\(quoted(sql)) returned more than one row where one is read (tx.row, tx.value, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+        + ofRowsWritten(by: sql)
     case .notOneColumn(let sql, let columns):
       "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
@@ -542,6 +544,14 @@ extension SQLiteFailure {
 }
 
 private func quoted(_ text: String) -> String { "`\(text)`" }
+
+/// What the words of a refusal that comes after the statement ran end in where it changes rows. Told by its text, as the error
+/// holds no more of it. `mismatch` does not say it: a row may be read after its transaction was committed.
+private func ofRowsWritten(by sql: String) -> String {
+  SQL.changesRows(sql)
+    ? "; the statement has changed its rows by now: let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+    : ""
+}
 
 /// Why the keys that a refused statement can break are not known.
 enum ForeignKeysUnread: Hashable {

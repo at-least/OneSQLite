@@ -1,4 +1,6 @@
 import CSQLite
+import Foundation
+import TestSupport
 import Testing
 
 @testable import OneSQLite
@@ -240,6 +242,38 @@ import Testing
     let got = SQL.orderingValueNumber(in: pieces)
     #expect(
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
+  }
+
+  /// Each as SQLite itself tells it, by whether its statement would write the file.
+  @Test(arguments: [
+    ("INSERT INTO \"t\" (\"x\") VALUES (1)", true),
+    ("; -- one\n replace INTO \"t\" VALUES (1)", true),
+    ("Update \"t\" SET \"x\" = 1", true), ("DELETE FROM \"t\" RETURNING *", true),
+    ("SELECT replace('a', 'b', 'c')", false), ("VALUES (1)", false),
+    ("SELECT 'INSERT' AS \"DELETE\"", false), ("PRAGMA table_info('t')", false),
+    ("WITH \"a\" AS (SELECT 1) SELECT replace('a', 'b', 'c') FROM \"a\"", false),
+    ("WITH replace AS (SELECT 1) SELECT 1 FROM replace", false),
+    ("WITH \"a\" AS (SELECT ')') INSERT INTO \"t\" SELECT 1", true),
+    (
+      "WITH \"a\" (\"x\") AS NOT MATERIALIZED (SELECT (1)), \"b\" AS (SELECT 2) DELETE FROM \"t\"",
+      true
+    ),
+    ("WITH RECURSIVE \"a\" (\"x\") AS (SELECT 1) UPDATE \"t\" SET \"x\" = 2", true),
+    ("WITH \"a\" (\"x\") AS (SELECT 1) VALUES (1)", false),
+  ])
+  func aStatementThatChangesRowsIsToldByItsOwnWord(_ sql: String, _ want: Bool) async throws {
+    #expect(SQL.changesRows(sql) == want)
+    try await withScratch { folder in
+      let made = try unsafe otherConnection(
+        folder.appending(path: "a.db").path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+        running: "CREATE TABLE \"t\" (\"x\" INTEGER)")
+      defer { unsafe sqlite3_close_v2(made) }
+      var statement: OpaquePointer?
+      let code = unsafe sqlite3_prepare_v2(made, sql, -1, &statement, nil)
+      defer { unsafe sqlite3_finalize(statement) }
+      try #require(code == SQLITE_OK)
+      #expect(unsafe (sqlite3_stmt_readonly(statement) == 0) == want, "as SQLite tells it")
+    }
   }
 
   private static let ids = [2, 3]
