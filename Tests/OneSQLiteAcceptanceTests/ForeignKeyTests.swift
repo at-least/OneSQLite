@@ -284,6 +284,14 @@ import Testing
         "INSERT INTO \"quays\" (\"id\") VALUES (1), (7)",
         "INSERT INTO \"piers\" (\"v\") VALUES (1)",
         "INSERT INTO \"ferries\" (\"pier\") VALUES (1), (1)",
+        "CREATE TABLE \"painters\" (\"id\" INTEGER PRIMARY KEY) STRICT",
+        "CREATE TABLE \"albums\" (\"id\" INTEGER PRIMARY KEY, \"slug\" TEXT UNIQUE, \"parent\" INTEGER REFERENCES \"albums\" (\"id\") ON DELETE SET NULL, \"painter\" INTEGER REFERENCES \"painters\" (\"id\") ON DELETE SET NULL) STRICT",
+        "INSERT INTO \"painters\" (\"id\") VALUES (1), (2)",
+        "INSERT INTO \"albums\" (\"id\", \"slug\", \"parent\", \"painter\") VALUES (1, 'a', NULL, 1), (2, 'b', 1, 1)",
+        // SQLite takes it, and album 2 then has the parent 1, which it replaced
+        "UPDATE OR REPLACE \"albums\" SET \"slug\" = 'a' WHERE \"id\" = 2",
+        "CREATE TABLE \"frames\" (\"spot\" INTEGER REFERENCES \"spots\" (\"id\")) STRICT",
+        "CREATE TRIGGER \"framed\" AFTER INSERT ON \"frames\" BEGIN UPDATE \"albums\" SET \"slug\" = 'c'; END",
         "CREATE TABLE \"cafe\u{301}\" (\"x\" INTEGER REFERENCES \"streets\" (\"id\")) STRICT",
         "CREATE TABLE \"caf\u{e9}\" (\"x\" INTEGER REFERENCES \"spots\" (\"id\")) STRICT",
         "INSERT INTO \"caf\u{e9}\" (\"x\") VALUES (1)",
@@ -511,7 +519,7 @@ import Testing
       testDescription:
         "a key whose rows move away by the CASCADE of another key of theirs, with no trigger",
       statement: "UPDATE \"tents\" SET \"v\" = 6",
-      keys: ["pegs (tent) to tents (v)"]),
+      keys: ["pegs (id, z) to pegs (tent, y)", "pegs (tent) to tents (v)"]),
     Refused(
       testDescription:
         "a key to a generated column, which holds a value once a SET NULL emptied what it is computed from",
@@ -538,6 +546,21 @@ import Testing
         "a DROP TABLE whose rows' DELETE changes what a key refers to, as a trigger does too",
       statement: "DROP TABLE \"quays\"",
       keys: ["ferries (pier) to piers (v)", "piers (v) to quays (id)"]),
+    Refused(
+      testDescription:
+        "a table's key to itself that was broken before, where an UPDATE sets another key's column",
+      statement: "UPDATE \"albums\" SET \"painter\" = 2 WHERE \"id\" = 2",
+      keys: ["albums (painter) to painters (id)", "albums (parent) to albums (id)"]),
+    Refused(
+      testDescription:
+        "a table's key to itself that was broken before, where another key's SET NULL updates its row",
+      statement: "DELETE FROM \"painters\" WHERE \"id\" = 1",
+      keys: ["albums (parent) to albums (id)"]),
+    Refused(
+      testDescription:
+        "no table's key to itself where an UPDATE of its table sets a column of no key",
+      statement: "INSERT INTO \"frames\" (\"spot\") VALUES (9)",
+      keys: ["frames (spot) to spots (id)"]),
   ])
   func aStatementAForeignKeyRefusesNamesTheKeysItCanBreak(_ refused: Refused) async throws {
     try await withScratch { folder in

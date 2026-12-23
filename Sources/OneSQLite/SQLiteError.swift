@@ -59,7 +59,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///   - nothing else sets the PRIMARY KEY or the rowid of that table, and neither the statement nor a trigger updates
   ///     it where a REPLACE may delete rows of it,
   ///   - what is referred to only goes, by a DELETE, a REPLACE or an action that sets NULL, or it is changed by one
-  ///     alone: by the statement, by one trigger, or by the action of one key of which the same holds.
+  ///     alone: by the statement, by one trigger, or by the action of one key of which the same holds;
+  /// - a key of a table to itself, where anything but its own action updates that table and sets a column of any key from
+  ///   it or to it: SQLite then looks the key up again, and refuses a row whose reference was broken before.
   ///
   /// Four things are taken for more than they may be, as neither SQLite nor the package tells them apart:
   /// - the word REPLACE, in the statement, in a trigger of a table written or in the table's own text, is taken to

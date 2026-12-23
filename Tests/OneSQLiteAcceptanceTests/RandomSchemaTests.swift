@@ -425,28 +425,28 @@ private struct DrawnSchema {
       [
         Counts(
           schemasNotTaken: 20, ran: 1062, failedOtherwise: 342, refused: 836, refusedByNoneAlone: 0,
-          keysRefusing: 1080, keysNamed: 2260),
+          keysRefusing: 1080, keysNamed: 2317),
         Counts(
           schemasNotTaken: 17, ran: 1158, failedOtherwise: 336, refused: 770, refusedByNoneAlone: 0,
-          keysRefusing: 1010, keysNamed: 2061),
+          keysRefusing: 1010, keysNamed: 2143),
         Counts(
           schemasNotTaken: 18, ran: 1121, failedOtherwise: 312, refused: 823, refusedByNoneAlone: 0,
-          keysRefusing: 1056, keysNamed: 2118),
+          keysRefusing: 1056, keysNamed: 2203),
         Counts(
           schemasNotTaken: 28, ran: 1091, failedOtherwise: 383, refused: 702, refusedByNoneAlone: 0,
-          keysRefusing: 924, keysNamed: 1868),
+          keysRefusing: 924, keysNamed: 1934),
         Counts(
           schemasNotTaken: 28, ran: 1105, failedOtherwise: 317, refused: 754, refusedByNoneAlone: 0,
-          keysRefusing: 947, keysNamed: 1890),
+          keysRefusing: 947, keysNamed: 1961),
         Counts(
           schemasNotTaken: 16, ran: 1091, failedOtherwise: 381, refused: 800, refusedByNoneAlone: 0,
-          keysRefusing: 1001, keysNamed: 2101),
+          keysRefusing: 1001, keysNamed: 2171),
         Counts(
           schemasNotTaken: 17, ran: 1090, failedOtherwise: 422, refused: 752, refusedByNoneAlone: 0,
-          keysRefusing: 948, keysNamed: 1935),
+          keysRefusing: 948, keysNamed: 1986),
         Counts(
           schemasNotTaken: 19, ran: 1121, failedOtherwise: 369, refused: 758, refusedByNoneAlone: 0,
-          keysRefusing: 1002, keysNamed: 1953),
+          keysRefusing: 1002, keysNamed: 2027),
       ]))
   func theKeyThatRefusedIsAmongThoseNamedWhateverTheSchema(_ seed: UInt64, _ held: Counts)
     async throws

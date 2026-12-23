@@ -331,6 +331,22 @@ private struct DeclaredKey {
       }
   }
 
+  /// Whether SQLite looks up again what rows refer to by a key of their table to itself, though no column of the key is
+  /// set: it does on each UPDATE of the table that sets a column of any key from it or to it, and refuses a row whose
+  /// reference was broken before. Of a key to another table it looks up a row again only where the key's own column is set.
+  ///
+  /// The key's own actions do not count: they write a row only as it refers to one that was there.
+  private static func isLookedUpAgain(_ this: Int, among changes: Changes) -> Bool {
+    let table = changes.keys[this].child.table
+    guard table == changes.keys[this].parent.table else { return false }
+    let ends = changes.keys.flatMap { [$0.child, $0.parent] }.filter { $0.table == table }
+    return changes.written.byStatementAndTriggers(to: table).contains { writes in
+      ends.contains { $0.isSet(by: writes) }
+    }
+      // an action that updates sets the columns of its own key
+      || changes.effects(on: table, butOf: this).contains { !$0.writes.columns.isEmpty }
+  }
+
   /// Those of `keys` that a statement can break by what it writes to each table, by the schema alone. A key too many
   /// rather than one too few: an error that names one key names it as the one.
   static func breakable(
@@ -338,7 +354,7 @@ private struct DeclaredKey {
   ) -> [DeclaredKey] {
     var changes = Changes(of: keys, by: written)
     return keys.indices.filter { this in
-      isGivenAValue(this, among: changes)
+      isGivenAValue(this, among: changes) || isLookedUpAgain(this, among: changes)
         || !changes.actions[this].isEmpty && !isMended(this, among: &changes, in: schema)
     }.map { keys[$0] }
   }
