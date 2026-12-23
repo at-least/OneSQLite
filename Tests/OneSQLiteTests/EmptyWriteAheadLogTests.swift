@@ -60,6 +60,36 @@ import Testing
     }
   }
 
+  /// What README says of a close and of the call before it: the emptying alone tells that the log was not copied.
+  @Test func aLogThatAFullDiskKeepsFromTheFileIsToldByTheEmptyingAndLeftByTheClose() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let made = try await freshDatabase(folder)
+      await made.close()
+      let path = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
+      try FileManager.default.copyItem(
+        atPath: folder.appending(path: "test.db").path, toPath: path)
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.emptyWriteAheadLog() }
+      if case .failed(let failure) = refused {
+        #expect(failure.code == SQLITE_FULL)
+        #expect(failure.step == .emptyWriteAheadLog)
+      } else {
+        Issue.record(
+          "emptyWriteAheadLog() threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
+      }
+      await db.close()
+      #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
+      let copy = folder.appending(path: "copy.db").path
+      try FileManager.default.copyItem(atPath: path, toPath: copy)
+      let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+      #expect(try await rowCountOfT(in: copied) == 0, "the row is in the log alone")
+      await copied.close()
+    }
+  }
+
   @Test(arguments: ["BEGIN; SELECT count(*) FROM \"t\"", "BEGIN IMMEDIATE"])
   func aLogAnotherConnectionsTransactionHoldsIsEmptiedOnceItEnded(_ transaction: String)
     async throws

@@ -76,8 +76,14 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// Returns once the file is no longer open here: the calls already made run first, later ones throw
-  /// `SQLiteError.closed`. The writer closes last, which folds the `-wal` file into the database where no other
-  /// process has it open.
+  /// `SQLiteError.closed`.
+  ///
+  /// The writer closes last, and SQLite then copies the log (the `-wal` file) into the database file and removes it, so that
+  /// the file alone is the whole database. It does so only where nothing else has the file open, neither another program nor
+  /// another `SQLiteDatabase` of this one, and where the copy can be made. Otherwise, as on a full disk, the log stays and may
+  /// hold the last committed writes, and nothing tells the caller; none is lost, as the next open reads both. Before a copy of
+  /// the file alone, call `emptyWriteAheadLog()`, which throws where it cannot copy the log, and then this, with no write of
+  /// any program from the first until the copy is made.
   public func close() async {
     writer.stopTakingCalls()
     await readers.closeAndWait()

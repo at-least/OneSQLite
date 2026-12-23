@@ -109,8 +109,13 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A
   test opens, runs, closes and deletes the file in one async function that takes the test as a closure.
 - Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log
-  together: a copy of the file without its log lacks those writes, a new table included. After `close()` the
-  file alone is the whole database and the log is gone. A program that ends without `close()` (a migration that
+  together: a copy of the file without its log lacks those writes, a new table included. `close()` copies the
+  log into the file and removes it, and then the file alone is the whole database. It does so only where nothing else has
+  the file open, neither another program nor another `SQLiteDatabase` of this one, and where the copy can be made.
+  Otherwise, as on a full disk, the log stays and may hold the last committed writes, and `close()` tells nobody. So before
+  a copy of the file alone, call `try await db.emptyWriteAheadLog()`, which throws where it cannot copy the log, and then
+  `close()`. Any write after the first of the two may be in the log alone again, one of another program too, so none may
+  come until the copy is made. A program that ends without `close()` (a migration that
   runs and exits) leaves the log beside the file; nothing is lost, and the next open reads both.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.

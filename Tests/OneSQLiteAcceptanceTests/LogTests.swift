@@ -40,6 +40,32 @@ extension FileTests {
     }
   }
 
+  /// README's order before a copy of the file alone. SQLite copies the log into the file at the last close of all, and here
+  /// another has the file open, as another program may.
+  @Test(arguments: [false, true])
+  func aCopyOfTheFileAloneAfterCloseHasTheLastWriteWhereTheLogWasEmptiedFirst(
+    _ emptiesTheLogFirst: Bool
+  ) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let path = folder.appending(path: "test.db").path
+      try await db.emptyWriteAheadLog()
+      let other = try SQLiteDatabase(path: path, file: .mustExist)
+      try #require(try await rowCountOfT(in: other) == 0)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      if emptiesTheLogFirst { try await db.emptyWriteAheadLog() }
+      await db.close()
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      #expect(log.isEmpty == emptiesTheLogFirst, "close() left a log of \(log.count) bytes")
+      let copy = folder.appending(path: "copy.db").path
+      try FileManager.default.copyItem(atPath: path, toPath: copy)
+      let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+      #expect(try await rowCountOfT(in: copied) == (emptiesTheLogFirst ? 1 : 0))
+      await copied.close()
+      await other.close()
+    }
+  }
+
   /// SQLite's log keeps the pages written before the delete until it is emptied into the file.
   @Test func aDeletedRowsTextStaysInTheLogUntilCloseAndIsInNoFileAfter() async throws {
     try await withScratch { folder in
