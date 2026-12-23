@@ -217,8 +217,8 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// What the words of the refusal keep off. The open does not tell it by the log, which no first start has
-  /// beside its journal.
+  /// What the words of the refusal keep off, for the reason its documentation says. The open does not tell it by the log,
+  /// which no first start has beside its journal.
   @Test func theVeryFilePutBackBesideAFirstStartsJournalIsCutToNoBytesAndItsLogDeleted()
     async throws
   {
@@ -234,7 +234,8 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// As the words of the refusal say: the log would be mixed into the copy, and the journal cut it to no bytes.
+  /// As the words of the refusal say, for the reasons its documentation says: the log would be mixed into the copy, and the
+  /// journal cut it to no bytes.
   @Test func anOlderCopyPutThereOnceTheLogAndTheJournalAreMovedAwayHasItsRows() async throws {
     try await withScratch { folder in
       let (path, file) = try await lostBesideAFirstStartsJournal(folder)

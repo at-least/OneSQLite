@@ -101,7 +101,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "no database is at `\(path)`: the file is missing or empty, but its log is still at `\(path)-wal`, and may hold the last writes of the database that was there, so the open left the log as it was; until you open it again yourself, let no program start that opens this path, as it could make a new database there and write that over the file you put back; copy the log, and each file you will put there, to another folder first, as the steps and the next open can change or delete them; if programs still have that database open, copy the rows out through each, inside a write, end it, and move a file with bytes that its end left at `\(path)` to another folder, as it was made of the log alone; if you have the very file this log was written beside, which is the one that stood at `\(path)` when a program last wrote to that database, and not one put there since, renamed or moved within its volume, or moved while no program had it open, and written to under no other name since, move a journal at `\(path)-journal`, if there is one, to another folder, put the file at `\(path)` and open again; this log would damage any other file, as a backup or a copy is: for such a file, or where no database is needed there, move what stands at `\(path)`, `\(path)-wal` and `\(path)-journal` to another folder, put your file, if any, at `\(path)`, and the log and the journal that were kept with it, if any, at `\(path)-wal` and `\(path)-journal`, and open again"
+            == "the database file at `\(path)` is missing or empty, and its log `\(path)-wal` may hold its last writes. Let nothing open this path until the end. First copy `\(path)-wal` to a new folder; then, before ending any program using the database, read OneSQLite's documentation of SQLiteError.logWithoutDatabase. Move any `\(path)-journal` away. If you have the very file, at `\(path)` when a program last wrote to the database, since written to under no other name, moved only within its volume or while no program had it open, copy it to `\(path)`. This log damages any other file (backup, older copy): for one, or to start empty, move `\(path)` and `\(path)-wal` to a second folder, copy yours to `\(path)`, and the log and journal kept with it to `\(path)-wal` and `\(path)-journal`. Open again"
         )
         let after = try filesBeside(path)
         #expect(
@@ -278,9 +278,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// Moved to the path the caller gave, the file would replace the link: SQLite would look for the log beside `link.db`, find
+  /// Put at the path the caller gave, the file would replace the link: SQLite would look for the log beside `link.db`, find
   /// none, and open the file without the row 2.
-  @Test func theFileMovedWhereTheWordsSayBehindALinkHasTheRowsOfTheFileAndOfTheLog() async throws {
+  @Test func theFileCopiedWhereTheWordsSayBehindALinkHasTheRowsOfTheFileAndOfTheLog() async throws {
     try await withScratch { folder in
       let (file, log) = try await fileAndLog(folder)
       let target = try newPath(folder)
@@ -291,13 +291,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
         _ = try SQLiteDatabase(path: link, file: .mustExist)
       }
       #expect(
-        refused?.description.contains("put the file at `\(target)` and open again") == true,
+        refused?.description.contains("copy it to `\(target)`. ") == true,
         "it says: \(refused.map { "\($0)" } ?? "nothing")")
-      let moved = folder.appending(path: "moved.db").path
-      try file.write(to: URL(filePath: moved))
-      // as mv does, which replaces what is there
-      let renamed = unsafe rename(moved, target)
-      try #require(renamed == 0, "errno \(errno)")
+      try file.write(to: URL(filePath: target))
       #expect(try await rows(ofDatabaseAt: link, .mustExist) == [1, 2])
     }
   }
@@ -325,7 +321,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let said = await second.nextLine()
       _ = try second.kill()
       #expect(
-        said?.contains("no database is at `\(path)`: the file is missing or empty") == true,
+        said?.contains("the database file at `\(path)` is missing or empty") == true,
         "OneSQLiteCrashChild printed \(said ?? "nothing"), want the words of SQLiteError.logWithoutDatabase"
       )
       let rowsOfTheFirst: [Int64] = try await first.write { tx in
@@ -340,6 +336,16 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// A server prints them as one line at the end of its log, where a reader has to find the step that counts.
+  @Test func theWordsAreNoLongerThanAReaderOfALogTakesIn() {
+    let words = SQLiteError.logWithoutDatabase(path: "P", log: "P-wal").description
+    let count = words.split(separator: " ").count
+    #expect(
+      count <= 130,
+      "\(count) words, want 130 or fewer: what is rare, and each reason, goes to the documentation of the case"
+    )
+  }
+
   /// A character of the name may take the `-` of `-wal` in, as one that begins with U+0600 does.
   @Test func theWordsNameTheFileOfALogByTheBytesOfItsName() {
     func words(_ file: String) -> String {
@@ -349,9 +355,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
     #expect(named == Array(words("/lostΩ").unicodeScalars))
   }
 
-  /// The words are followed with a copy of the file from before the row 2, which is in the log alone. The close copies the
-  /// log into the emptied file and deletes the log, but not where the database is more than 64 KiB larger than the two:
-  /// SQLite then takes the log for damaged and leaves both.
+  /// The words, and the documentation they name, are followed with a copy of the file from before the row 2, which is in the
+  /// log alone. The close copies the log into the emptied file and deletes the log, but not where the database is more than
+  /// 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.
   @Test(arguments: [false, true])
   func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheWordsAreFollowed(
     _ closeLeavesTheLog: Bool
