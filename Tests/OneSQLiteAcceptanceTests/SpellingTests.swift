@@ -76,17 +76,19 @@ import Testing
     }
   }
 
-  @Test func aColumnAskedForInAnotherSpellingIsRefusedByWordsThatSaySo() async throws {
+  /// The KELVIN SIGN is equal to a K as a String, and holds no accent.
+  @Test(arguments: [names, ["\u{212A}", "K"]])
+  func aColumnAskedForInAnotherSpellingIsRefusedByWordsThatSaySo(_ names: [String]) async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let sql: SQL = "SELECT 1 AS \(identifier: Self.names[0])"
+      let sql: SQL = "SELECT 1 AS \(identifier: names[0])"
       let refused = await #expect(throws: SQLiteError.self) {
-        try await db.read { tx in try tx.row(sql)?[Self.names[1]] as Int64? }
+        try await db.read { tx in try tx.row(sql)?[names[1]] as Int64? }
       }
       let words = refused?.description ?? ""
       #expect(
         words.hasSuffix(
-          "SQLite compares names by their bytes, and one of these columns differs from the name asked for only in how its accents are written (\\u{e9}, or e and \\u{301}): write the name as the table or the AS has it"
+          "SQLite compares names by their bytes, and one of these columns differs from the name asked for only in how the same letters are encoded (an é is \\u{e9}, or e and \\u{301}): write the name as the table or the AS has it"
         ), "it says: \(words)")
     }
   }

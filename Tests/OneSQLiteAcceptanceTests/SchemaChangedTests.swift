@@ -108,6 +108,66 @@ enum Changer: String, CaseIterable, Sendable {
     }
   }
 
+  /// The statement is kept from when it had two columns, and SQLite prepares it again by itself as it comes down to one.
+  @Test
+  func valuesRefusesARETURNINGThatCameDownToOneColumnAndGainedOneAgainBeforeItsRowsAreWritten()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        let returning: SQL = "INSERT INTO \"n\" (\"a\") VALUES (5) RETURNING *"
+        try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER, \"b\" INTEGER) STRICT")
+        #expect(try tx.rows(returning).count == 1)
+        try tx.execute("ALTER TABLE \"n\" DROP COLUMN \"b\"")
+        #expect(try tx.rows(returning).count == 1)
+        try tx.execute("ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER")
+        #expect(try Self.read(returning, tx) == .refused(columns: ["a", "b"]))
+        #expect(try tx.value("SELECT count(*) FROM \"n\"") == 2, "want no third row written")
+      }
+    }
+  }
+
+  /// Each reader keeps its own statements, and reads the schema by itself.
+  @Test(.timeLimit(.minutes(1)))
+  func eachOfTheFourReadersReadsATableAsAnotherConnectionLeftIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER) STRICT") }
+      // four reads under way at one time are on four readers
+      @Sendable func readOnEach() async throws -> [[Read]] {
+        let latches = (0..<4).map { _ in Latch() }
+        return try await withThrowingTaskGroup { group in
+          for latch in latches {
+            group.addTask {
+              try await db.read { tx in
+                let sql: SQL = "SELECT * FROM \"n\""
+                let read = [try Self.read(sql, tx), .refused(columns: try tx.prepare(sql))]
+                try latch.hold()
+                return read
+              }
+            }
+          }
+          for latch in latches { try await latch.waitEntered() }
+          for latch in latches { latch.release() }
+          return try await group.reduce(into: []) { $0.append($1) }
+        }
+      }
+      #expect(
+        try await readOnEach()
+          == Array(repeating: [.values([]), .refused(columns: ["a"])], count: 4))
+      let other = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist)
+      try await other.write { tx in
+        try tx.execute("ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER")
+      }
+      await other.close()
+      let both = Read.refused(columns: ["a", "b"])
+      #expect(try await readOnEach() == Array(repeating: [both, both], count: 4))
+      await db.close()
+    }
+  }
+
   /// The version of the schema goes back with the rollback, and the next change gives the same number again.
   @Test func aRETURNINGPreparedInAWriteThatWasRolledBackIsCountedAnew() async throws {
     try await withScratch { folder in
@@ -142,6 +202,38 @@ enum Changer: String, CaseIterable, Sendable {
         }
       }
       let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"rowid\" INTEGER) STRICT")
+        return try tx.insert(sql)
+      }
+      #expect(id == 1, "insert gave \(id), want the row's id, and 7 is the column named rowid")
+    }
+  }
+
+  /// By a deferred key, for which SQLite refuses the COMMIT and leaves the transaction open.
+  @Test func insertGivesTheRowsIdAfterACommitThatFailedOfAWriteThatMadeItsTableOtherwise()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"n\" VALUES (7)"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+          try tx.execute(
+            "CREATE TABLE \"n\" (\"a\" INTEGER REFERENCES \"p\" DEFERRABLE INITIALLY DEFERRED) STRICT"
+          )
+          #expect(try tx.insert(sql) == 1)
+        }
+      }
+      guard case .constraint(let failure) = refused, failure.step == .commit else {
+        Issue.record(
+          "a write that leaves a deferred reference broken threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint at the commit"
+        )
+        return
+      }
+      let id = try await db.write { tx in
+        // as many changes of the schema as in the write before, so that its version is the same number
+        try tx.execute("CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY) STRICT")
         try tx.execute("CREATE TABLE \"n\" (\"rowid\" INTEGER) STRICT")
         return try tx.insert(sql)
       }

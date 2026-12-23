@@ -150,6 +150,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   gives back the part's own text, with no error.
 - `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
   too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest.
+- A column is read by its name, compared by its bytes: `n` is not `N`, and two spellings of one accent (`é` as U+00E9, or as
+  `e` and U+0301) are two names.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
   `try row["n"] as Int64`. One converted as it is read states it on the closure, with no cast:
   `try tx.values("SELECT …").map { (lang: String) in try Lang(lang) }`, and the same after `value`. So stated, `values`

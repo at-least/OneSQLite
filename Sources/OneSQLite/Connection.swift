@@ -1545,7 +1545,10 @@ final class ReadLimit: Sendable {
           Parsed(
             statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
             analyzes: report.analyzes, firstWrite: report.firstWrite, length: length,
-            mayReturnAColumnMore: statement.writes && SQL.mayReturnTheColumnsOfATable(sql)))
+            // the text is looked through only where the statement returns columns: a long INSERT returns none. Not only where it
+            // returns one: a statement of two can come down to one, and gain one again
+            mayReturnAColumnMore: statement.writes && statement.columnCount > 0
+              && SQL.mayReturnTheColumnsOfATable(sql)))
       }
     return try prepared.get()
   }

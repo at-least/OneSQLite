@@ -156,6 +156,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   }
 
   /// SQLite numbers named parameters in the order they first stand.
+  ///
+  /// Compared as Strings here and in `writesAValuesParameterByHand`, and not by their bytes: to Swift no text but the very
+  /// same is equal to a value's own name, as no character past ASCII is equal to `:`, to a digit or to a letter of `value`.
   static func parameterFault(names: [String?], valueCount: Int) -> ParameterFault? {
     let wanted = (0..<valueCount).map { parameter($0 + 1) }
     if names == wanted { return nil }
