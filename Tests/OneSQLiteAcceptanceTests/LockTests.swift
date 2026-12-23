@@ -7,17 +7,6 @@ import Testing
 /// at a file by an open and a close of its own takes the lock from the databases this process has open there.
 /// https://sqlite.org/howtocorrupt.html, 2.2
 @Suite struct LockTests {
-  private let thisProcess = "process \(getpid())"
-
-  /// As a process of its own is told it.
-  private func holderOfTheLock(on path: String) async throws -> String {
-    let asker = try Child(
-      try productsFolder().appending(path: "OneSQLiteLockAsker").path, arguments: [path])
-    let answer = await asker.nextLine()
-    _ = try asker.kill()
-    return answer ?? "not told: see standard error"
-  }
-
   @Test(.timeLimit(.minutes(1)))
   func aSecondOpenOfAnOpenDatabaseLeavesTheFirstItsLock() async throws {
     try await withScratch { folder in

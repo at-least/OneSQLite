@@ -144,6 +144,67 @@ private let notADatabase =
     }
   }
 
+  /// Whatever it is, and whether or not this process may read it.
+  @Test(arguments: ["folder", "link-to-nothing", "link-to-itself", "of-no-permissions"])
+  func aFileThatMustBeNewIsRefusedWhereAnythingIs(_ name: String) async throws {
+    try await withScratch { folder in
+      let fileManager = FileManager.default
+      func path(_ name: String) -> String { folder.appending(path: name).path }
+      try fileManager.createDirectory(
+        atPath: path("folder"), withIntermediateDirectories: false)
+      try fileManager.createSymbolicLink(
+        atPath: path("link-to-nothing"), withDestinationPath: "nothing")
+      try fileManager.createSymbolicLink(
+        atPath: path("link-to-itself"), withDestinationPath: "link-to-itself")
+      try Data().write(to: URL(filePath: path("of-no-permissions")))
+      try fileManager.setAttributes(
+        [.posixPermissions: 0], ofItemAtPath: path("of-no-permissions"))
+      let before = try fileManager.contentsOfDirectory(atPath: folder.path).sorted()
+      #expect(throws: SQLiteError.fileExists(path: path(name))) {
+        _ = try SQLiteDatabase(path: path(name), file: .mustBeNew)
+      }
+      #expect(try fileManager.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+  }
+
+  /// An open of a pipe for reading waits until another program writes to it.
+  @Test func aPipeWhereAFileMustBeNewIsRefusedWithNoWait() async throws {
+    try await withScratch { folder in
+      let pipe = folder.appending(path: "pipe").path
+      let made = unsafe mkfifo(pipe, 0o600)
+      try #require(made == 0, "mkfifo(\(pipe)) ended with \(made), want 0")
+      let refused = Events()
+      let ended = DispatchSemaphore(value: 0)
+      Thread {
+        do {
+          _ = try SQLiteDatabase(path: pipe, file: .mustBeNew)
+          refused.add("nothing thrown")
+        } catch { refused.add("\(error)") }
+        ended.signal()
+      }.start()
+      // lets an open that waits go on, so that no thread stays behind
+      defer { close(unsafe open(pipe, O_RDWR | O_NONBLOCK | O_CLOEXEC)) }
+      try await waitOffPool(for: ended, awaiting: "the end of an open of a pipe as .mustBeNew")
+      #expect(refused.list == ["\(SQLiteError.fileExists(path: pipe))"])
+    }
+  }
+
+  @Test func aNewFileInAFolderThatMayNotBeWrittenIsToldTheSystemsReason() async throws {
+    try await withScratch { folder in
+      let shut = folder.appending(path: "shut").path
+      try FileManager.default.createDirectory(
+        atPath: shut, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+      let path = shut + "/new.db"
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      #expect(
+        refused?.description
+          == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      )
+    }
+  }
+
   @Test(arguments: [SQLiteFile.mustBeNew, .madeIfMissing])
   func aFileIsMadeWhereNoneIsAndTakesWrites(_ file: SQLiteFile) async throws {
     try await withScratch { folder in

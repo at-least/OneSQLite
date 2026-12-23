@@ -741,16 +741,41 @@ final class ReadLimit: Sendable {
     throw .logWithoutDatabase(path: path, log: log.text)
   }
 
-  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
-  /// permissions SQLite gives a file it makes.
+  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there.
   private static func makeFile(at path: String, busyTimeout: Duration) throws(SQLiteError) {
-    let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
-    let reason = errno
-    guard made >= 0 else {
-      if reason == EEXIST { throw .fileExists(path: path) }
-      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
+    var found = stat()
+    // before SQLite's layer is asked, which opens for reading what it cannot make: at a pipe it would wait for a writer, and
+    // of a link to nothing, or of a file this process may not read, it would give the reason that this second try failed
+    if unsafe lstat(path, &found) == 0 { throw .fileExists(path: path) }
+    let isMade: Bool
+    do throws(FileLayer.Refusal) {
+      isMade = try FileLayer.makeFile(at: path)
+    } catch {
+      throw Self.refusedToMake(path, errno: error.errno, busyTimeout: busyTimeout)
     }
-    _ = Foundation.close(made)
+    // another process made it since
+    guard isMade else { throw .fileExists(path: path) }
+  }
+
+  /// `reason`: of SQLite's second try, for reading, which finds no file also where the first could not make one. The folder
+  /// then tells why, or that it is not the reason.
+  private static func refusedToMake(_ path: String, errno reason: Int32, busyTimeout: Duration)
+    -> SQLiteError
+  {
+    guard reason == ENOENT else {
+      return Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
+    }
+    let folder = path.lastIndex(of: "/").map { String(path[...$0]) } ?? "."
+    guard unsafe access(folder, W_OK | X_OK) == 0 else {
+      return Self.refusedBySystem(path, errno: errno, busyTimeout: busyTimeout)
+    }
+    return .cannotOpen(
+      path: path,
+      SQLiteFailure(
+        code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
+        message:
+          "the file could not be made, though its folder is there and may be written to: look at the free space of the disk, at how many more files it and this user's quota take, and whether its file system takes such a name",
+        sql: "", step: .open, busyTimeout: busyTimeout))
   }
 
   private static func refusedBySystem(_ path: String, errno reason: Int32, busyTimeout: Duration)
