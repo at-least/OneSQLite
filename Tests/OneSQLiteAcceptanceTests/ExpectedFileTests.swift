@@ -17,7 +17,7 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at, or make one there, in a folder that is there, with SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
+          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at; if a database was there, a log (-wal) left beside the path may hold its last writes: copy it to another folder before an open makes a database there, as that open deletes it; to make one, in a folder that is there, call SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
       )
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
       #expect(left == [])
@@ -239,14 +239,14 @@ private let notADatabase =
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as they may hold the database's last writes and that open deletes them; if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
+          == "an empty file is at `\(path)`, which was opened as .mustExist: if the path is wrong, give the path the database is at; if a database was there, its file was emptied: before anything opens the file as .madeIfMissing, copy the log (-wal) and the journal (-journal) that stand beside it to another folder, as that open deletes both and the log may hold the database's last writes; if no database was there yet, make one with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
     }
   }
 
-  /// The file may be a database's that was emptied, and the log or the journal may then hold its last writes.
+  /// The file may be a database's that was emptied, and the log may then hold its last writes.
   @Test(arguments: ["emptied.db", "emptied.db/"])
   func anEmptyFileIsRefusedWithTheLogAndTheJournalBesideItKeptAsTheyAre(_ name: String)
     async throws

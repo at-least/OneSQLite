@@ -6,9 +6,11 @@ public enum SQLiteFile: Hashable, Sendable {
   /// What is no file on disk (a folder, a pipe, a device), or what SQLite cannot open: `SQLiteError.cannotOpen`.
   case mustExist
   /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
+  /// Where the file is made, a log (`-wal`) and a journal (`-journal`) left at the path are deleted. The log may hold the
+  /// last writes of a database that was there.
   case mustBeNew
   /// A database there is opened. Where no file is, or an empty one, a new database is made, and a log (`-wal`) and a journal
-  /// (`-journal`) left beside it are deleted, which may hold the last writes of a database that was there: see
+  /// (`-journal`) left beside it are deleted. The log may hold the last writes of a database that was there: see
   /// `SQLiteError.emptyFile`.
   case madeIfMissing
 }

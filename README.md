@@ -57,8 +57,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   the process's umask. The package deletes no database file: one `.mustBeNew` made is left where the open then fails,
   empty, and where the caller's first write into it fails, which calls `close()` and removes the one file. A log (`-wal`)
   or a journal (`-journal`) left beside a missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew`
-  makes a database there, though it may hold the last writes of a database that was there; `.mustExist`, which refuses an
-  empty file, leaves both as they are.
+  makes a database there, though the log may hold the last writes of a database that was there; `.mustExist`, which
+  refuses an empty file, leaves both as they are.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON
@@ -118,9 +118,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `[Int]`.
 - A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a
   file of another kind, found by the open unless it was overwritten since) and `isCorrupt` (damaged, found by the first
-  statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. Nor is a
-  folder, a pipe or a device: `.mustExist` refuses those by `cannotOpen` with the code 21 since 0.18.0. A device such as
-  /dev/null had the code 26 before, so a catch by `isNotADatabase` no longer takes it in.
+  statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
+  is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21.
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
   those that can have, often one, and of several first those from or to the table that the statement itself writes. They
   are told from the schema: the one that refused can be missing, and one that cannot be it for the rows there are may
