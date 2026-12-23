@@ -754,13 +754,14 @@ final class ReadLimit: Sendable {
     }
   }
 
-  /// SQLite takes an empty file for a database with nothing in it. Of a file of another kind it reads no page that the log
-  /// (`-wal`) beside it holds, and cuts the file to no bytes by the journal (`-journal`) of a first start. So both refusals
-  /// are the package's own, before any statement, each with an error of its own: a caller may treat an empty file otherwise
-  /// than a file of another kind.
+  /// SQLite takes an empty file for a database with nothing in it. A page that the log
+  /// (`-wal`) holds it reads there and never in the file, so beside such a log a file of another kind could open; and by the
+  /// journal (`-journal`) of a first start it cuts any file to no bytes. So both refusals are the package's own, each with
+  /// an error of its own: a caller may treat an empty file otherwise than a file of another kind. Both come before any
+  /// statement, but for the file of a first start cut short, which SQLite takes back to empty at the first one.
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
-    // before the file is looked at: another process making the database now writes page 1 before its log has a byte. No log
-    // there is one of no bytes
+    // before the file is looked at: another process making the database now writes page 1 before its log has a byte. A
+    // missing log counts as one of no bytes
     var log = stat()
     let logHasBytes =
       unsafe stat(sqlite3_filename_wal(sqlite3_db_filename(handle, "main")), &log) == 0
@@ -782,7 +783,7 @@ final class ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
+        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log (-wal) and the journal (-journal) that stand beside the path to another folder before anything is put or opened there, as the log may hold its last writes",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of one byte for one with no pages
     if found.st_size == 1 { throw notADatabase }

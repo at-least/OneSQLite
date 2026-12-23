@@ -4,7 +4,7 @@ import TestSupport
 import Testing
 
 private let notADatabase =
-  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there"
+  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log (-wal) and the journal (-journal) that stand beside the path to another folder before anything is put or opened there, as the log may hold its last writes"
 
 /// What an open does with what it finds at the path, by what its caller expects there.
 @Suite struct ExpectedFileTests {
@@ -192,6 +192,7 @@ private let notADatabase =
   @Test(arguments: [
     (SQLiteFile.mustExist, "!", notADatabase),
     (.madeIfMissing, "!", notADatabase),
+    (.mustExist, "hello\n", notADatabase),
     (.madeIfMissing, "a note of one line\n", notADatabase),
     (.madeIfMissing, String(repeating: "\0", count: 4096), "file is not a database"),
   ])
@@ -213,6 +214,44 @@ private let notADatabase =
       #expect(failure.isNotADatabase, "the code is \(failure.code)")
       #expect(failure.message.hasPrefix(words), "it says: \(failure.message)")
       #expect(try Data(contentsOf: URL(filePath: path)) == Data(holding.utf8))
+    }
+  }
+
+  /// As the documentation of `cannotOpen` says: SQLite takes the count of the pages from the log.
+  @Test(arguments: [4096, 12288, 12388])
+  func aCopyCutShortOpensBesideALogOfARowAndTheReadOfAMissingPageSaysItIsCorrupt(_ size: Int)
+    async throws
+  {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder)
+      try await made.write { tx in
+        for number in 1...10_000 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(number))") }
+      }
+      await made.close()
+      let own = folder.appending(path: "test.db").path
+      let db = try SQLiteDatabase(path: own, file: .mustExist)
+      try await db.write { tx in try tx.execute("UPDATE \"t\" SET \"x\" = 0 WHERE \"x\" = 10000") }
+      let whole = try Data(contentsOf: URL(filePath: own))
+      let log = try Data(contentsOf: URL(filePath: own + "-wal"))
+      await db.close()
+      try #require(whole.count > 2 * size)
+      // a header of 32 bytes, and one page behind its own of 24, which begins with the page's number
+      try #require(log.count == 32 + 24 + 4096)
+      try #require(Array(log[32..<36]) != [0, 0, 0, 1], "the log holds the first page")
+
+      let path = folder.appending(path: "cut.db").path
+      try whole.prefix(size).write(to: URL(filePath: path))
+      try log.write(to: URL(filePath: path + "-wal"))
+      let cut = try SQLiteDatabase(path: path, file: .mustExist)
+      let refused = await #expect(throws: SQLiteError.self) { _ = try await rowCountOfT(in: cut) }
+      await cut.close()
+      guard case .failed(let failure) = refused else {
+        Issue.record(
+          "SELECT count(*) of t in a copy of \(size) bytes of \(whole.count) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
+        return
+      }
+      #expect(failure.isCorrupt, "the code is \(failure.code)")
     }
   }
 

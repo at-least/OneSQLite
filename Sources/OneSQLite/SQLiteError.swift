@@ -221,15 +221,20 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes neither
   /// the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The log may hold
-  /// the last writes of a database whose file this one was put over by mistake: move a journal (`-journal`) that stands
-  /// there to another folder, put the database's own file back and leave the log where it is, and the next open reads both.
-  /// A database with writes in a log has no journal of its own, and by another's SQLite writes over the file put back, or
-  /// cuts it to no bytes and deletes the log. A `-shm` file may stay beside them, which SQLite makes for its own use and
-  /// which holds no rows, and an empty log where none was. The next open must be allowed to write both.
+  /// the last writes of a database whose file this one was put over by mistake. It belongs to that file as it was at that
+  /// moment, and SQLite cannot tell another: it would mix the log's pages into an older copy. So:
+  /// - who still has that very file, moved or renamed, moves a journal (`-journal`) that stands at the path to another
+  ///   folder, puts the file back and leaves the log where it is, and the next open reads both;
+  /// - who has a copy from before, as a backup is, moves the log and the journal to another folder first, and then puts the
+  ///   copy there.
   ///
-  /// A copy of the database that was cut short begins as a database does, so the open does not tell it by that: where the log
-  /// beside it holds the database's first page, it may open. A later statement may then fail with `isCorrupt`, and `close()`
-  /// copies the log into the file and deletes it.
+  /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
+  /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
+  /// none was. The next open must be allowed to write both.
+  ///
+  /// A copy of the database that was cut short begins as a database does, so the open does not tell it by that. Beside a log
+  /// with a committed write it may open, as SQLite takes the count of the pages from the log. A read of a page that is
+  /// missing then fails with `isCorrupt`, and `close()` may copy the log into the file and delete it.
   ///
   /// Beside a journal of a write that did not end, SQLite writes the journal's pages into such a copy before it reads it, and
   /// into a file of zeros with no log beside it, and deletes the journal, also where the open is then refused.

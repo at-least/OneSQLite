@@ -58,7 +58,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   empty, and where the caller's first write into it fails, which calls `close()` and removes the one file. A log (`-wal`)
   or a journal (`-journal`) left beside a missing or an empty file is deleted where `.madeIfMissing` or `.mustBeNew`
   makes a database there, though the log may hold the last writes of a database that was there; `.mustExist`, which
-  refuses an empty file, leaves both as they are.
+  refuses an empty file, leaves both as they are, but not those of a first start that was cut short, as the documentation
+  of `SQLiteError.emptyFile` says.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON

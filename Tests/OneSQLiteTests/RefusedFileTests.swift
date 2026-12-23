@@ -199,6 +199,8 @@ struct WrongFileCase: CustomTestStringConvertible {
       #expect(throws: SQLiteError.emptyFile(path: expected)) {
         _ = try SQLiteDatabase(path: expected, file: .mustExist)
       }
+      #expect(try Data(contentsOf: URL(filePath: expected)) == Data())
+      #expect(!FileManager.default.fileExists(atPath: expected + "-journal"))
 
       let path = folder.appending(path: "started-again.db").path
       try leave(at: path)
