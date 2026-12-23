@@ -293,7 +293,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
   /// README's steps call `L`. It does not say that a log is there. Nil where SQLite makes the name of no file of `path`: an
-  /// empty path, `:memory:`, a path that holds a NUL or is too long, and a link that leads back to itself.
+  /// empty path, `:memory:`, a path that holds a NUL or is too long, a link that leads back to itself, and a path of which the
+  /// system refuses to look at a part, as it leads through a file or through a folder that this process may not search.
   case cannotOpen(path: String, log: String?, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.

@@ -377,14 +377,21 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
-  @Test(arguments: ["", ":memory:", "a\0.db", "loop.db", "missing/new.db"])
+  @Test(arguments: [
+    "", ":memory:", "a\0.db", "loop.db", "missing/new.db", "file.txt/new.db", "shut/new.db",
+  ])
   func aPathOfNoFileIsToldWithNoLogAndOneInAMissingFolderWithWhereItWouldStand(_ name: String)
     async throws
   {
     try await withScratch { folder in
       let loop = folder.appending(path: "loop.db").path
       try FileManager.default.createSymbolicLink(atPath: loop, withDestinationPath: loop)
-      let isInTheFolder = ["loop.db", "missing/new.db"].contains(name)
+      try Data("a text".utf8).write(to: folder.appending(path: "file.txt"))
+      // its names can be listed, and nothing in it be looked at
+      try FileManager.default.createDirectory(
+        atPath: folder.appending(path: "shut").path, withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o600])
+      let isInTheFolder = name == "loop.db" || name.hasSuffix("/new.db")
       let path = isInTheFolder ? try realPath(folder) + "/" + name : name
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
