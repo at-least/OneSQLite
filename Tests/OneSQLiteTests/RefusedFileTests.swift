@@ -1,0 +1,170 @@
+import CSQLite
+import Foundation
+import Synchronization
+import TestSupport
+import Testing
+
+@testable import OneSQLite
+
+/// What stands at a database's path in place of its file.
+enum WrongFile: String, CaseIterable {
+  case text = "6000 bytes of text"
+  case zeros = "4096 zero bytes"
+  case startOfTheDatabase = "the first 511 bytes of the database's own file"
+  /// SQLite takes one byte for an empty file, and deletes the log beside an empty file at its first statement.
+  case oneByte = "one byte"
+
+  func bytes(inPlaceOf database: Data) -> Data {
+    switch self {
+    case .text: Data(repeating: UInt8(ascii: "a"), count: 6000)
+    case .zeros: Data(repeating: 0, count: 4096)
+    case .startOfTheDatabase: database.prefix(511)
+    case .oneByte: Data("\n".utf8)
+    }
+  }
+}
+
+/// The log that stands beside a wrong file, by what the last session of the database wrote.
+enum LogBeside: String {
+  case none = "no log"
+  case ofARow = "the log of a row"
+  /// SQLite reads that page from the log, not from the file.
+  case withTheFirstPage = "a log that holds the first page"
+}
+
+struct WrongFileCase: CustomTestStringConvertible {
+  let wrong: WrongFile
+  let log: LogBeside
+  let besideAJournal: Bool
+  var testDescription: String {
+    "\(wrong.rawValue) beside \(log.rawValue)\(besideAJournal ? " and the journal of a first start" : "")"
+  }
+
+  static let all: [WrongFileCase] =
+    [WrongFile.text, .zeros, .oneByte].flatMap { wrong in
+      [LogBeside.ofARow, .withTheFirstPage].flatMap { log in
+        [false, true].map { WrongFileCase(wrong: wrong, log: log, besideAJournal: $0) }
+      }
+    } + [
+      WrongFileCase(wrong: .startOfTheDatabase, log: .ofARow, besideAJournal: false),
+      WrongFileCase(wrong: .text, log: .none, besideAJournal: true),
+    ]
+}
+
+/// What an open that is refused for what the file holds leaves at the path.
+@Suite struct RefusedFileTests {
+  /// The file may have been put over a database's by mistake, and the log then holds the database's last writes, which are
+  /// in no other file. By the journal of a first start SQLite would cut the file to no bytes, and then delete the log.
+  @Test(arguments: WrongFileCase.all, [SQLiteFile.mustExist, .madeIfMissing])
+  func aFileRefusedForWhatItHoldsIsKeptAsItIsWithTheLogBesideIt(
+    _ given: WrongFileCase, _ file: SQLiteFile
+  ) async throws {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder, readers: 1)
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      await made.close()
+      let own = folder.appending(path: "test.db")
+      let db = try SQLiteDatabase(path: own.path, file: .mustExist)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+        if given.log == .withTheFirstPage { try tx.execute("PRAGMA user_version = 7") }
+      }
+      let right = try Data(contentsOf: own)
+      let written = try Data(contentsOf: URL(filePath: own.path + "-wal"))
+      await db.close()
+
+      let path = folder.appending(path: "replaced.db").path
+      let bytes = given.wrong.bytes(inPlaceOf: right)
+      let log = given.log == .none ? nil : written
+      let journal = given.besideAJournal ? try await firstStartCutShort(folder).journal : nil
+      try bytes.write(to: URL(filePath: path))
+      try log?.write(to: URL(filePath: path + "-wal"))
+      try journal?.write(to: URL(filePath: path + "-journal"))
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record(
+          "SQLiteDatabase(path: \(path), file: .\(file)) of \(given.testDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
+        return
+      }
+      #expect(
+        failure.code == (given.wrong == .startOfTheDatabase ? SQLITE_CORRUPT : SQLITE_NOTADB))
+      for (suffix, before) in [("", bytes), ("-wal", log), ("-journal", journal)] {
+        let after = FileManager.default.contents(atPath: path + suffix)
+        #expect(
+          after == before,
+          "the refusal left \(after.map { "\($0.count) bytes" } ?? "no file") at replaced.db\(suffix), want \(before.map { "the \($0.count) bytes that were there" } ?? "no file")"
+        )
+      }
+
+      // by the journal of a first start SQLite would take the right file back to no bytes too
+      if given.besideAJournal { try FileManager.default.removeItem(atPath: path + "-journal") }
+      try right.write(to: URL(filePath: path))
+      let putBack = try SQLiteDatabase(path: path, file: .mustExist)
+      let rows: [Int64] = try await putBack.read { tx in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(
+        rows == (given.log == .none ? [1] : [1, 2]), "1 was in the file and 2 in the log alone")
+      let version: Int64? = try await putBack.read { tx in try tx.value("PRAGMA user_version") }
+      #expect(version == (given.log == .withTheFirstPage ? 7 : 0))
+      await putBack.close()
+    }
+  }
+
+  /// The second of two programs that start at one moment finds an empty file, and its first statement the whole database of
+  /// the other. The log's size is asked before the file is looked at: asked after, it is the other program's, beside bytes
+  /// that were read before that program wrote page 1.
+  @Test func aDatabaseThatAnotherProgramMakesAsThisOneLooksAtTheFileIsOpenedWithItsRow()
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstLock).path
+      try Data().write(to: URL(filePath: path))
+      let other = Mutex<Handover<Connection>?>(nil)
+      defer { other.withLock { $0 }?.take()?.close() }
+      VFSByFileName.once(in: folder) {
+        #expect(throws: Never.self) {
+          let making = try Connection(
+            writing: path, file: .madeIfMissing, busyTimeout: .seconds(1))
+          try making.control(
+            "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", during: .statement)
+          try making.control("INSERT INTO \"t\" (\"x\") VALUES (41)", during: .statement)
+          let made = Handover(making)
+          other.withLock { $0 = made }
+        }
+        return SQLITE_OK
+      }
+      let db = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      #expect(
+        other.withLock { $0 != nil },
+        "the other program made its database before the first statement"
+      )
+      #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
+      let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
+      #expect(rows == [41])
+      await db.close()
+    }
+  }
+
+  @Test func aDiskThatFailsAsTheFirstBytesAreReadIsToldAsTheDisks() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstLock).path
+      let bytes = Data(repeating: UInt8(ascii: "a"), count: 6000)
+      try bytes.write(to: URL(filePath: path))
+      VFSByFileName.once(in: folder) { SQLITE_IOERR | (1 << 8) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(
+        refused?.description
+          == "SQLite cannot open `\(path)` (266): disk I/O error; look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+      )
+      #expect(try Data(contentsOf: URL(filePath: path)) == bytes)
+    }
+  }
+}

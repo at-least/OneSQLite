@@ -60,6 +60,7 @@ let package = Package(
       swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .executableTarget(
       name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),
+    .executableTarget(name: "OneSQLiteLockAsker", swiftSettings: strict),
     .target(
       name: "TestSupport", dependencies: ["OneSQLite"], path: "Tests/TestSupport",
       resources: [.copy("Goldens")],

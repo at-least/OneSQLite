@@ -754,11 +754,17 @@ final class ReadLimit: Sendable {
     }
   }
 
-  /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one. So both
-  /// refusals are the package's own, each with an error of its own: a caller may treat an empty file otherwise than a file
-  /// of another kind.
+  /// SQLite takes an empty file for a database with nothing in it. Of a file of another kind it reads no page that the log
+  /// (`-wal`) beside it holds, and cuts the file to no bytes by the journal (`-journal`) of a first start. So both refusals
+  /// are the package's own, before any statement, each with an error of its own: a caller may treat an empty file otherwise
+  /// than a file of another kind.
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
-    // before the pages are counted: another process making the database now has written none or its first whole
+    // before the file is looked at: another process making the database now writes page 1 before its log has a byte. No log
+    // there is one of no bytes
+    var log = stat()
+    let logHasBytes =
+      unsafe stat(sqlite3_filename_wal(sqlite3_db_filename(handle, "main")), &log) == 0
+      && log.st_size > 0
     var found = stat()
     // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
     let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
@@ -778,11 +784,48 @@ final class ReadLimit: Sendable {
       saying:
         "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
-    // before any statement too: SQLite takes a file of one byte for one with no pages
+    // SQLite takes a file of one byte for one with no pages
     if found.st_size == 1 { throw notADatabase }
+    if found.st_size > 1 {
+      let start = try firstBytes(Self.startOfADatabase.count)
+      // a power loss while a first start writes page 1 can leave zeros in its place, beside the journal by which SQLite takes
+      // the file back to empty. The log is made after page 1 is synced, so zeros beside its bytes are no such file's. The fsync
+      // of Apple's systems may not keep that order through a power loss: such a file is refused too, and kept
+      let mayBeAFirstStart = !logHasBytes && start.allSatisfy { $0 == 0 }
+      guard start == Self.startOfADatabase || mayBeAFirstStart else { throw notADatabase }
+    }
     guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
     // no pages in a file that had bytes: it was emptied since
     if found.st_size > 0 { throw notADatabase }
+  }
+
+  /// https://sqlite.org/fileformat.html, 1.3.1: the same in every database, whatever is written to it later.
+  private static let startOfADatabase = Array("SQLite format 3\0".utf8)
+
+  /// Read through the file SQLite has open: a descriptor of the package's own would, as it closes, take from every other
+  /// connection of this process its locks on the file (https://sqlite.org/howtocorrupt.html, 2.2). A file with fewer has
+  /// zeros for those missing.
+  private func firstBytes(_ count: Int) throws(SQLiteError) -> [UInt8] {
+    var file: UnsafeMutablePointer<sqlite3_file>?
+    let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_FILE_POINTER, &file)
+    guard code == SQLITE_OK, let file = unsafe file,
+      let read = unsafe file.pointee.pMethods?.pointee.xRead
+    else {
+      fatalError(
+        "a fault of OneSQLite: SQLite opened a database file and then gave no open file of it to read (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_FILE_POINTER"
+      )
+    }
+    var bytes = [UInt8](repeating: 0, count: count)
+    let answer = unsafe read(file, &bytes, Int32(count), 0)
+    // SQLITE_IOERR_SHORT_READ, which Swift is not given
+    guard answer == SQLITE_OK || answer == SQLITE_IOERR | (2 << 8) else {
+      throw .failed(
+        SQLiteFailure(
+          code: answer & 0xff, extendedCode: answer,
+          message: unsafe String(cString: sqlite3_errstr(answer)), sql: "", step: .open,
+          busyTimeout: busyWait.timeout))
+    }
+    return bytes
   }
 
   /// Whether SQLite, as the last connection closes, copies the log into the file and deletes it: it does so also where

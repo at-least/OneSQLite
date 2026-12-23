@@ -14,7 +14,7 @@ public enum SQLiteStep: Hashable, Sendable {
   case emptyWriteAheadLog
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
-  /// file is too short to be a database and SQLITE_MISUSE (21) otherwise.
+  /// file does not begin as a database does and SQLITE_MISUSE (21) otherwise.
   case openCheck
 
   fileprivate func place(_ sql: String) -> String {
@@ -218,15 +218,19 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case emptyFile(path: String)
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes neither
-  /// the file nor the log (`-wal`) beside it. The log may hold the last writes of a database whose file this one was put
-  /// over by mistake: put the database's own file back and leave the log where it is, and the next open reads both. A
-  /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
-  /// none was. The next open must be allowed to write both.
+  /// the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The log may hold
+  /// the last writes of a database whose file this one was put over by mistake: move a journal (`-journal`) that stands
+  /// there to another folder, put the database's own file back and leave the log where it is, and the next open reads both.
+  /// A database with writes in a log has no journal of its own, and by another's SQLite writes over the file put back, or
+  /// cuts it to no bytes and deletes the log. A `-shm` file may stay beside them, which SQLite makes for its own use and
+  /// which holds no rows, and an empty log where none was. The next open must be allowed to write both.
   ///
-  /// Either of two files beside a file that is no database, and is longer than one byte, can still have it written over:
-  /// - a log that holds the first page of its database: SQLite reads that page from the log, so the open may succeed. A
-  ///   later statement may then fail with `isCorrupt`, and `close()` copies the log into the file and deletes it;
-  /// - a journal (`-journal`) of a write that did not end: SQLite copies its pages into the file before it reads the file.
+  /// A copy of the database that was cut short begins as a database does, so the open does not tell it by that: where the log
+  /// beside it holds the database's first page, it may open. A later statement may then fail with `isCorrupt`, and `close()`
+  /// copies the log into the file and deletes it.
+  ///
+  /// Beside a journal of a write that did not end, SQLite writes the journal's pages into such a copy before it reads it, and
+  /// into a file of zeros with no log beside it, and deletes the journal, also where the open is then refused.
   case cannotOpen(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
