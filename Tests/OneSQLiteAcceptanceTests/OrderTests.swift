@@ -188,6 +188,11 @@ extension TransactionTests {
       let waiting = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .mustExist, busyTimeout: busyTimeout)
       #expect(waiting.busyTimeout == busyTimeout)
+      let pragma: SQL = "PRAGMA busy_timeout"
+      let ofAReader: Int? = try await waiting.read { tx in try tx.value(pragma) }
+      let ofTheWriter: Int? = try await waiting.write { tx in try tx.value(pragma) }
+      #expect(ofAReader == 0, "the documentation of busyTimeout says that the PRAGMA reads 0")
+      #expect(ofTheWriter == 0, "the documentation of busyTimeout says that the PRAGMA reads 0")
       let held = Latch()
       let holder = Task { try await holding.write { _ in try held.hold() } }
       try await held.waitEntered()
