@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.17.0")   // product "OneSQLite"
+.package(url: "git@github.com:at-least/one-sqlite.git", exact: "0.17.0")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
@@ -189,7 +189,8 @@ try await db.emptyWriteAheadLog()
   what the files held then. Where those are to be unreadable too, the disk is encrypted, or the text is sealed before its
   first write.
 
-A test of a program that removes texts uses the product `OneSQLiteTesting`, a dependency of the test target alone:
+A test of a program that removes texts uses `.product(name: "OneSQLiteTesting", package: "one-sqlite")`, a dependency of
+the test target alone:
 
 ```swift
 import OneSQLiteTesting
