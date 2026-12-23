@@ -46,6 +46,9 @@ import Testing
 
   /// Starts `words` with `searching` before the folders of PATH. Throws `NeverHappened` where the program had not ended
   /// within `patience`.
+  ///
+  /// By Foundation's Process, which on Linux may crash where some 1,300 files are open (`Child` of TestSupport): onegate.json
+  /// runs each suite of this target in a process of its own, which opens no database.
   func runToItsEnd(_ words: [String], in folder: URL, searching programs: URL? = nil) async throws
     -> Ended
   {

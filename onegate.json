@@ -24,7 +24,16 @@
         {
           "check": "waits",
           "refuse-lines": { "pattern": "sleep|\\.wait\\(\\)|waitUntilExit", "among": ["Tests"], "endings": [".swift"] },
-          "fix": "a test forces its order and bounds its wait: use TestSupport (Latch, until, waitOffPool, waitFor), each of which throws when patience runs out; a Process is waited for through its terminationHandler"
+          "fix": "a test forces its order and bounds its wait: use TestSupport (Latch, until, waitOffPool, waitFor), each of which throws when patience runs out; a program is waited for with Child's toItsEnd(within:awaiting:), and in Tests/RepositoryTests with runToItsEnd(_:in:searching:)"
+        },
+        {
+          "check": "programs",
+          "refuse-lines": {
+            "pattern": "\\bProcess(\\.init)?\\s*\\(|\\bProcess\\.run\\b",
+            "among": ["Tests/OneSQLiteAcceptanceTests", "Tests/OneSQLiteTests", "Tests/TestSupport"],
+            "endings": [".swift"]
+          },
+          "fix": "on Linux Foundation's Process reads the list of this process's open files before it starts a program, and past some 1,300 of them reads beyond the end of its buffer, which ends the tests' process with signal 11; these tests run side by side with many databases open: start the program with TestSupport's Child(_:arguments:joiningErrors:), and take its output with nextLine() and kill(), or whole with toItsEnd(within:awaiting:)"
         },
         {
           "check": "build",

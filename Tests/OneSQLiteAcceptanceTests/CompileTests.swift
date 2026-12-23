@@ -2,7 +2,7 @@ import Foundation
 import TestSupport
 import Testing
 
-// iOS has no Process to run swiftc.
+// iOS starts no other program.
 #if !os(iOS)
   struct Compiled {
     let exit: Int32
@@ -61,29 +61,18 @@ private final class Anchor {}
       """
     let file = folder.appending(path: "plant-\(UUID().uuidString).swift")
     try Data(source.utf8).write(to: file)
-    let log = folder.appending(path: "diagnostics-\(UUID().uuidString)")
-    try Data().write(to: log)
-    let process = Process()
-    process.executableURL = URL(filePath: "/usr/bin/env")
-    process.arguments = [
-      "swiftc", "-emit-sil", "-o", "/dev/null", "-swift-version", "6", "-I",
-      try productsFolder().path,
-      "-Xcc",
-      "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSQLite/include/module.modulemap").path)",
-      file.path,
-    ]
-    process.standardOutput = try FileHandle(forWritingTo: log)
-    process.standardError = try FileHandle(forWritingTo: log)
-    let exited = DispatchSemaphore(value: 0)
-    process.terminationHandler = { _ in exited.signal() }
-    try process.run()
-    guard exited.wait(timeout: .now() + compilersPatience) == .success else {
-      process.terminate()
-      throw NeverHappened(
-        "the end of swiftc on the source\n\(source)\n", waited: compilersPatience)
-    }
-    return Compiled(
-      exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
+    let swiftc = try Child(
+      "/usr/bin/env",
+      arguments: [
+        "swiftc", "-emit-sil", "-o", "/dev/null", "-swift-version", "6", "-I",
+        try productsFolder().path,
+        "-Xcc",
+        "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSQLite/include/module.modulemap").path)",
+        file.path,
+      ], joiningErrors: true)
+    let ended = try swiftc.toItsEnd(
+      within: compilersPatience, awaiting: "the end of swiftc on the source\n\(source)\n")
+    return Compiled(exit: ended.status, diagnostics: ended.printed)
   }
 
   @Suite struct CompileTests {
