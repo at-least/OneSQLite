@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.0")   // .product(name: "OneSQLite", package: "one-sqlite")
+.package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.19.1")   // .product(name: "OneSQLite", package: "one-sqlite")
 
 import OneSQLite
 
@@ -379,7 +379,8 @@ give a damaged database, or one that lacks rows and that `PRAGMA integrity_check
    - Where you copied rows out in step 2, write them into the database. They are newer than those of your file: where the
      file has a row of the same key, the one of step 2 takes its place.
    - What was written after your file was made, and was not copied out in step 2, is missing from the database now. The log
-     that you moved away may hold it, but no step here takes it out of there. Keep that log, and tell the owner of the data.
+     that you moved away may hold it, and so may a file that you moved away from `F` at the end of step 2, but no step here
+     takes it out of them. Keep both, and tell the owner of the data.
 
 ## Ask a statement's plan
 

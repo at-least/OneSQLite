@@ -19,8 +19,35 @@
 - A test that goes in and out through the public API alone is an acceptance test, in Tests/OneSQLiteAcceptanceTests,
   never in Tests/OneSQLiteTests, which no check refuses. Tests/TestSupport holds the helpers both share.
 
+## Decided
+
+- `SQLiteFailure.foreignKeys` promises the short list that the schema tells, and its documentation says that a key can be
+  missing. A key found missing is an ordinary bug, mended with a case of ForeignKeyTests. It holds up no landing, and a
+  review looks at the change before it, not for a further schema that lacks a key.
+- The steps after `SQLiteError.logWithoutDatabase` stand in README alone, under "A log without its database". The error's
+  words say what is safe at once and link there, and no text beside them says a step again. The steps do not fit the one
+  line of an error: they were put there in 130 words and in 600, and each time a reader who followed them to the letter
+  lost rows. A change of a step is tried so before it lands, by somebody who has the README's words alone and takes them
+  bullet by bullet.
+
+## Weighed, and not done
+
+Each with what would change it. None is raised again without that.
+
+- To refuse a log with bytes beside the journal of a first start that was cut short. By that journal SQLite cuts the right
+  file, put back there, to no bytes. README's steps move the journal away. A user who loses rows by it would change this.
+- `.mustBeNew` makes its file by a plain open and close, which can cost another connection of the same process its locks in
+  the microseconds between the two. By SQLite's own layer it was 100 lines, and lost the system's reason ("No space left on
+  device"). A user who loses a lock by it would change this.
+- To close the moment between the open's last look at a file and SQLite's first statement, in which a file that is emptied
+  costs the log. No call of SQLite's closes it, and the documentation of `logWithoutDatabase` says so. Such a call would
+  change this.
+- A stop, a warning or a count where a database is let go without `close()`. It closes itself then, and no committed write
+  is lost: the log may stay beside the file, and the next open reads both. A stop would end a program on its way out of an
+  error, for nothing lost. A user who loses something by a forgotten `close()` would change this.
+
 ## On macOS
 
 Run from the checkout on boss with `on-mini` (dotfiles bin/on-mini), on what that checkout holds, a change not committed yet
-too: the same gate (arm64), `on-mini one-gate test`, and a build for iOS,
-`on-mini xcodebuild -scheme OneSQLite -destination 'generic/platform=iOS' build`.
+too: the same gate (arm64), `on-mini one-gate test`, and a build for iOS of each product that is a library,
+`on-mini xcodebuild -scheme OneSQLite -destination 'generic/platform=iOS' build` and the same with `-scheme OneSQLiteTesting`.
