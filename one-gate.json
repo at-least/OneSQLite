@@ -62,7 +62,7 @@
           "step": "test",
           "swift-test": { "package": ".", "targets": ["OneSQLiteAcceptanceTests", "OneSQLiteTests"] },
           "stops-after": 300,
-          "reads": ["Package.swift", "Sources", "Tests"],
+          "reads": ["Package.swift", "README.md", "Sources", "Tests"],
           "fix": "when the run was stopped past its bound: a test that waits does so through TestSupport (Latch, until, waitOffPool, waitFor), bounded by patience, so give such a wait to each test named above as started and not ended"
         },
         {
