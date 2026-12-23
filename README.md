@@ -96,8 +96,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `db.pagesWritten()`, the pages written to the log since the file was opened, each `page_size` + 24 bytes there; and,
   inside a `write`, `SELECT total_changes()`, the rows changed, those of triggers and of a full-text index's own tables
   included (in a `read` it is 0: a reader changes none). Taken twice inside one `write`, the difference is the rows
-  its INSERTs, UPDATEs and DELETEs touched in between, a row set to the value it had included; a change of the schema
-  or of `user_version` counts none.
+  its INSERTs, UPDATEs and DELETEs touched in between, a row set to the value it had included. A change of the schema
+  or of `user_version` counts none, but for two. The DROP of a table that a foreign key refers to deletes the table's
+  rows first, and SQLite counts them; so does the DROP of one that has a deferred key, while a deferred reference of any
+  table is broken; neither does inside `writeWithoutForeignKeys`. And a full-text index writes rows into its own tables as
+  it is made, and at the next change of the schema, of whichever table, after rows were put into it in the same write.
+  `execute` returns 0 for each of these.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes. It is awaited, so a
   `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A

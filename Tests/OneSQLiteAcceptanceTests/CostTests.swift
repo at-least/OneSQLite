@@ -88,4 +88,120 @@ import Testing
         "an INSERT of 3, an UPDATE of 3 to what they were, a DELETE of none, the schema: \(added)")
     }
   }
+
+  /// What `execute` returned for a statement, and by how much `total_changes()` grew.
+  private struct Counts: Equatable {
+    let changed: Int
+    let counted: Int64
+  }
+  private static func counts(of sql: SQL, _ tx: SQLiteWriteTx) throws -> Counts {
+    func totalChanges() throws -> Int64 {
+      let total: Int64? = try tx.value("SELECT total_changes()")
+      return try #require(total)
+    }
+    let before = try totalChanges()
+    let changed = try tx.execute(sql)
+    return Counts(changed: changed, counted: try totalChanges() - before)
+  }
+
+  private static func makeParentsAndChildren(_ tx: SQLiteWriteTx) throws {
+    try tx.execute("CREATE TABLE \"parents\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+    try tx.execute(
+      """
+      CREATE TABLE "children" ("parent" INTEGER REFERENCES "parents" ("id") DEFERRABLE INITIALLY DEFERRED) STRICT
+      """)
+    try tx.execute("INSERT INTO \"parents\" (\"id\") VALUES (1), (2), (3)")
+  }
+
+  /// SQLite deletes the rows of such a table before it drops it, and counts them.
+  @Test func aDropOfATableThatAForeignKeyRefersToChangesNoRowsThoughTotalChangesCountsThem()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let dropped = try await db.write { tx in
+        try Self.makeParentsAndChildren(tx)
+        return try Self.counts(of: "DROP TABLE \"parents\"", tx)
+      }
+      #expect(dropped == Counts(changed: 0, counted: 3))
+    }
+  }
+
+  /// So it does with those of one that has a deferred key, while a deferred reference of any table is broken: the drop may
+  /// be what mends it.
+  @Test(arguments: ["children", "others"])
+  func aDropWhileADeferredReferenceIsBrokenChangesNoRowsThoughTotalChangesCountsThem(
+    _ broken: String
+  )
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let dropped = try await db.write { tx in
+        try Self.makeParentsAndChildren(tx)
+        try tx.execute(
+          """
+          CREATE TABLE "others" ("parent" INTEGER REFERENCES "parents" ("id") DEFERRABLE INITIALLY DEFERRED) STRICT
+          """)
+        try tx.execute("INSERT INTO \"children\" (\"parent\") VALUES (1), (2)")
+        try tx.execute("INSERT INTO \(identifier: broken) (\"parent\") VALUES (9)")
+        let dropped = try Self.counts(of: "DROP TABLE \"children\"", tx)
+        // so that the write can commit
+        try tx.execute("DELETE FROM \"others\"")
+        return dropped
+      }
+      #expect(dropped == Counts(changed: 0, counted: broken == "children" ? 3 : 2))
+    }
+  }
+
+  @Test func aDropWithoutForeignKeysIsCountedByNeither() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let dropped = try await db.writeWithoutForeignKeys { tx in
+        try Self.makeParentsAndChildren(tx)
+        return try Self.counts(of: "DROP TABLE \"parents\"", tx)
+      }
+      #expect(dropped == Counts(changed: 0, counted: 0))
+    }
+  }
+
+  @Test func whatChangesTheSchemaChangesNoRowsThoughAFullTextIndexWritesItsOwn() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let making: [SQL] = [
+        "CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")",
+        "ALTER TABLE \"found\" RENAME TO \"sought\"",
+        "CREATE VIEW \"shown\" AS SELECT \"x\" FROM \"t\"",
+      ]
+      let others: [SQL] = [
+        "DROP TABLE \"sought\"",
+        "CREATE INDEX \"byX\" ON \"t\" (\"x\")",
+        "ANALYZE",
+        "ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER",
+        "ALTER TABLE \"t\" DROP COLUMN \"y\"",
+        "CREATE TABLE \"copy\" AS SELECT \"x\" FROM \"t\"",
+        "DROP TABLE \"copy\"",
+        "DROP INDEX \"byX\"",
+        "REINDEX",
+        "PRAGMA user_version = 3",
+      ]
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)")
+        for (n, sql) in making.enumerated() {
+          // which the index keeps in memory, and writes at the next change of the schema
+          if n > 0 {
+            try tx.execute(
+              "INSERT INTO \(identifier: n == 1 ? "found" : "sought") (\"words\") VALUES ('a'), ('b')"
+            )
+          }
+          let counts = try Self.counts(of: sql, tx)
+          #expect(counts.changed == 0, "\(sql.text)")
+          #expect(counts.counted > 0, "\(sql.text)")
+        }
+        for sql in others {
+          #expect(try Self.counts(of: sql, tx) == Counts(changed: 0, counted: 0), "\(sql.text)")
+        }
+      }
+    }
+  }
 }

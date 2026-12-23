@@ -423,6 +423,17 @@ private struct Parsed {
   /// It writes, and may return a column more once a table has one more: only a `*` that stands for the columns does that.
   let mayReturnAColumnMore: Bool
 
+  /// It is an INSERT, an UPDATE or a DELETE: each asks leave for its own write first, and what changes the schema for one of
+  /// the schema's own table. SQLite's counts do not tell the two apart: it counts the rows that a DROP TABLE deletes where a
+  /// foreign key refers to the table, and those that a full-text index writes into its own tables meanwhile, as when it is made.
+  var writesRows: Bool {
+    guard let firstWrite else { return false }
+    return !Self.tablesOfTheSchema.contains(firstWrite.table)
+  }
+  private static let tablesOfTheSchema = [
+    Array("sqlite_master".utf8), Array("sqlite_temp_master".utf8),
+  ]
+
   /// SQLite gives an ALTER TABLE that checks the rows already there (ADD COLUMN … NOT NULL) a column, the check's own,
   /// and never a row.
   var returnsRows: Bool { !altersTable && statement.columnCount > 0 }
@@ -1430,8 +1441,8 @@ final class ReadLimit: Sendable {
       let found = try answerOfOwn("SELECT count(*) FROM sqlite_temp_schema", inCallOf: sql)
       if found[0] != "0" { return .madeTemporary }
     }
-    // SQLite's count stays an earlier statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves
-    // the total as it was
+    guard parsed.writesRows else { return .changed(0) }
+    // SQLite's count stays an earlier statement's after one that changed nothing: such a one leaves the total as it was
     return unsafe .changed(
       sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle)))
   }
