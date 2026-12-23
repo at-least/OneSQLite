@@ -207,7 +207,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   case noFile(path: String)
   /// A file with no bytes, opened as `.mustExist`, or with the one byte `S`, which SQLite writes into an empty file on a FAT
-  /// volume of a Mac, and takes for none. It is one of three things, and nothing tells them apart:
+  /// or exFAT volume on an Apple system, and takes for none; as `.mustBeNew`, a file of that byte is `fileExists`, beside a
+  /// log too. It is one of three things, and nothing tells them apart:
   /// - a database whose file was emptied;
   /// - a file that a program made and stopped before it wrote a database into it, or while it did: of the latter the open
   ///   itself takes the file back to no bytes, by the journal (`-journal`) beside it, which it deletes;

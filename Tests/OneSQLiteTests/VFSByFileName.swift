@@ -75,19 +75,9 @@ enum VFSByFileName {
     acts.withLock { $0.removeValue(forKey: folderName(path)) }
   }
 
-  /// As an open makes a new file by this name in a folder given to `once(in:_:)`, what was given there is run once: right
-  /// after the file is made, and before what made it has closed it.
-  static let actedOnOnceMade = "acted-on-once-made.db"
-
-  /// As an open is about to make a new file by this name in a folder given to `once(in:_:)`, what was given there is run once:
-  /// after the look at whether anything is at the path, and before the file is made.
-  static let actedOnBeforeItIsMade = "acted-on-before-it-is-made.db"
-
-  /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT volume of a Mac.
+  /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT or exFAT
+  /// volume on an Apple system.
   static let onFAT = "on-fat.db"
-
-  /// Never made, as on a disk with no room for one more file: SQLite's second try, for reading, finds none.
-  static let neverMade = "never-made.db"
 
   /// The sizes of the file and of its log after each call that changed one of the two or its journal, for one test alone.
   static let watchedStart = "watched-start.db"
@@ -150,28 +140,11 @@ enum VFSByFileName {
         errno = EMFILE
         return SQLITE_CANTOPEN
       }
-      if path.hasSuffix(VFSByFileName.neverMade) {
-        unsafe file?.pointee.pMethods = nil
-        errno = ENOENT
-        return SQLITE_CANTOPEN
-      }
-      if flags & SQLITE_OPEN_EXCLUSIVE != 0, path.hasSuffix(VFSByFileName.actedOnBeforeItIsMade),
-        let act = VFSByFileName.takeAct(for: path)
-      {
-        let acted = act()
-        guard acted == SQLITE_OK else { return acted }
-      }
       let isWithoutSharedMemory = path.hasSuffix(VFSByFileName.withoutSharedMemory)
       guard let vfs = unsafe isWithoutSharedMemory ? dotfile : posix,
         let open = unsafe vfs.pointee.xOpen
       else { return SQLITE_CANTOPEN }
       let code = unsafe open(vfs, name, file, flags, flagsOpened)
-      if code == SQLITE_OK, flags & SQLITE_OPEN_EXCLUSIVE != 0,
-        path.hasSuffix(VFSByFileName.actedOnOnceMade), let act = VFSByFileName.takeAct(for: path)
-      {
-        let acted = act()
-        guard acted == SQLITE_OK else { return acted }
-      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.onFAT), let file = unsafe file,
         let methods = unsafe file.pointee.pMethods
       {

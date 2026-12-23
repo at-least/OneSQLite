@@ -728,7 +728,7 @@ final class ReadLimit: Sendable {
       // of the file first, both answers could be right and the refusal wrong
       guard try FileLayer.holdsSomething(at: log),
         log.found.map({ $0.st_mode & S_IFMT == S_IFREG }) == true,
-        try FileLayer.isMissingOrEmpty(at: resolved)
+        try !FileLayer.holdsSomething(at: resolved)
       else { return }
     } catch {
       throw .cannotOpen(
@@ -741,41 +741,21 @@ final class ReadLimit: Sendable {
     throw .logWithoutDatabase(path: path, log: log.text)
   }
 
-  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there.
+  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
+  /// permissions SQLite gives a file it makes.
+  ///
+  /// The close can cost another connection of this process its locks, where it opened the new file in the microseconds since
+  /// the open here: a process gives up every lock it holds on a file as it closes any descriptor of it
+  /// (https://sqlite.org/howtocorrupt.html, 2.2), and another process may then write beside that connection. SQLite's own
+  /// layer would keep them, but gives no reason of the system's where it cannot make the file.
   private static func makeFile(at path: String, busyTimeout: Duration) throws(SQLiteError) {
-    var found = stat()
-    // before SQLite's layer is asked, which opens for reading what it cannot make: at a pipe it would wait for a writer, and
-    // of a link to nothing, or of a file this process may not read, it would give the reason that this second try failed
-    if unsafe lstat(path, &found) == 0 { throw .fileExists(path: path) }
-    let isMade: Bool
-    do throws(FileLayer.Refusal) {
-      isMade = try FileLayer.makeFile(at: path)
-    } catch {
-      throw Self.refusedToMake(path, errno: error.errno, busyTimeout: busyTimeout)
+    let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
+    let reason = errno
+    guard made >= 0 else {
+      if reason == EEXIST { throw .fileExists(path: path) }
+      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
     }
-    // another process made it since
-    guard isMade else { throw .fileExists(path: path) }
-  }
-
-  /// `reason`: of SQLite's second try, for reading, which finds no file also where the first could not make one. The folder
-  /// then tells why, or that it is not the reason.
-  private static func refusedToMake(_ path: String, errno reason: Int32, busyTimeout: Duration)
-    -> SQLiteError
-  {
-    guard reason == ENOENT else {
-      return Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
-    }
-    let folder = path.lastIndex(of: "/").map { String(path[...$0]) } ?? "."
-    guard unsafe access(folder, W_OK | X_OK) == 0 else {
-      return Self.refusedBySystem(path, errno: errno, busyTimeout: busyTimeout)
-    }
-    return .cannotOpen(
-      path: path,
-      SQLiteFailure(
-        code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
-        message:
-          "the file could not be made, though its folder is there and may be written to: look at the free space of the disk, at how many more files it and this user's quota take, and whether its file system takes such a name",
-        sql: "", step: .open, busyTimeout: busyTimeout))
+    _ = Foundation.close(made)
   }
 
   private static func refusedBySystem(_ path: String, errno reason: Int32, busyTimeout: Duration)
@@ -828,8 +808,8 @@ final class ReadLimit: Sendable {
     let reason = errno
     let isEmpty =
       found.st_size == 1
-      ? try firstBytes(1) == [FileLayer.byteOfAnEmptyFile] : found.st_size == 0
-    // the file was there as `refuseLogWithoutDatabase` looked, and was deleted or emptied since
+      ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
+    // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked
     if isEmpty, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
       throw .logWithoutDatabase(
         path: path,
@@ -868,6 +848,10 @@ final class ReadLimit: Sendable {
 
   /// https://sqlite.org/fileformat.html, 1.3.1: the same in every database, whatever is written to it later.
   private static let startOfADatabase = Array("SQLite format 3\0".utf8)
+
+  /// On a FAT or exFAT volume on an Apple system SQLite writes this byte into an empty file as it opens it (`findInodeInfo`),
+  /// and on every system it takes a file of one byte for an empty one (`unixFileSize`).
+  private static let byteOfAnEmptyFile = UInt8(ascii: "S")
 
   /// Read through the file SQLite has open: a descriptor of the package's own would, as it closes, take from every other
   /// connection of this process its locks on the file (https://sqlite.org/howtocorrupt.html, 2.2). A file with fewer has

@@ -8,7 +8,8 @@ enum Lost: String, CaseIterable, CustomTestStringConvertible {
   case missing = "a missing file"
   case empty = "an empty file"
   /// SQLite writes that byte as it opens the file, and takes it for none.
-  case emptyOnFAT = "a file with the one byte of an empty one on a FAT volume of a Mac"
+  case emptyOnFAT =
+    "a file with the one byte of an empty one on a FAT or exFAT volume on an Apple system"
   var testDescription: String { rawValue }
 
   func leave(at path: String) throws {
@@ -36,6 +37,10 @@ enum HoldingNothing: String, CaseIterable, CustomTestStringConvertible {
 }
 
 private let everyKind = [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing]
+/// All but a file of one byte that must be new: it is a file that is there.
+private let refusedForTheLog = everyKind.flatMap { file in
+  Lost.allCases.map { (file, $0) }.filter { $0 != (.mustBeNew, .emptyOnFAT) }
+}
 
 /// The log may hold the last writes of a database whose file was lost, and SQLite deletes it as it makes a database there.
 @Suite struct LogWithoutDatabaseTests {
@@ -84,7 +89,7 @@ private let everyKind = [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing]
     return rows
   }
 
-  @Test(arguments: everyKind, Lost.allCases)
+  @Test(arguments: refusedForTheLog)
   func everyOpenIsRefusedWithTheLogsPathAndLeavesEveryFileAsItWas(_ file: SQLiteFile, _ lost: Lost)
     async throws
   {
@@ -129,7 +134,22 @@ private let everyKind = [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing]
     }
   }
 
-  @Test(arguments: everyKind, Lost.allCases)
+  @Test(arguments: [false, true])
+  func aFileOfTheOneByteIsThereWhereAFileMustBeNewAndNothingChanges(_ besideALog: Bool) async throws
+  {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      try Lost.emptyOnFAT.leave(at: path)
+      if besideALog { try Data("a log".utf8).write(to: URL(filePath: path + "-wal")) }
+      let before = try filesBeside(path)
+      #expect(throws: SQLiteError.fileExists(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      #expect(try filesBeside(path) == before)
+    }
+  }
+
+  @Test(arguments: refusedForTheLog)
   func withTheLogMovedAwayTheOpenDoesWhatItDoesWhereNoneWas(_ file: SQLiteFile, _ lost: Lost)
     async throws
   {
