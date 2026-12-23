@@ -71,8 +71,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   disk, leaves it.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
-  one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none, by OR IGNORE, ON
-  CONFLICT DO NOTHING or INSERT … SELECT, is run with `value` and a RETURNING of the id, `let id: Int64? = try
+  one row its INSERT made, read with a RETURNING of the rowid it adds, or of the row updated where its ON CONFLICT … DO
+  UPDATE updated one in place of the insert; an INSERT that may insert none, by OR IGNORE, ON CONFLICT DO NOTHING or
+  INSERT … SELECT, is run with `value` and a RETURNING of the id, `let id: Int64? = try
   tx.value("INSERT … ON CONFLICT DO NOTHING RETURNING \"id\"")`, which gives nil where no row was inserted), and
   everything a read has.
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and

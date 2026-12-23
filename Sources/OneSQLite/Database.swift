@@ -404,7 +404,9 @@ public final class SQLiteWriteTx: SQLiteReadTx, ~Sendable {
     }
   }
 
-  /// The id of the one row inserted, read with an added RETURNING of the rowid: the statement's own, never a trigger's.
+  /// The id of the one row inserted, read with an added RETURNING of the rowid: the statement's own, never a trigger's. Where an
+  /// `ON CONFLICT … DO UPDATE` updated a row in place of the insert, it is the id of the row updated, and nothing tells the two
+  /// apart. One whose own WHERE left the row as it was gives none: `SQLiteError.nothingInserted`.
   @discardableResult
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
     let pieces = try connection(for: sql.text).insertion(of: sql.text, pieces: sql.pieces)

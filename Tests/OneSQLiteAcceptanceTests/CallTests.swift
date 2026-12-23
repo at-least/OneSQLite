@@ -826,4 +826,24 @@ extension StatementTests {
       #expect(words.hasSuffix("or read tx.rows or tx.values"), "it says: \(words)")
     }
   }
+
+  /// SQLite's RETURNING gives the row that the statement left, inserted or updated: the caller of an upsert wants either's id.
+  @Test func insertGivesTheIdOfTheRowAnUpsertUpdatedAndRefusesOneThatLeftItAsItWas() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"named\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT UNIQUE, \"count\" INTEGER) STRICT"
+        )
+        func upsert(_ name: String) -> SQL {
+          "INSERT INTO \"named\" (\"name\", \"count\") VALUES (\(name), 1) ON CONFLICT (\"name\") DO UPDATE SET \"count\" = \"count\" + 1"
+        }
+        let ids = try ["a", "b", "a"].map { try tx.insert(upsert($0)) }
+        #expect(ids == [1, 2, 1])
+        #expect(try tx.values("SELECT \"count\" FROM \"named\" ORDER BY \"id\"") == [2, 1])
+        let unless: SQL = "\(sql: upsert("a")) WHERE \"count\" < 2"
+        #expect(throws: SQLiteError.nothingInserted(sql: unless.text)) { try tx.insert(unless) }
+      }
+    }
+  }
 }
