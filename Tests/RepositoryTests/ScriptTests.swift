@@ -5,7 +5,11 @@ import Testing
 // iOS has no Process to run a script.
 #if !os(iOS)
   /// Each runs the script itself with programs of its own in place of those that ask the network.
-  @Suite struct ScriptTests {
+  ///
+  /// One at a time, as Linux refuses to start a file that is open for writing ("Text file busy"): a child that another
+  /// test starts while a program is written here holds that file open from its fork to its exec. onegate.json runs this
+  /// suite alone, so no other suite starts a child meanwhile. No other suite writes a program that it starts.
+  @Suite(.serialized) struct ScriptTests {
     @Test(
       arguments: [
         ("update-sqlite.sh", ["3.54.0"], Int32(1)), ("update-sqlite.sh", ["--help"], 1),
