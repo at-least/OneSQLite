@@ -721,14 +721,20 @@ final class ReadLimit: Sendable {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
     let log = resolved + "-wal"
-    var found = stat()
-    // the log before the file: another program that makes the database now has page 1 in the file before its log has a byte.
-    // And the log again after it: another that closes the database now deletes the log, and may then delete the file. Asked
-    // once, on either side, each answer could be right and the refusal wrong
-    guard FileLayer.holdsSomething(at: log), !FileLayer.holdsSomething(at: resolved),
-      unsafe stat(log, &found) == 0, found.st_mode & S_IFMT == S_IFREG, found.st_size > 0
+    // another program may act between two of these. One that closes the database, which deletes the log, and then deletes the
+    // file still has its file at the first look. One that makes the database has page 1 in the file before its log has a
+    // byte, and one that puts the file back has it there: the last look finds either. Where the log alone is deleted after
+    // its look, the error names a log that is gone, and nothing is lost by it
+    guard !FileLayer.holdsSomething(at: resolved), unsafe Self.isFileWithBytes(log),
+      !FileLayer.holdsSomething(at: resolved)
     else { return }
     throw .logWithoutDatabase(path: path, log: log)
+  }
+
+  /// Whether a log that may hold writes is at `path`: a folder there is none, and a checkpoint may leave one of no bytes.
+  private static func isFileWithBytes(_ path: UnsafePointer<CChar>) -> Bool {
+    var found = stat()
+    return unsafe stat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_size > 0
   }
 
   /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
@@ -782,16 +788,14 @@ final class ReadLimit: Sendable {
 
   /// SQLite takes an empty file for a database with nothing in it. A page that the log
   /// (`-wal`) holds it reads there and never in the file, so beside such a log a file of another kind could open; and by the
-  /// journal (`-journal`) of a first start it cuts any file to no bytes. So both refusals are the package's own, each with
-  /// an error of its own: a caller may treat an empty file otherwise than a file of another kind. Both come before any
+  /// journal (`-journal`) of a first start it cuts any file to no bytes. So all three refusals are the package's own, each with
+  /// an error of its own: a caller may treat an empty file otherwise than a file of another kind. All come before any
   /// statement, but for the file of a first start cut short, which SQLite takes back to empty at the first one.
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the file is looked at: another process making the database now writes page 1 before its log has a byte. A
     // missing log counts as one of no bytes
-    var log = stat()
-    let logHasBytes =
-      unsafe stat(sqlite3_filename_wal(sqlite3_db_filename(handle, "main")), &log) == 0
-      && log.st_size > 0
+    let logHasBytes = unsafe Self.isFileWithBytes(
+      sqlite3_filename_wal(sqlite3_db_filename(handle, "main")))
     var found = stat()
     // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
     let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
@@ -801,7 +805,7 @@ final class ReadLimit: Sendable {
       ? try firstBytes(1) == [Self.byteOfAnEmptyFile] : found.st_size == 0
     // the file has that one byte, or was deleted or emptied since `refuseLogWithoutDatabase` looked, or a link leads to a
     // name that is not UTF-8, for which that look asked of another file: so this one asks by SQLite's own name
-    if isEmpty, logHasBytes, log.st_mode & S_IFMT == S_IFREG {
+    if isEmpty, logHasBytes {
       throw .logWithoutDatabase(
         path: path,
         log: unsafe String(cString: sqlite3_filename_wal(sqlite3_db_filename(handle, "main"))))

@@ -258,15 +258,15 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// Two programs start on a path where nothing is, and the other makes its database between this one's look at the log and
-  /// its look at the file. With the file looked at first, this one would find no file and then a log.
+  /// Two programs start on a path where nothing is, and the other makes its database between this one's first look at the
+  /// file and its look at the log. With the file not looked at again, this one would have found no file and then a log.
   @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew])
   func aDatabaseThatAnotherProgramMakesBetweenTheTwoLooksIsNotTakenForALostOne(_ file: SQLiteFile)
     async throws
   {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLook).path
+      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLookAtTheFile).path
       let other = Mutex<Handover<Connection>?>(nil)
       defer { other.withLock { $0 }?.take()?.close() }
       VFSByFileName.once(in: folder) {
@@ -300,15 +300,39 @@ struct WrongFileCase: CustomTestStringConvertible {
     }
   }
 
-  /// Another program closes the database between this one's look at the log and its look at the file, which deletes the log,
-  /// and then deletes the file. With the log not asked again, this one would name a log that is not there.
+  /// The file is put back as this one has found none and is about to look at the log: a sound database, which is opened.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func aFilePutBackBetweenTheLooksIsOpenedWithItsLog(_ file: SQLiteFile) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let (lost, bytes) = try await lostBesideAFirstStartsJournal(folder)
+      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLookAtTheFile).path
+      try FileManager.default.moveItem(atPath: lost + "-wal", toPath: path + "-wal")
+      let putBack = Mutex(false)
+      VFSByFileName.once(in: folder) {
+        #expect(throws: Never.self) { try bytes.write(to: URL(filePath: path)) }
+        putBack.withLock { $0 = true }
+        return SQLITE_OK
+      }
+      let db = try SQLiteDatabase(path: path, file: file)
+      let rows: [Int64] = try await db.read { tx in
+        try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(rows == [1, 2])
+      #expect(putBack.withLock { $0 }, "the file was put back after the first look at it")
+      await db.close()
+    }
+  }
+
+  /// Another program closes the database, which deletes the log, and then deletes the file, right before this one's first
+  /// look at the file. With the log looked at before the file, this one would name a log that is not there.
   @Test(arguments: [SQLiteFile.mustExist, .mustBeNew, .madeIfMissing])
   func aDatabaseThatAnotherProgramClosesAndDeletesBetweenTheLooksHasNoLogToRefuseFor(
     _ file: SQLiteFile
   ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = folder.appending(path: VFSByFileName.actedOnAfterTheFirstLook).path
+      let path = folder.appending(path: VFSByFileName.actedOnBeforeTheFirstLookAtTheFile).path
       let making = try Connection(writing: path, file: .mustBeNew, busyTimeout: .seconds(1))
       try making.control("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", during: .statement)
       try #require((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
@@ -333,7 +357,7 @@ struct WrongFileCase: CustomTestStringConvertible {
         await db.close()
       }
       try #require(
-        other.withLock { $0 }?.take() == nil, "the other program closed it after the first look")
+        other.withLock { $0 }?.take() == nil, "the other program closed it before the first look")
     }
   }
 

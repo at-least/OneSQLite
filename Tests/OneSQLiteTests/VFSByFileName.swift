@@ -67,9 +67,10 @@ enum VFSByFileName {
     acts.withLock { $0[folder.lastPathComponent] = act }
   }
 
-  /// On an open by this name in a folder given to `once(in:_:)`, what was given there is run once: right after SQLite's layer
-  /// was asked for the first time whether the file is there, or whether its log is, whichever the open asks first.
-  static let actedOnAfterTheFirstLook = "acted-on-after-the-first-look.db"
+  /// On an open by one of these two names in a folder given to `once(in:_:)`, what was given there is run once: right before
+  /// SQLite's layer is asked for the first time whether the file is there, or right after. A question for its log is none.
+  static let actedOnBeforeTheFirstLookAtTheFile = "acted-on-before-the-first-look-at-the-file.db"
+  static let actedOnAfterTheFirstLookAtTheFile = "acted-on-after-the-first-look-at-the-file.db"
 
   fileprivate static func takeAct(for path: String) -> Act? {
     acts.withLock { $0.removeValue(forKey: folderName(path)) }
@@ -203,15 +204,16 @@ enum VFSByFileName {
       guard let vfs = unsafe posix, let ask = unsafe vfs.pointee.xAccess else {
         return SQLITE_IOERR
       }
-      let code = unsafe ask(vfs, name, question, answer)
       let path = unsafe name.map { unsafe String(cString: $0) } ?? ""
-      let looked = VFSByFileName.actedOnAfterTheFirstLook
-      guard question == SQLITE_ACCESS_EXISTS,
-        path.hasSuffix(looked) || path.hasSuffix(looked + "-wal"),
-        let act = VFSByFileName.takeAct(for: path)
-      else { return code }
-      let acted = act()
-      return acted == SQLITE_OK ? code : acted
+      func act(on acted: String) -> Int32 {
+        guard question == SQLITE_ACCESS_EXISTS, path.hasSuffix(acted) else { return SQLITE_OK }
+        return VFSByFileName.takeAct(for: path)?() ?? SQLITE_OK
+      }
+      let before = act(on: VFSByFileName.actedOnBeforeTheFirstLookAtTheFile)
+      guard before == SQLITE_OK else { return before }
+      let code = unsafe ask(vfs, name, question, answer)
+      let after = act(on: VFSByFileName.actedOnAfterTheFirstLookAtTheFile)
+      return after == SQLITE_OK ? code : after
     }
     return unsafe sqlite3_vfs_register(byName, 1) == SQLITE_OK
   }()
