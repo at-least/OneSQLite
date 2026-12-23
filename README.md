@@ -176,7 +176,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted or replaced
   value's bytes overwritten with zeros (`secure_delete`, a full-text index apart; "Remove a text from the file
   and its log" below says when no file holds them any more). A body cannot change them; it sets only
-  `PRAGMA user_version`.
+  `PRAGMA user_version`. On Apple's systems a sync is weaker. SQLite calls `fsync` there, after which the drive may still
+  keep the data in its own cache, as Apple's manual page fsync(2) says. It has the drive write the cache out
+  (`F_FULLFSYNC`) only where `PRAGMA fullfsync` is on, which the package does not set. So on a Mac or an iPhone a commit
+  that returned outlasts the end of the program, also a crash of it, but can be gone after a power cut or a crash of the
+  system.
 - A lock another connection holds is waited for, and then the call throws `SQLiteError.busy`, whose words say how long it
   waited; an open that met one throws `cannotOpen`, whose words say the same. The wait is one for every call and is set at
   the open, `SQLiteDatabase(path:file:busyTimeout:)`: a test of what a program does with `busy` opens its file with a short
