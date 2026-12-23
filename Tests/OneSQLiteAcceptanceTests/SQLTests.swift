@@ -374,6 +374,23 @@ extension SQLTests {
     }
   }
 
+  /// The usual order of a search: the row that is the text itself, in letters of either case, before the others.
+  @Test func anOrderByTheExactMatchFirstWithACollationHasTheMatchBeforeTheRest() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sorted: [String] = try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"names\" (\"name\" TEXT NOT NULL, \"rank\" INTEGER NOT NULL) STRICT")
+        try tx.execute(
+          "INSERT INTO \"names\" (\"name\", \"rank\") VALUES ('Annabel', 1), ('Ann', 1), ('Bo', 0)")
+        return try tx.values(
+          "SELECT \"name\" FROM \"names\" ORDER BY \"rank\", \("ann") COLLATE NOCASE = \"name\" DESC"
+        )
+      }
+      #expect(sorted == ["Bo", "Ann", "Annabel"])
+    }
+  }
+
   /// SQLite takes the first element: the DELETE would take one row of the two, and one of an empty list none.
   @Test func aListAfterAnEqualsSignIsRefusedBeforeARowIsReadOrWritten() async throws {
     try await withScratch { folder in

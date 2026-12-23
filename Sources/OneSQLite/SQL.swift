@@ -61,8 +61,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
         guard whole.lowerBound > 0, isOrdering[isOrdering.count - 1 - (i - whole.lowerBound)]
         else { continue }
         let before = tokens[whole.lowerBound - 1]
-        let after = whole.upperBound + 1 < tokens.count ? tokens[whole.upperBound + 1] : nil
-        if before.isWord("BY") || before == .mark(UInt8(ascii: ",")), endsATerm(after) {
+        if before.isWord("BY") || before == .mark(UInt8(ascii: ",")),
+          aTermEnds(after: whole.upperBound, in: tokens)
+        {
           return number
         }
       case .quoted, .mark: break
@@ -71,12 +72,16 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return nil
   }
 
-  /// Whether a term of an ordering ends before the token; nil is the end of the statement.
-  private static func endsATerm(_ token: Token?) -> Bool {
-    guard let token else { return true }
+  /// Whether a term of an ordering ends with the token at `last`, or with each COLLATE and its name that follow it.
+  private static func aTermEnds(after last: Int, in tokens: [Token]) -> Bool {
+    var next = last + 1
+    // an operator that stands after its operand, and the expression can go on: `… COLLATE NOCASE = "name"`
+    while next < tokens.count, tokens[next].isWord("COLLATE") { next += 2 }
+    guard next < tokens.count else { return true }
+    let token = tokens[next]
     return [UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains { token == .mark($0) }
       || token.isWord(among: [
-        "ASC", "DESC", "COLLATE", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
+        "ASC", "DESC", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
         "GROUPS", "UNION", "EXCEPT", "INTERSECT", "ON", "RETURNING",
       ])
   }
