@@ -40,9 +40,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   static let listOpening = "SELECT \"value\" FROM json_each("
 
   /// The first value that is a whole term of an ORDER BY, a GROUP BY or a PARTITION BY, in parentheses too.
-  static func orderingValueNumber(in pieces: [String]) -> Int? {
-    guard pieces.count > 1 else { return nil }
-    let tokens = tokens(of: pieces)
+  static func orderingValueNumber<Tokens: RandomAccessCollection<Token>>(in tokens: Tokens) -> Int?
+  where Tokens.Index == Int {
     // whether a comma stands between two terms of an ordering: outside of all parentheses, and in each that is open
     var isOrdering = [false]
     for (i, token) in tokens.enumerated() {
@@ -73,7 +72,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   }
 
   /// Whether a term of an ordering ends with the token at `last`, or with each COLLATE and its name that follow it.
-  private static func aTermEnds(after last: Int, in tokens: [Token]) -> Bool {
+  private static func aTermEnds<Tokens: RandomAccessCollection<Token>>(
+    after last: Int, in tokens: Tokens
+  ) -> Bool where Tokens.Index == Int {
     var next = last + 1
     // an operator that stands after its operand, and the expression can go on: `… COLLATE NOCASE = "name"`
     while next < tokens.count, tokens[next].isWord("COLLATE") { next += 2 }
@@ -87,9 +88,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   }
 
   /// `inner` with each pair of parentheses that holds it and nothing else.
-  private static func inParentheses(_ inner: ClosedRange<Int>, of tokens: [Token])
-    -> ClosedRange<Int>
-  {
+  private static func inParentheses<Tokens: RandomAccessCollection<Token>>(
+    _ inner: ClosedRange<Int>, of tokens: Tokens
+  ) -> ClosedRange<Int> where Tokens.Index == Int {
     var whole = inner
     while whole.lowerBound > 0, tokens[whole.lowerBound - 1] == .mark(UInt8(ascii: "(")),
       whole.upperBound + 1 < tokens.count,
@@ -102,11 +103,12 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
 
   /// The first value that is a list in parentheses right after a comparison, or after the `=` of a SET. SQLite takes the
   /// `SELECT` that a list is written as for one value there, that of its first row.
-  static func numberOfAListTakenForOneValue(in pieces: [String]) -> Int? {
-    guard pieces.count > 1 else { return nil }
-    let tokens = tokens(of: pieces)
+  static func numberOfAListTakenForOneValue<Tokens: RandomAccessCollection<Token>>(
+    in tokens: Tokens
+  ) -> Int? where Tokens.Index == Int {
     for (i, token) in tokens.enumerated() {
-      guard case .value(let number) = token, tokens[..<i].hasSuffix(openingOfAList),
+      guard case .value(let number) = token,
+        tokens[..<i].suffix(openingOfAList.count).elementsEqual(openingOfAList),
         i + 1 < tokens.count, tokens[i + 1] == .mark(UInt8(ascii: ")"))
       else { continue }
       let list = i - openingOfAList.count...i + 1
@@ -118,7 +120,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   }
   private static let openingOfAList = tokens(of: [listOpening])
 
-  private static func endsInAComparison(_ tokens: ArraySlice<Token>) -> Bool {
+  private static func endsInAComparison(_ tokens: some BidirectionalCollection<Token>) -> Bool {
     let before = tokens.dropLast().last
     switch tokens.last {
     case .mark(UInt8(ascii: "=")): return true
@@ -393,10 +395,6 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       appendInterpolation(literal: Int64(literal))
     }
   }
-}
-
-extension ArraySlice where Element: Equatable {
-  fileprivate func hasSuffix(_ end: [Element]) -> Bool { suffix(end.count).elementsEqual(end) }
 }
 
 /// Each quote doubled by the scalar, as SQLite reads it: to Swift one with a combining mark after it is another Character.

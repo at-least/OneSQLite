@@ -164,14 +164,16 @@ import Testing
     ["SELECT by FROM \"t\" ORDER BY by, ", ""],
   ])
   func aValueThatIsAWholeTermOfAnOrderingIsNamed(_ pieces: [String]) {
-    let got = SQL.orderingValueNumber(in: pieces)
+    let got = SQL.orderingValueNumber(in: SQL.tokens(of: pieces))
     #expect(
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
 
   @Test func ofSeveralValuesTheFirstThatOrdersNothingIsNamedByItsNumberAmongThemAll() {
     let got = SQL.orderingValueNumber(
-      in: ["SELECT \"x\" FROM \"t\" WHERE \"x\" > ", " GROUP BY ", ", \"x\" ORDER BY ", " DESC"])
+      in: SQL.tokens(of: [
+        "SELECT \"x\" FROM \"t\" WHERE \"x\" > ", " GROUP BY ", ", \"x\" ORDER BY ", " DESC",
+      ]))
     #expect(
       got == 2,
       "of three values, the second after GROUP BY and the third after ORDER BY, the one named is \(String(describing: got)), want 2"
@@ -221,7 +223,7 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " /*/ , */ = \"x\""],
   ])
   func aValueThatOrdersSomethingOrStandsElsewhereIsNotNamed(_ pieces: [String]) {
-    let got = SQL.orderingValueNumber(in: pieces)
+    let got = SQL.orderingValueNumber(in: SQL.tokens(of: pieces))
     #expect(
       got == nil,
       "the value that orders nothing in \(pieces) is \(String(describing: got)), want none")
@@ -250,7 +252,7 @@ import Testing
   func aValueThatIsAWholeTermOfAnOrderingIsNamedBesideACommentOrInParentheses(
     _ pieces: [String]
   ) {
-    let got = SQL.orderingValueNumber(in: pieces)
+    let got = SQL.orderingValueNumber(in: SQL.tokens(of: pieces))
     #expect(
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
@@ -305,7 +307,7 @@ import Testing
       "DELETE FROM \"t\" WHERE \"x\" = (\([String]()))", "UPDATE \"t\" SET \"x\" = (\(ids))",
     ] as [SQL])
   func aListThatSQLiteWouldTakeForOneValueIsNamed(_ sql: SQL) {
-    let got = SQL.numberOfAListTakenForOneValue(in: sql.pieces)
+    let got = SQL.numberOfAListTakenForOneValue(in: SQL.tokens(of: sql.pieces))
     #expect(got == 1, "the list in \(sql.text) taken for one value")
   }
 
@@ -327,8 +329,64 @@ import Testing
       "SELECT '[1]' ->> (\(ids))",
     ] as [SQL])
   func aListThatIsTakenWholeOrStandsElsewhereIsNotNamed(_ sql: SQL) {
-    let got = SQL.numberOfAListTakenForOneValue(in: sql.pieces)
+    let got = SQL.numberOfAListTakenForOneValue(in: SQL.tokens(of: sql.pieces))
     #expect(got == nil, "the list in \(sql.text) taken for one value")
+  }
+
+  /// The tokens of a statement, and how many times one was read.
+  private struct CountedTokens: RandomAccessCollection {
+    final class Reads { var count = 0 }
+    let tokens: [SQL.Token]
+    let reads = Reads()
+    var startIndex: Int { tokens.startIndex }
+    var endIndex: Int { tokens.endIndex }
+    subscript(position: Int) -> SQL.Token {
+      reads.count += 1
+      return tokens[position]
+    }
+  }
+
+  private static let manyValues: [(what: String, makes: @Sendable (Int) -> [String])] = [
+    (
+      "the rows of an INSERT",
+      { n in ["INSERT INTO \"t\" (\"x\") VALUES ("] + Array(repeating: "), (", count: n - 1) + [")"]
+      }
+    ),
+    (
+      "the terms of an ORDER BY",
+      { n in ["SELECT 1 ORDER BY 1 + "] + Array(repeating: ", 1 + ", count: n - 1) + [""] }
+    ),
+    (
+      "lists",
+      { n in
+        ["SELECT 1 IN (\(SQL.listOpening)"]
+          + Array(repeating: ")), 1 IN (\(SQL.listOpening)", count: n - 1) + ["))"]
+      }
+    ),
+    (
+      "values in parentheses in parentheses",
+      { n in [String(repeating: "(", count: n)] + Array(repeating: ") + ", count: n - 1) + [")"] }
+    ),
+  ]
+
+  /// Counted, as a time is another on each machine. A look from each value at all that stands before it would take four times
+  /// as many reads for twice the values.
+  @Test(arguments: manyValues.indices)
+  func theTokensReadForTheTwoRefusalsGrowAsTheValuesDo(_ n: Int) {
+    let (what, makes) = Self.manyValues[n]
+    let reads = [1000, 2000, 3000].map { count in
+      let pieces = makes(count)
+      #expect(pieces.count == count + 1)
+      let tokens = CountedTokens(tokens: SQL.tokens(of: pieces))
+      #expect(SQL.orderingValueNumber(in: tokens) == nil, "\(what)")
+      #expect(SQL.numberOfAListTakenForOneValue(in: tokens) == nil, "\(what)")
+      return tokens.reads.count
+    }
+    #expect(reads[0] >= 2000, "\(what)")
+    #expect(
+      reads[2] - reads[1] == reads[1] - reads[0],
+      "\(what): with 1000, 2000 and 3000 values the tokens were read \(reads) times, want as many more each time"
+    )
   }
 
   @Test(arguments: [

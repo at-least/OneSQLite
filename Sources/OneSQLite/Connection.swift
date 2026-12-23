@@ -1096,11 +1096,14 @@ final class ReadLimit: Sendable {
       }
       try checkParameters(of: made, sql: sql, valueCount: pieces.count - 1)
       // after the parameters: a value inside quotes or a comment is told that
-      if let valueNumber = SQL.orderingValueNumber(in: pieces) {
-        throw .valueOrdersNothing(sql: sql, valueNumber: valueNumber)
-      }
-      if let valueNumber = SQL.numberOfAListTakenForOneValue(in: pieces) {
-        throw .listTakenForOneValue(sql: sql, valueNumber: valueNumber)
+      if pieces.count > 1 {
+        let tokens = SQL.tokens(of: pieces)
+        if let valueNumber = SQL.orderingValueNumber(in: tokens) {
+          throw .valueOrdersNothing(sql: sql, valueNumber: valueNumber)
+        }
+        if let valueNumber = SQL.numberOfAListTakenForOneValue(in: tokens) {
+          throw .listTakenForOneValue(sql: sql, valueNumber: valueNumber)
+        }
       }
     } catch {
       unsafe made.finalize()
