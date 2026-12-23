@@ -35,20 +35,51 @@ private let notADatabase =
     }
   }
 
-  /// Something may be there, so "no file is there, make one" would be untrue. A link to itself, as the superuser too is
-  /// refused it.
-  @Test func aPathTheSystemCannotFollowIsToldTheSystemsReasonWhereADatabaseMustExist() async throws
+  /// The system finds no file by any of these, but where the superuser asks it of the folder that nobody may look into.
+  @Test(arguments: [
+    "test.db/", "link.db/", "missing/../test.db", "a-file/../test.db", "closed/../test.db",
+  ])
+  func aDatabaseThatSQLiteFindsByAPathTheSystemDoesNotFollowIsOpenedWithItsRows(_ name: String)
+    async throws
   {
     try await withScratch { folder in
-      let path = folder.appending(path: "loop.db").path
-      try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: path)
+      let made = try await freshDatabase(folder)
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      await made.close()
+      let fileManager = FileManager.default
+      try fileManager.createSymbolicLink(
+        atPath: folder.appending(path: "link.db").path, withDestinationPath: "test.db")
+      try Data("no folder".utf8).write(to: folder.appending(path: "a-file"))
+      let closed = folder.appending(path: "closed").path
+      try fileManager.createDirectory(
+        atPath: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+      // withScratch cannot delete it closed
+      defer {
+        #expect(throws: Never.self) {
+          try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed)
+        }
+      }
+      let db = try SQLiteDatabase(path: folder.path + "/" + name, file: .mustExist)
+      #expect(try await rowCountOfT(in: db) == 1)
+      await db.close()
+    }
+  }
+
+  /// Something may be there, so "no file is there, make one" would be untrue. A link to itself, as the superuser too is
+  /// refused it. Behind a file the system says so of the file, which is not why SQLite cannot open the link.
+  @Test(arguments: ["loop.db", "a-file/../loop.db"])
+  func aLinkToItselfIsNotToldAsNoFileWhereADatabaseMustExist(_ name: String) async throws {
+    try await withScratch { folder in
+      let link = folder.appending(path: "loop.db").path
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: link)
+      try Data("no folder".utf8).write(to: folder.appending(path: "a-file"))
+      let path = folder.path + "/" + name
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
-      let reason = unsafe String(cString: strerror(ELOOP))
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): \(reason); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
     }
   }
@@ -176,6 +207,19 @@ private let notADatabase =
     }
   }
 
+  /// SQLite finds the file by this path and the system does not: taken for a missing one, it would be written over.
+  @Test func aFileOfAnotherKindIsKeptAsItIsWhereItsPathEndsInASlash() async throws {
+    try await withScratch { folder in
+      let file = folder.appending(path: "other.txt")
+      try Data("!".utf8).write(to: file)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: file.path + "/", file: .madeIfMissing)
+      }
+      #expect(refused?.description == "cannot open `\(file.path)/`: \(notADatabase)")
+      #expect(try Data(contentsOf: file) == Data("!".utf8))
+    }
+  }
+
   /// By an error of its own: a caller tells a file that a program made and wrote nothing into from a file of another kind.
   @Test func anEmptyFileIsRefusedByItsOwnErrorWhereADatabaseMustExistAndStaysEmpty() async throws {
     try await withScratch { folder in
@@ -194,7 +238,10 @@ private let notADatabase =
   }
 
   /// The file of a database may have been emptied by accident, and its log then holds what is left of it.
-  @Test func anEmptyFileIsRefusedWithTheLogAndTheJournalBesideItKeptAsTheyAre() async throws {
+  @Test(arguments: ["emptied.db", "emptied.db/"])
+  func anEmptyFileIsRefusedWithTheLogAndTheJournalBesideItKeptAsTheyAre(_ name: String)
+    async throws
+  {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let path = folder.appending(path: "emptied.db").path
@@ -206,8 +253,9 @@ private let notADatabase =
       #expect(log.count > 0)
       let journal = Data("a journal".utf8)
       try journal.write(to: URL(filePath: path + "-journal"))
-      #expect(throws: SQLiteError.emptyFile(path: path)) {
-        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      let given = folder.path + "/" + name
+      #expect(throws: SQLiteError.emptyFile(path: given)) {
+        _ = try SQLiteDatabase(path: given, file: .mustExist)
       }
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)

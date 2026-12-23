@@ -676,8 +676,13 @@ final class ReadLimit: Sendable {
     throws(SQLiteError)
   {
     try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
-    // before SQLite opens it: a pipe fails there as a disk does, and a device opens as an empty file
-    if file == .mustExist { _ = try Self.existingFile(at: path, busyTimeout: busyTimeout) }
+    // before SQLite opens it: a pipe fails there as a disk does, and a device opens as an empty file. Where the system finds
+    // nothing by the path, SQLite may still open a database by it: it drops a `/` at the end, and takes a `..` off by the
+    // text, behind a missing folder or a file too
+    var found = stat()
+    if file == .mustExist, unsafe stat(path, &found) == 0 {
+      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
+    }
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -728,18 +733,12 @@ final class ReadLimit: Sendable {
         busyTimeout: busyTimeout))
   }
 
-  /// What the system says of the file at `path`, for an open as `.mustExist`. Throws where a database can not be there:
-  /// nothing is, an empty file, or what is no file on disk.
-  private static func existingFile(at path: String, busyTimeout: Duration) throws(SQLiteError)
-    -> stat
+  private static func isOfNoFile(_ errno: Int32) -> Bool { errno == ENOENT || errno == ENOTDIR }
+
+  /// `found`: what the system says of the file at `path`.
+  private static func refuseWhatIsNoFile(_ found: stat, at path: String, busyTimeout: Duration)
+    throws(SQLiteError)
   {
-    var found = stat()
-    let answer = unsafe stat(path, &found)
-    let reason = errno
-    guard answer == 0 else {
-      if [ENOENT, ENOTDIR].contains(reason) { throw .noFile(path: path) }
-      throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyTimeout)
-    }
     let kind = found.st_mode & S_IFMT
     guard kind == S_IFREG else {
       let there =
@@ -753,8 +752,6 @@ final class ReadLimit: Sendable {
         path, saying: "\(there) is there, which holds no database: give the path of a file on disk",
         busyTimeout: busyTimeout)
     }
-    if found.st_size == 0 { throw .emptyFile(path: path) }
-    return found
   }
 
   /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one. So both
@@ -763,13 +760,18 @@ final class ReadLimit: Sendable {
   private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the pages are counted: another process making the database now has written none or its first whole
     var found = stat()
+    // by the path SQLite made of the caller's, by which the system may find nothing. Where it fails the size stays 0
+    let answer = unsafe stat(sqlite3_db_filename(handle, "main"), &found)
+    let reason = errno
     if file == .mustExist {
-      // again, as it may have been deleted or emptied since SQLite opened it, and before any statement: at its first, SQLite
-      // deletes the log (`-wal`) and the journal beside a file with no pages
-      found = try Self.existingFile(at: path, busyTimeout: busyWait.timeout)
-    } else {
-      // where it fails the size stays 0, as of a file that is not there
-      _ = unsafe stat(path, &found)
+      guard answer == 0 else {
+        // deleted since SQLite opened it, and the readers would find none
+        if Self.isOfNoFile(reason) { throw .noFile(path: path) }
+        throw Self.refusedBySystem(path, errno: reason, busyTimeout: busyWait.timeout)
+      }
+      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
+      // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
+      if found.st_size == 0 { throw .emptyFile(path: path) }
     }
     guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
     if found.st_size == 0 { return }
@@ -788,12 +790,15 @@ final class ReadLimit: Sendable {
     let flags =
       SQLITE_OPEN_READWRITE | (file == .madeIfMissing ? SQLITE_OPEN_CREATE : 0)
       | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE
+    // sqlite3_system_errno gives the last one set, by whichever call: where SQLite refuses a path itself, one from before
+    errno = 0
     let code = unsafe sqlite3_open_v2(path, &opened, flags, nil)
     guard code == SQLITE_OK, let opened = unsafe opened else {
       let message =
         unsafe opened.map { unsafe String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
       let isMissing =
-        unsafe file != .madeIfMissing && opened.map { unsafe sqlite3_system_errno($0) } == ENOENT
+        unsafe file != .madeIfMissing
+        && opened.map { unsafe Self.isOfNoFile(sqlite3_system_errno($0)) } == true
       unsafe sqlite3_close_v2(opened)
       if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(

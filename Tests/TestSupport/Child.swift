@@ -165,8 +165,11 @@ public final class Child: Sendable {
       readToItsEnd(into: printed)
       close(output)
       // the pid stays the program's until `status()`, so that the kill below can meet no other one
-      _ = withUnsafeTemporaryAllocation(of: siginfo_t.self, capacity: 1) {
-        unsafe waitid(P_PID, id_t(pid), $0.baseAddress, WEXITED | WNOWAIT)
+      withUnsafeTemporaryAllocation(of: siginfo_t.self, capacity: 1) {
+        // one that a signal cut short says nothing of the program
+        while unsafe waitid(P_PID, id_t(pid), $0.baseAddress, WEXITED | WNOWAIT) == -1,
+          errno == EINTR
+        {}
       }
       ended.signal()
     }.start()
