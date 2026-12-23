@@ -30,6 +30,11 @@
   lost rows. A change of a step is tried so before it lands, by somebody who has the README's words alone and takes them
   bullet by bullet.
 
+- What SQLite reads (a statement's text, a piece of one, a name) is compared, searched and used as a key by its bytes or its
+  Unicode scalars, never as a `String` or by `Character`: Swift takes two spellings of one accent as equal, and a quote or a
+  line feed as one Character with what joins it. `ExactText` is the key, and `FoldedName` a name without the case of ASCII.
+  SpellingTests and ParameterTests hold it where it went wrong once; a new place needs its own case there.
+
 ## Weighed, and not done
 
 Each with what would change it. None is raised again without that.
