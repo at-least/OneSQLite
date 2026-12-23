@@ -38,8 +38,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - To SwiftPM `https://github.com/at-least/one-sqlite.git`, which needs no key of GitHub's, and
   `git@github.com:at-least/one-sqlite.git` are one package, so each package of a build may give either address. The
   repository's former address, `at-least/OneSQLite`, is another package to SwiftPM, and a build that holds both is
-  refused with "multiple similar targets 'CSQLite', 'OneSQLite', 'OneSQLiteTesting'". To mend it, change the former
-  address to one of these two in every package of the build that still gives it.
+  refused. With 0.16.0 at the former address beside 0.17.0 at the new one SwiftPM says "multiple packages ('one-sqlite',
+  'onesqlite') declare targets with a conflicting name", and with 0.17.0 at both "multiple similar targets 'CSQLite',
+  'OneSQLite', 'OneSQLiteTesting' appear in package". To mend it, change the former address to one of these two in every
+  package of the build that still gives it.
 - SwiftPM checks the package out to `.build/checkouts/one-sqlite`, named by the address. A program that calls `swiftc` by
   itself on a file that imports a module built on OneSQLite gives it
   `-Xcc -fmodule-map-file=.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap`; without it `swiftc` says
