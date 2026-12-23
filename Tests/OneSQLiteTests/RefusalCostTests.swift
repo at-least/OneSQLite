@@ -17,7 +17,7 @@ import Testing
 
   /// Of a DELETE from `t0`, whose rows `referring` tables refer to with an action, each with a second key to `t1`,
   /// from which a trigger deletes rows too where there is one, and a third to itself. That one is named, as the first's
-  /// SET NULL updates its table.
+  /// SET NULL updates its table, after the key of `last`, which refers to the table that the DELETE itself writes.
   private func cost(ofARefusalAmong referring: Int, withTrigger: Bool = false) async throws -> Cost
   {
     try await withScratch { folder in
@@ -50,7 +50,7 @@ import Testing
       let refused = try #require(throws: SQLiteError.self) { try run("DELETE FROM \"t0\"") }
       guard case .constraint(let failure) = refused else { throw refused }
       try #require(
-        failure.foreignKeys.map(\.table) == (0..<referring).map { "c\($0)" }.sorted() + ["last"])
+        failure.foreignKeys.map(\.table) == ["last"] + (0..<referring).map { "c\($0)" }.sorted())
       return Cost(
         runsOfOwnStatements: connection.ownRuns - runs, looksAtWrites: connection.looksAtWrites)
     }

@@ -75,10 +75,20 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// - where a table has an INTEGER PRIMARY KEY and a column named ROWID, in capitals, an UPDATE that sets that column,
   ///   or the rowid by its name oid or _rowid_, is taken to set both.
   ///
+  /// First stand the keys from or to the table that the statement itself writes, which for a DROP TABLE is the table
+  /// dropped; then the others, each from or to a table that only its triggers or the keys' actions write. Within each part
+  /// they stand by the names of the tables that refer. The first is not said to be the one that refused: any of them can be.
+  ///
   /// Empty for any other failure; for a commit refused for a key that is DEFERRABLE INITIALLY DEFERRED, whose words say
   /// how to see the rows; where the schema shows none that the statement can break; and where they could not be told. In
   /// the last two the error's words say so, with what to do or why.
-  public private(set) var foreignKeys: [SQLiteForeignKey] = []
+  ///
+  /// - Complexity: O(n) in the keys.
+  public var foreignKeys: [SQLiteForeignKey] {
+    foreignKeysOfTheStatementsTable + foreignKeysReached
+  }
+  private var foreignKeysOfTheStatementsTable: [SQLiteForeignKey] = []
+  private var foreignKeysReached: [SQLiteForeignKey] = []
   /// Why `foreignKeys` could not be told; nil where they were, or had not to be.
   private(set) var foreignKeysUnread: ForeignKeysUnread?
 
@@ -110,9 +120,12 @@ public struct SQLiteFailure: Hashable, Sendable {
     return told
   }
 
-  func naming(_ keys: [SQLiteForeignKey]) -> SQLiteFailure {
+  func naming(
+    ofTheStatementsTable: [SQLiteForeignKey], reached: [SQLiteForeignKey]
+  ) -> SQLiteFailure {
     var named = self
-    named.foreignKeys = keys
+    named.foreignKeysOfTheStatementsTable = ofTheStatementsTable
+    named.foreignKeysReached = reached
     return named
   }
 
@@ -423,12 +436,15 @@ extension SQLiteFailure {
     let keys = foreignKeys.map {
       "\(quoted($0.table)) (\(columns($0.columns))) to \(quoted($0.parent)) (\(columns($0.parentColumns)))"
     }
+    let order =
+      foreignKeysOfTheStatementsTable.isEmpty || foreignKeysReached.isEmpty
+      ? "" : ", first those from or to the table that the statement itself writes"
     return switch keys.count {
     case 0:
       ", by a foreign key that is not known, as the schema shows none that the statement can break (tx.rows(\"PRAGMA foreign_key_check\") shows the rows that refer to nothing already)"
     case 1: ", by the foreign key of \(keys[0]) (told from the schema, so it can be another)"
     default:
-      ", by one of these foreign keys, or another, as they are told from the schema: \(keys.joined(separator: "; "))"
+      ", by one of these foreign keys, or another, as they are told from the schema\(order): \(keys.joined(separator: "; "))"
     }
   }
 
@@ -472,7 +488,7 @@ enum ForeignKeysUnread: Hashable {
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
       .emptyFile, .fileExists, .cannotOpen:
       fatalError(
-        "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.foreignKeys(breakableBy:of:)"
+        "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.naming(foreignKeysBreakableBy:of:in:)"
       )
     }
   }

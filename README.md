@@ -103,12 +103,13 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file of another kind, found by the open unless it was overwritten since) and `isCorrupt` (damaged, found by the first
   statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`.
 - SQLite does not say which foreign key refused a statement. `SQLiteFailure.foreignKeys`, and the error's words, name
-  those that can have, often one. They are told from the schema: the one that refused can be missing, and one that cannot
-  be it for the rows there are may stand among them; the documentation of `foreignKeys` says of which kinds. Which row it
-  was is told by `writeWithoutForeignKeys`, which runs no key's action and so names the rows that one would have mended
-  too, and by `PRAGMA foreign_key_check`. That shows a row that referred to nothing before the statement at any time, and
-  one that the statement broke only where its key is `DEFERRABLE INITIALLY DEFERRED`, read at the end of the body: a row
-  refused at once is there no more.
+  those that can have, often one, and of several first those from or to the table that the statement itself writes. They
+  are told from the schema: the one that refused can be missing, and one that cannot be it for the rows there are may
+  stand among them; the documentation of `foreignKeys` says of which kinds. Which row it was is told by
+  `writeWithoutForeignKeys`, which runs no key's action and so names the rows that one would have mended too, and by
+  `PRAGMA foreign_key_check`. That shows a row that referred to nothing before the statement at any time, and one that
+  the statement broke only where its key is `DEFERRABLE INITIALLY DEFERRED`, read at the end of the body: a row refused
+  at once is there no more.
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`

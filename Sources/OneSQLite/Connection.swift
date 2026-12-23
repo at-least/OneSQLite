@@ -122,6 +122,12 @@ private struct Writes {
     return (tables[table] ?? [:]).filter { $0.key != .action }.map(\.value)
   }
 
+  /// By the statement itself, and not only by a trigger or a foreign key's action. A DROP TABLE writes to the table it drops.
+  func isWrittenByTheStatement(_ table: FoldedName) -> Bool {
+    looks.count += 1
+    return tables[table]?[.statement] != nil
+  }
+
   var tablesOfRowidsSet: [FoldedName] {
     tables.filter { $0.value.values.contains(where: \.setsRowid) }.map(\.key)
   }
@@ -1393,17 +1399,18 @@ final class ReadLimit: Sendable {
     unsafe parsed?.finalize()
     do throws(SQLiteError) {
       return .constraint(
-        cause.naming(try foreignKeys(breakableBy: Writes(report.writes), of: sql)))
+        try naming(foreignKeysBreakableBy: Writes(report.writes), of: sql, in: cause))
     } catch {
       // the caller is told why its statement was refused, and beside it that the keys could not be read
       return .constraint(cause.namingNoForeignKey(because: ForeignKeysUnread(readingSchema: error)))
     }
   }
 
-  /// In the order of their tables' names.
-  private func foreignKeys(breakableBy written: Writes, of statement: String)
-    throws(SQLiteError) -> [SQLiteForeignKey]
-  {
+  /// `cause` with the foreign keys that the statement can break: those from or to the table that it writes itself, and apart
+  /// from them the rest, each part in the order of the names of the tables that refer.
+  private func naming(
+    foreignKeysBreakableBy written: Writes, of statement: String, in cause: SQLiteFailure
+  ) throws(SQLiteError) -> SQLiteFailure {
     var written = written
     let schema = try schemaObjects(notingRowsReplacedBy: statement, in: &written)
     var read: [FoldedName: TableColumns] = [:]
@@ -1412,7 +1419,18 @@ final class ReadLimit: Sendable {
     }
     let keys = try declaredKeys(ofOrTo: written, in: schema, columnsKeptIn: &read)
     defer { looksAtWrites = written.looks.count }
-    return DeclaredKey.breakable(among: keys, by: written, in: schema).map(\.declared)
+    var ofItsTable: [SQLiteForeignKey] = []
+    var reached: [SQLiteForeignKey] = []
+    for key in DeclaredKey.breakable(among: keys, by: written, in: schema) {
+      if written.isWrittenByTheStatement(key.child.table)
+        || written.isWrittenByTheStatement(key.parent.table)
+      {
+        ofItsTable.append(key.declared)
+      } else {
+        reached.append(key.declared)
+      }
+    }
+    return cause.naming(ofTheStatementsTable: ofItsTable, reached: reached)
   }
 
   /// Of the last statement parsed, for a test: whether its first write is known, and how many writes are kept beside.

@@ -321,7 +321,7 @@ import Testing
       keys: [clubOfBadge, clubOfMember]),
     Refused(
       testDescription: "a DELETE: the key of a cascade's rows, and the one a SET DEFAULT writes",
-      statement: "DELETE FROM \"clubs\" WHERE \"id\" = 1", keys: [memberOfLoan, clubOfVisit]),
+      statement: "DELETE FROM \"clubs\" WHERE \"id\" = 1", keys: [clubOfVisit, memberOfLoan]),
     Refused(
       testDescription: "a key of two columns, whose parent's are not named",
       statement: "DELETE FROM \"seats\"", keys: [seatOfTicket]),
@@ -468,7 +468,7 @@ import Testing
     Refused(
       testDescription: "a REPLACE that has a key's SET NULL empty its column, which mends it",
       statement: "REPLACE INTO \"clubs\" (\"id\", \"name\") VALUES (5, 'chess')",
-      keys: [memberOfLoan, clubOfVisit]),
+      keys: [clubOfVisit, memberOfLoan]),
     Refused(
       testDescription: "a key whose SET NULL looks for what a trigger has set to another value",
       statement: "DELETE FROM \"towers\"",
@@ -514,12 +514,12 @@ import Testing
       testDescription:
         "a key whose CASCADE, started by another's alone, is overtaken as that one's parent changes twice",
       statement: "UPDATE \"roots\" SET \"v\" = 3 WHERE \"v\" = 1",
-      keys: ["leaves (v) to stems (v)", "stems (v) to roots (v)"]),
+      keys: ["stems (v) to roots (v)", "leaves (v) to stems (v)"]),
     Refused(
       testDescription:
         "a key whose rows move away by the CASCADE of another key of theirs, with no trigger",
       statement: "UPDATE \"tents\" SET \"v\" = 6",
-      keys: ["pegs (id, z) to pegs (tent, y)", "pegs (tent) to tents (v)"]),
+      keys: ["pegs (tent) to tents (v)", "pegs (id, z) to pegs (tent, y)"]),
     Refused(
       testDescription:
         "a key to a generated column, which holds a value once a SET NULL emptied what it is computed from",
@@ -545,7 +545,7 @@ import Testing
       testDescription:
         "a DROP TABLE whose rows' DELETE changes what a key refers to, as a trigger does too",
       statement: "DROP TABLE \"quays\"",
-      keys: ["ferries (pier) to piers (v)", "piers (v) to quays (id)"]),
+      keys: ["piers (v) to quays (id)", "ferries (pier) to piers (v)"]),
     Refused(
       testDescription:
         "a table's key to itself that was broken before, where an UPDATE sets another key's column",
@@ -674,11 +674,13 @@ import Testing
     try await withScratch { folder in
       let db = try await club(folder)
       let several = await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in try tx.execute("DELETE FROM \"clubs\" WHERE \"id\" = 1") }
+        try await db.write { tx in
+          try tx.execute("UPDATE \"clubs\" SET \"id\" = 3 WHERE \"id\" = 2")
+        }
       }
       #expect(
         several?.description
-          == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `DELETE FROM \"clubs\" WHERE \"id\" = 1`; a row would refer to a row that is not there, by one of these foreign keys, or another, as they are told from the schema: `loans` (`member`) to `members` (`id`); `visits` (`club`) to `clubs` (`id`): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+          == "SQLite refused by a constraint (1811): FOREIGN KEY constraint failed, for `UPDATE \"clubs\" SET \"id\" = 3 WHERE \"id\" = 2`; a row would refer to a row that is not there, by one of these foreign keys, or another, as they are told from the schema: `badges` (`club`) to `clubs` (`id`); `members` (`club`) to `Clubs` (`id`): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
       )
       let one = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute("DELETE FROM \"seats\"") }
@@ -707,7 +709,7 @@ import Testing
         try await db.write { tx in try tx.execute(removal) }
       }
       if case .constraint(let failure) = cascaded {
-        #expect(written(failure.foreignKeys) == [Self.memberOfLoan, Self.clubOfVisit])
+        #expect(written(failure.foreignKeys) == [Self.clubOfVisit, Self.memberOfLoan])
       } else {
         Issue.record(
           "\(removal.text) threw \(cascaded.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"

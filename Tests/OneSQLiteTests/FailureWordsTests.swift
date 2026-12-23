@@ -50,7 +50,7 @@ import Testing
     let failure = SQLiteFailure(
       code: 19, extendedCode: 787, message: "FOREIGN KEY constraint failed", sql: "S",
       step: .statement, busyTimeout: .seconds(10)
-    ).naming([])
+    ).naming(ofTheStatementsTable: [], reached: [])
     #expect(
       SQLiteError.constraint(failure).description
         == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `S`; a row would refer to a row that is not there, by a foreign key that is not known, as the schema shows none that the statement can break (tx.rows(\"PRAGMA foreign_key_check\") shows the rows that refer to nothing already): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
