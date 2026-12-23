@@ -44,7 +44,10 @@ Each with what would change it. None is raised again without that.
   file, put back there, to no bytes. README's steps move the journal away. A user who loses rows by it would change this.
 - `.mustBeNew` makes its file by a plain open and close, which can cost another connection of the same process its locks in
   the microseconds between the two. By SQLite's own layer it was 100 lines, and lost the system's reason ("No space left on
-  device"). A user who loses a lock by it would change this.
+  device"). A third way is an empty file made and closed under a name of its own in the same folder, and then given the
+  wanted name by a call that refuses one that is taken (`link` and `unlink`, `renameat2` with RENAME_NOREPLACE,
+  `renamex_np` with RENAME_EXCL). It needs a call for each system that not every file system has, and a program killed
+  between the two leaves a file of another name there, for a fault nobody has met. A user who loses a lock by it would change this.
 - To close the moment between the open's last look at a file and SQLite's first statement, in which a file that is emptied
   costs the log. No call of SQLite's closes it, and the documentation of `logWithoutDatabase` says so. Such a call would
   change this.
