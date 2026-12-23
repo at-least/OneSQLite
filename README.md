@@ -434,8 +434,8 @@ At run time, before SQLite runs anything, a call is refused when
 - `execute` is given a statement that returns rows, or `rows` one that can return none (no SELECT and no RETURNING: a
   `DELETE … RETURNING` that deletes nothing gives an empty list);
 - a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
-  \(term) || '%'` instead, or in a name's place), or as the whole first term of an `ORDER BY`, `GROUP BY` or
-  `PARTITION BY`, where it would be a constant that orders nothing;
+  \(term) || '%'` instead, or in a name's place), or as a whole term of an `ORDER BY`, `GROUP BY` or `PARTITION BY`, the
+  first or a later one, where it would be a constant that orders nothing;
 - `value` or `values` is given a statement of more than one column. Where a table gained a column since a `SELECT *` of it
   was prepared, the refusal comes once SQLite has begun to read; a statement that writes is refused before it writes, always;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and

@@ -143,8 +143,22 @@ import Testing
     ["SELECT \"x\" FROM \"t\" GROUP BY ", " WINDOW \"w\" AS ()"],
     ["SELECT sum(\"x\") OVER (PARTITION BY ", " ROWS 1 PRECEDING) AS \"s\" FROM \"t\""],
     ["SELECT \"x\" FROM \"t\" GROUP BY ", " UNION SELECT 1"],
+    // as a later term
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\", ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" DESC NULLS LAST, ", " LIMIT 1"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY coalesce(\"x\", 1), (", "), \"x\""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" IN (SELECT \"x\" FROM \"t\" LIMIT 1), ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY (SELECT 1 ORDER BY 1, ", ")"],
+    ["SELECT count(*) AS \"n\" FROM \"t\" GROUP BY \"x\", ", " HAVING count(*) > 1"],
+    ["SELECT rank() OVER (PARTITION BY \"x\", ", " ORDER BY \"x\") AS \"r\" FROM \"t\""],
+    ["SELECT rank() OVER (PARTITION BY \"x\" ORDER BY \"x\", ", ") AS \"r\" FROM \"t\""],
+    ["SELECT group_concat(\"x\", ',' ORDER BY \"x\", ", ") AS \"all\" FROM \"t\""],
+    ["INSERT INTO \"t\" SELECT \"x\" FROM \"t\" ORDER BY \"x\", ", " RETURNING \"x\""],
+    ["INSERT INTO \"t\" SELECT 1 GROUP BY ", " ON CONFLICT DO NOTHING"],
+    // a column named by
+    ["SELECT by FROM \"t\" ORDER BY by, ", ""],
   ])
-  func aValueThatIsTheWholeFirstTermOfAnOrderingIsNamed(_ pieces: [String]) {
+  func aValueThatIsAWholeTermOfAnOrderingIsNamed(_ pieces: [String]) {
     let got = SQL.orderingValueNumber(in: pieces)
     #expect(
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
@@ -167,11 +181,27 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " || \"x\""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " ascending"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " IS NULL"],
-    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\", ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" + ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY 1, \"x\" + ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY 1, ", " + \"x\""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY 1, (", " + \"x\")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY coalesce(\"x\", ", ")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\", coalesce(\"x\", ", ")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\", abs(", ")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" IN (1, ", ")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" LIMIT 1, ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" LIMIT ", " OFFSET 1"],
+    ["SELECT \"x\", ", " FROM \"t\" ORDER BY \"x\""],
+    ["SELECT \"x\" FROM \"t\" GROUP BY \"x\" UNION SELECT 1, ", ""],
+    ["SELECT \"x\" FROM \"t\" GROUP BY \"x\" UNION VALUES (1), (", ")"],
+    ["SELECT (SELECT 1 ORDER BY 1), ", ""],
+    ["INSERT INTO \"t\" (\"x\", \"y\") VALUES (1, ", ")"],
+    ["INSERT INTO \"t\" SELECT 1 GROUP BY 1 RETURNING \"x\", ", ""],
+    ["UPDATE \"t\" SET \"x\" = 1, \"y\" = ", ""],
+    ["UPDATE \"t\" SET (\"x\", \"y\") = (1, ", ")"],
+    ["SELECT group_concat(\"x\", ", " ORDER BY \"x\") AS \"all\" FROM \"t\""],
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM \"BY\" BY ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER ", ""],
-    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" -- by name, then\n, ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " -- this one first\r\n = \"x\""],
     // inside a word U+FEFF is a letter of it
     ["SELECT \"x\" FROM \"t\" ORDER BY\u{FEFF} ", ""],
@@ -185,6 +215,7 @@ import Testing
   }
 
   @Test(arguments: [
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" -- by name, then\n, ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " -- the newest first"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " /* the newest first */"],
     ["SELECT \"x\" FROM \"t\" ORDER BY (", ")"],
@@ -203,7 +234,7 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY \u{FEFF}", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " \u{FEFF}DESC"],
   ])
-  func aValueThatIsTheWholeFirstTermOfAnOrderingIsNamedBeforeACommentOrInParentheses(
+  func aValueThatIsAWholeTermOfAnOrderingIsNamedBesideACommentOrInParentheses(
     _ pieces: [String]
   ) {
     let got = SQL.orderingValueNumber(in: pieces)
@@ -219,6 +250,7 @@ import Testing
     (statement: "DELETE FROM \"t\" RETURNING \"x\" * 2", want: false),
     (statement: "DELETE FROM \"t\" RETURNING (SELECT count(*) FROM \"t\")", want: false),
     (statement: "DELETE FROM \"t\" /* RETURNING * */", want: false),
+    (statement: "UPDATE \"t\" SET \"y\" = 'x, *' RETURNING \"x\"", want: false),
     (statement: "UPDATE \"t\" SET \"x\" = \"x\"*2 RETURNING \"x\"", want: false),
   ])
   func aStarThatStandsForTheColumnsOfATableIsToldFromAProduct(statement: String, want: Bool) {

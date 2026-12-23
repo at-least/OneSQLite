@@ -284,6 +284,10 @@ extension StatementTests {
         let pinnedFirst: [Int64] = try tx.values(
           "SELECT \"x\" FROM \"t\" ORDER BY \(2) = \"x\" DESC, \"x\"")
         #expect(pinnedFirst == [2, 1, 3])
+        let pinnedLast: [Int64] = try tx.values(
+          "SELECT \"x\" FROM \"t\" ORDER BY coalesce(\"x\" = \(2), \(0)), \"x\" IN (9, \(1)) LIMIT \(1), \(2)"
+        )
+        #expect(pinnedLast == [1, 2])
         let quoted: SQL = "SELECT 'a ORDER BY \("x")' AS \"x\""
         #expect(throws: SQLiteError.valueNotAParameter(sql: quoted.text, valueNumber: 1)) {
           try tx.rows(quoted)
@@ -337,15 +341,18 @@ extension StatementTests {
   @Test(arguments: [
     ", \"x\"", ";", " ASC", " DESC", " desc", " COLLATE NOCASE", " NULLS LAST", " LIMIT 1",
   ])
-  func aValueThatIsTheWholeFirstTermOfAnOrderingIsRefusedWhateverFollowsIt(_ following: String)
+  func aValueThatIsAWholeTermOfAnOrderingIsRefusedWhateverFollowsIt(_ following: String)
     async throws
   {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let column = "x"
-      let sql: SQL = "SELECT \"x\" FROM \"t\" ORDER BY \(column)\(sql: SQL(trusted: following))"
-      await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
-        try await db.read { tx in try tx.rows(sql) }
+      for terms: SQL in ["", "\"x\" + 1, "] {
+        let sql: SQL =
+          "SELECT \"x\" FROM \"t\" ORDER BY \(sql: terms)\(column)\(sql: SQL(trusted: following))"
+        await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
+          try await db.read { tx in try tx.rows(sql) }
+        }
       }
     }
   }

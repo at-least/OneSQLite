@@ -39,53 +39,136 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   static func parameter(_ number: Int) -> String { "\(parameterPrefix)\(number)" }
   static let listOpening = "SELECT \"value\" FROM json_each("
 
-  /// A value is a whole term in parentheses too, and a comment beside it is nothing.
+  /// The first value that is a whole term of an ORDER BY, a GROUP BY or a PARTITION BY, in parentheses too.
   static func orderingValueNumber(in pieces: [String]) -> Int? {
-    pieces.indices.dropLast().first { i in
-      var opening = withoutComments(pieces[i])[...]
-      var parentheses = 0
-      while true {
-        opening = opening.dropLast(opening.reversed().prefix(while: isBlank).count)
-        guard opening.last == UInt8(ascii: "(") else { break }
-        parentheses += 1
-        opening = opening.dropLast()
+    guard pieces.count > 1 else { return nil }
+    let tokens = tokens(of: pieces)
+    // whether a comma stands between two terms of an ordering: outside of all parentheses, and in each that is open
+    var isOrdering = [false]
+    for (i, token) in tokens.enumerated() {
+      switch token {
+      case .mark(UInt8(ascii: "(")): isOrdering.append(false)
+      case .mark(UInt8(ascii: ")")): if isOrdering.count > 1 { isOrdering.removeLast() }
+      case .word:
+        if token.isWord("BY"), i > 0, tokens[i - 1].isWord(among: ["ORDER", "GROUP", "PARTITION"]) {
+          isOrdering[isOrdering.count - 1] = true
+        } else if token.isWord(among: ["LIMIT", "SELECT", "VALUES", "RETURNING"]) {
+          // of the words that end an ordering, those that a comma and a value can follow
+          isOrdering[isOrdering.count - 1] = false
+        }
+      case .value(let number):
+        let whole = inParentheses(i...i, of: tokens)
+        guard whole.lowerBound > 0, isOrdering[isOrdering.count - 1 - (i - whole.lowerBound)]
+        else { continue }
+        let before = tokens[whole.lowerBound - 1]
+        let after = whole.upperBound + 1 < tokens.count ? tokens[whole.upperBound + 1] : nil
+        if before.isWord("BY") || before == .mark(UInt8(ascii: ",")), endsATerm(after) {
+          return number
+        }
+      case .quoted, .mark: break
       }
-      let before = Array(opening.split(whereSeparator: isBlank).suffix(2))
-      guard before.count == 2, isWord(before[1], "BY"),
-        ["ORDER", "GROUP", "PARTITION"].contains(where: {
-          isWord(before[0].suffix($0.utf8.count), $0)
-        })
-      else { return false }
-      var after = withoutComments(pieces[i + 1]).drop(while: isBlank)
-      for _ in 0..<parentheses {
-        guard after.first == UInt8(ascii: ")") else { return false }
-        after = after.dropFirst().drop(while: isBlank)
-      }
-      guard let next = after.first else { return true }
-      if [UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains(next) { return true }
-      let word = after.prefix(while: isOfAWord)
-      return [
+    }
+    return nil
+  }
+
+  /// Whether a term of an ordering ends before the token; nil is the end of the statement.
+  private static func endsATerm(_ token: Token?) -> Bool {
+    guard let token else { return true }
+    return [UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains { token == .mark($0) }
+      || token.isWord(among: [
         "ASC", "DESC", "COLLATE", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
-        "GROUPS", "UNION",
-        "EXCEPT", "INTERSECT",
-      ].contains { isWord(word, $0) }
-    }.map { $0 + 1 }
+        "GROUPS", "UNION", "EXCEPT", "INTERSECT", "ON", "RETURNING",
+      ])
+  }
+
+  /// `inner` with each pair of parentheses that holds it and nothing else.
+  private static func inParentheses(_ inner: ClosedRange<Int>, of tokens: [Token])
+    -> ClosedRange<Int>
+  {
+    var whole = inner
+    while whole.lowerBound > 0, tokens[whole.lowerBound - 1] == .mark(UInt8(ascii: "(")),
+      whole.upperBound + 1 < tokens.count,
+      tokens[whole.upperBound + 1] == .mark(UInt8(ascii: ")"))
+    {
+      whole = whole.lowerBound - 1...whole.upperBound + 1
+    }
+    return whole
   }
 
   /// Whether a `*` of a RETURNING stands for the columns of its table: one after the word itself or after a comma, which a
-  /// product's and a `count(*)`'s never do. True also of such a `*` in a text or of a SELECT inside the statement.
+  /// product's and a `count(*)`'s never do. True also of such a `*` of a SELECT inside the statement.
   static func mayReturnTheColumnsOfATable(_ statement: String) -> Bool {
-    let read = withoutComments(statement)
-    return read.indices.contains { i in
-      guard read[i] == UInt8(ascii: "*") else { return false }
-      let before = read[..<i].dropLast(read[..<i].reversed().prefix(while: isBlank).count)
-      let word = before.suffix(before.reversed().prefix(while: isOfAWord).count)
-      return before.last == UInt8(ascii: ",") || isWord(word, "RETURNING")
+    let tokens = tokens(of: [statement])
+    return tokens.indices.dropFirst().contains { i in
+      tokens[i] == .mark(UInt8(ascii: "*"))
+        && (tokens[i - 1] == .mark(UInt8(ascii: ",")) || tokens[i - 1].isWord("RETURNING"))
     }
   }
 
-  /// What SQLite passes over between two words, but for U+FEFF, of which `withoutComments` makes a blank. Any other byte past
-  /// ASCII is one of a name to it, that of a no-break space too.
+  /// What SQLite reads, its blanks and comments left out, by the bytes: to Swift a line's end is one Character with the CR
+  /// before it, and a quote or the end of a comment with a mark after it.
+  enum Token: Equatable {
+    /// A word of SQLite's, a name without quotes, or a number.
+    case word([UInt8])
+    /// A text or a name, with its quotes.
+    case quoted([UInt8])
+    /// A byte of anything else: `<=` is two.
+    case mark(UInt8)
+    /// An interpolated value, by its number among them all, from 1.
+    case value(Int)
+
+    /// Whether it is `wanted`, a word of SQLite's in capitals, in letters of either case.
+    func isWord(_ wanted: String) -> Bool {
+      guard case .word(let bytes) = self else { return false }
+      return bytes.elementsEqual(wanted.utf8) { byte, capital in
+        byte == capital || byte == capital | 0x20
+      }
+    }
+    func isWord(among wanted: [String]) -> Bool { wanted.contains(where: isWord) }
+  }
+
+  /// A piece begins outside quotes: a value never stands inside them.
+  static func tokens(of pieces: [String]) -> [Token] {
+    var tokens: [Token] = []
+    for (n, piece) in pieces.enumerated() {
+      if n > 0 { tokens.append(.value(n)) }
+      noteTokens(of: piece, in: &tokens)
+    }
+    return tokens
+  }
+
+  private static func noteTokens(of piece: String, in tokens: inout [Token]) {
+    var rest = Array(piece.utf8)[...]
+    while let first = rest.first {
+      if isBlank(first) {
+        rest = rest.dropFirst()
+      } else if rest.starts(with: "--".utf8) {
+        rest = rest.drop { $0 != UInt8(ascii: "\n") }
+      } else if rest.starts(with: "/*".utf8) {
+        // the end is looked for after the opening: `/*/` ends none
+        rest = rest.dropFirst(2)
+        while !rest.isEmpty, !rest.starts(with: "*/".utf8) { rest = rest.dropFirst() }
+        rest = rest.dropFirst(2)
+      } else if let closing = closingQuotes[first] {
+        let end = rest.dropFirst().firstIndex(of: closing) ?? rest.endIndex - 1
+        tokens.append(.quoted(Array(rest[...end])))
+        rest = rest[(end + 1)...]
+      } else if rest.starts(with: byteOrderMark) {
+        // a blank to SQLite but inside a word, whose letter it is
+        rest = rest.dropFirst(byteOrderMark.count)
+      } else if isOfAWord(first) {
+        let word = rest.prefix(while: isOfAWord)
+        tokens.append(.word(Array(word)))
+        rest = rest[word.endIndex...]
+      } else {
+        tokens.append(.mark(first))
+        rest = rest.dropFirst()
+      }
+    }
+  }
+
+  /// What SQLite passes over between two words, but for U+FEFF. Any other byte past ASCII is one of a name to it, that of a
+  /// no-break space too.
   private static func isBlank(_ byte: UInt8) -> Bool {
     byte == 0x20 || (0x09...0x0D).contains(byte)
   }
@@ -97,51 +180,6 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       true
     default: false
     }
-  }
-
-  /// Whether the bytes are `wanted`, a word of SQLite's in capitals, in letters of either case.
-  private static func isWord(_ bytes: ArraySlice<UInt8>, _ wanted: String) -> Bool {
-    bytes.elementsEqual(wanted.utf8) { byte, capital in
-      byte == capital || byte == capital | 0x20
-    }
-  }
-
-  /// The bytes of a piece, as SQLite reads them: to Swift a line's end is one Character with the CR before it, and a quote
-  /// or the end of a comment with a mark after it. A comment becomes a blank, and so does U+FEFF where SQLite passes over it:
-  /// everywhere but inside a word, whose letter it is.
-  ///
-  /// A piece begins outside quotes: a value never stands inside them.
-  private static func withoutComments(_ piece: String) -> [UInt8] {
-    let lineFeed = UInt8(ascii: "\n")
-    var out: [UInt8] = []
-    var rest = Array(piece.utf8)[...]
-    while let first = rest.first {
-      if rest.starts(with: "--".utf8) {
-        // up to the line feed, a blank itself
-        rest = rest.drop { $0 != lineFeed }
-      } else if rest.starts(with: "/*".utf8) {
-        // the end is looked for after the opening: `/*/` ends none
-        var end = rest.startIndex + 2
-        while !rest[end...].starts(with: "*/".utf8) {
-          guard end < rest.endIndex else { return out }
-          end += 1
-        }
-        rest = rest[(end + 2)...]
-        out.append(UInt8(ascii: " "))
-      } else if let closing = closingQuotes[first] {
-        let inside = rest.dropFirst()
-        let end = inside.firstIndex(of: closing) ?? inside.endIndex
-        out += rest[..<end] + [closing]
-        rest = inside[end...].dropFirst()
-      } else if rest.starts(with: byteOrderMark), !(out.last.map(isOfAWord) ?? false) {
-        rest = rest.dropFirst(byteOrderMark.count)
-        out.append(UInt8(ascii: " "))
-      } else {
-        out.append(first)
-        rest = rest.dropFirst()
-      }
-    }
-    return out
   }
 
   private static let byteOrderMark = Array("\u{FEFF}".utf8)
