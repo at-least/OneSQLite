@@ -58,66 +58,54 @@ public final class SQLiteDatabase: Sendable {
     let writing = try Connection(writing: path, file: file, busyTimeout: busyTimeout)
     // as the connection has it, not as it was given here, so that what is read is what is waited
     self.busyTimeout = writing.busyTimeout
-    let writerConnection = Handover(writing)
-    var readerConnections: [Handover<Connection>] = []
-    var lanes: [Lane] = []
+    // apart from here to the lanes, and in no call together: the compiler then sees that each lane is given what no other has
+    var reading: [Connection] = []
     do throws(Refused) {
       do throws(SQLiteError) {
         for _ in 0..<readerCount {
-          readerConnections.append(
-            Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
+          reading.append(try Connection(reading: path, busyTimeout: busyTimeout))
         }
       } catch {
         throw .by(error)
       }
       // each opened the file by the path, one after the other. Asked of all once the last has: a file put there meanwhile, and
       // one that was there for a time only, is then another than some connection's
-      let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
+      let files = [writing.itsFile] + reading.map(\.itsFile)
       // no reader reads before that: beside another file SQLite could write a journal into it, or its log
       guard files.allSatisfy({ $0.isStillThere && $0.path == files[0].path }) else {
         throw .asItWasReplaced(orWhatIsBeside: nil)
       }
-      let lost: Connection.LostBeside?
-      do throws(SQLiteError) {
-        lost = try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path)
-      } catch {
-        throw .by(error)
-      }
-      if let lost { throw .asItWasReplaced(orWhatIsBeside: lost) }
-      do throws(ThreadRefused) {
-        lanes.append(try Lane([writerConnection], name: "sqlite writer"))
-        lanes.append(try Lane(readerConnections, name: "sqlite reader"))
-      } catch {
-        throw .by(
-          Connection.refusedForWantOfAThread(
-            path, reason: error.reason, threads: 1 + readerCount, busyTimeout: self.busyTimeout))
-      }
-    } catch {
-      for lane in lanes { lane.abandon() }
-      let refusal = writerConnection.look { writer in
-        // on every way out: the writer may be the last to have a log that is gone from its path, and its close copies none
-        let ofItsLog = writer.saveItsLogIfLost()
-        // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
-        // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
-        // does either
-        writer.setCopiesLogOnClose(false)
-        return switch error {
-        case .by(let error): writer.refusal(path, by: error, ofItsLog: ofItsLog)
-        case .asItWasReplaced(let lost):
-          writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, ofItsLog: ofItsLog)
+      for reader in reading {
+        do throws(SQLiteError) { try reader.openLog() } catch {
+          let refusal = reader.refusalToOpen(path, for: error)
+          // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows
+          // which this error says nothing of
+          throw writing.itsLogIsStillThere
+            ? .by(refusal) : .asItWasReplaced(orWhatIsBeside: .log)
         }
       }
-      for connection in readerConnections { connection.take()?.close() }
-      writerConnection.take()?.close()
-      guard let refusal else {
-        fatalError(
-          "a fault of OneSQLite: the open found its writer's connection taken before its lane began; look at who else calls take() on the Handover in SQLiteDatabase.init"
-        )
+      let logs = [writing.itsLog] + reading.map(\.itsLog)
+      guard logs.allSatisfy({ $0 == logs[0] }) else {
+        throw .asItWasReplaced(orWhatIsBeside: .log)
       }
-      throw refusal
+      let sharedMemories = [writing.itsSharedMemory] + reading.map(\.itsSharedMemory)
+      guard sharedMemories.allSatisfy({ $0 == sharedMemories[0] }) else {
+        throw .asItWasReplaced(orWhatIsBeside: .sharedMemory)
+      }
+    } catch {
+      throw Self.refusal(path, for: error, closing: writing, and: reading)
     }
-    for lane in lanes { lane.begin() }
-    (writer, readers) = (lanes[0], lanes[1])
+    let lanes = (writer: Lane([writing]), readers: Lane(reading))
+    do throws(ThreadRefused) {
+      try lanes.writer.start(named: "sqlite writer")
+      try lanes.readers.start(named: "sqlite reader")
+    } catch {
+      let refused = Connection.refusedForWantOfAThread(
+        path, reason: error.reason, threads: 1 + readerCount, busyTimeout: busyTimeout)
+      throw Self.refusal(
+        path, for: .by(refused), closing: lanes.writer.takeBack()[0], and: lanes.readers.takeBack())
+    }
+    (writer, readers) = lanes
   }
 
   /// Why an open goes no further. Its words wait for what became of the writer's log, which is asked once, at its end.
@@ -127,27 +115,25 @@ public final class SQLiteDatabase: Sendable {
     case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
   }
 
-  /// Has each reader read once. Nil where all have the writer's log and its `-shm` file.
-  private static func openTheLog(
-    of readers: [Handover<Connection>], beside writer: Handover<Connection>, path: String
-  ) throws(SQLiteError) -> Connection.LostBeside? {
-    for reader in readers {
-      let refused = reader.look { reader -> SQLiteError? in
-        do throws(SQLiteError) { try reader.openLog() } catch {
-          return reader.refusalToOpen(path, for: error)
-        }
-        return nil
+  /// Closes all that the open had opened. The error that it is refused with, which says what became of the writer's log.
+  private static func refusal(
+    _ path: String, for refused: Refused, closing writer: Connection, and readers: [Connection]
+  ) -> SQLiteError {
+    // on every way out: the writer may be the last to have a log that is gone from its path, and its close copies none
+    let ofItsLog = writer.saveItsLogIfLost()
+    // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
+    // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
+    // does either
+    writer.setCopiesLogOnClose(false)
+    let refusal =
+      switch refused {
+      case .by(let error): writer.refusal(path, by: error, ofItsLog: ofItsLog)
+      case .asItWasReplaced(let lost):
+        writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, ofItsLog: ofItsLog)
       }
-      guard let refusal = refused ?? nil else { continue }
-      // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows
-      // which this error says nothing of
-      if writer.look({ $0.itsLogIsStillThere }) == false { return .log }
-      throw refusal
-    }
-    let logs = ([writer] + readers).compactMap { $0.look { $0.itsLog } }
-    guard logs.allSatisfy({ $0 == logs[0] }) else { return .log }
-    let sharedMemories = ([writer] + readers).compactMap { $0.look { $0.itsSharedMemory } }
-    return sharedMemories.allSatisfy { $0 == sharedMemories[0] } ? nil : .sharedMemory
+    for reader in readers { reader.close() }
+    writer.close()
+    return refusal
   }
 
   var readerCount: Int { readers.threadCount }
@@ -190,7 +176,12 @@ public final class SQLiteDatabase: Sendable {
 
   private static let writing = Lane.Frame(
     begin: { try $0.control("BEGIN IMMEDIATE", during: .beginWrite) },
-    undo: { $0.rollbackIfOpen() }, end: { _ in })
+    commit: committing, undo: { $0.rollbackIfOpen() }, end: { _ in })
+
+  /// One that fails (a deferred foreign key) leaves the transaction open, which the frame then rolls back.
+  private static let committing: @Sendable (Connection) throws -> Void = {
+    try $0.control("COMMIT", during: .commit)
+  }
 
   @available(
     *, unavailable,
@@ -219,7 +210,7 @@ public final class SQLiteDatabase: Sendable {
       try $0.stopEnforcingForeignKeys()
       try writing.begin($0)
     },
-    undo: writing.undo, end: { $0.enforceForeignKeys() })
+    commit: committing, undo: writing.undo, end: { $0.enforceForeignKeys() })
 
   /// Rebuilds the file to the size its rows need, with SQLite's VACUUM. Returns whether the file has its new size
   /// already: not while a read under way still needs the log, and then a later write brings it. Needs free disk
@@ -329,7 +320,7 @@ public final class SQLiteDatabase: Sendable {
     try await writer.perform { connection in connection.pagesWritten }
   }
 
-  /// In the transaction that `writing` began.
+  /// In the transaction that `writing` began, up to its commit.
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
@@ -341,8 +332,6 @@ public final class SQLiteDatabase: Sendable {
       let violations = try connection.foreignKeyViolations()
       guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
     }
-    // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the frame rolls it back
-    try connection.control("COMMIT", during: .commit)
     return value
   }
 
@@ -376,14 +365,8 @@ public final class SQLiteDatabase: Sendable {
     return try await readers.perform(within: limit, in: Self.reading) { connection in
       if let limit, limit.hasPassed { throw limit.neverStartedError }
       let tx = SQLiteReadTx(connection, readOnly: true)
-      let value =
-        if let limit {
-          try connection.limited(to: limit) { try Self.run(body, with: tx) }
-        } else {
-          try Self.run(body, with: tx)
-        }
-      try connection.control("COMMIT", during: .commit)
-      return value
+      guard let limit else { return try Self.run(body, with: tx) }
+      return try connection.limited(to: limit) { try Self.run(body, with: tx) }
     }
   }
 
@@ -393,7 +376,7 @@ public final class SQLiteDatabase: Sendable {
       // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
       _ = try $0.pragma("PRAGMA schema_version", during: .beginRead)
     },
-    undo: { $0.rollbackIfOpen() }, end: { _ in })
+    commit: committing, undo: { $0.rollbackIfOpen() }, end: { _ in })
 
   @available(
     *, unavailable,

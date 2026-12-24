@@ -1,5 +1,6 @@
 import CSQLite
 import Foundation
+import Synchronization
 import TestSupport
 import Testing
 
@@ -15,6 +16,22 @@ struct SQLiteSaid: Error, CustomStringConvertible {
   var description: String {
     "otherConnection(_:flags:running:), called at \(file):\(line): SQLite answered \(call) with code \(code), \(message), wanted SQLITE_OK (0): "
       + "correct the path, the flags or the SQL given there, or what already holds the file"
+  }
+}
+
+/// One value given from the call that made it to the one that takes it, which alone has it then: the first `take` gives it, a
+/// later one nil. For a connection that an act of `VFSByFileName` opens and the test closes.
+final class Handover<Value>: Sendable {
+  private let held: Mutex<Value?>
+
+  init(_ value: sending Value) { held = Mutex(value) }
+
+  func take() -> sending Value? {
+    held.withLock { value in
+      let taken = value
+      value = nil
+      return taken
+    }
   }
 }
 

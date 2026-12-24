@@ -4,27 +4,6 @@ import Dispatch
 import Foundation
 import Synchronization
 
-/// One value given from the thread that made it to the one that takes it, which alone has it then: the first `take`
-/// gives it, a later one nil.
-final class Handover<Value>: Sendable {
-  private let held: Mutex<Value?>
-
-  init(_ value: sending Value) { held = Mutex(value) }
-
-  /// What `look` says of the value while it is still held; nil once it was taken.
-  func look<Seen: Sendable>(_ look: @Sendable (Value) -> Seen) -> Seen? {
-    held.withLock { value in value.map { look($0) } }
-  }
-
-  func take() -> sending Value? {
-    held.withLock { value in
-      let taken = value
-      value = nil
-      return taken
-    }
-  }
-}
-
 final class Lane: Sendable {
   private struct State {
     /// The calls that wait for a thread. No number bounds them and none is refused for their count: each has a caller that
@@ -33,48 +12,58 @@ final class Lane: Sendable {
     var jobs = FirstInFirstOut<@Sendable (Connection) -> Void>()
     var takesCalls = true
     var isClosed = false
-    var isAbandoned = false
     var openConnections: Int
+    /// Those that no thread has taken yet: each thread takes one as it first wakes.
+    var withoutAThread: [Connection]
     var awaitingClose: [CheckedContinuation<Void, Never>] = []
   }
 
+  // one-owner: outside-the-process: a connection of SQLite's takes one user at a time, its thread, which stands outside Swift's tasks and can await nothing: the calls and the connections that wait for a thread wait here
   private let queue: Mutex<State>
+  // one-owner: outside-the-process: a connection of SQLite's takes one user at a time, its thread, which stands outside Swift's tasks and can await nothing: it sleeps here until a call comes, or the end
   private let ready = DispatchSemaphore(value: 0)
-  /// Signalled once for each thread, by `begin()` or by `abandon()`.
-  private let decided = DispatchSemaphore(value: 0)
   let threadCount: Int
 
-  /// Its threads run once it returns, and touch no connection before `begin()`: until then the connections are the caller's,
-  /// who then calls either that or `abandon()`. Where it throws, no thread of it stays.
-  init(_ connections: [Handover<Connection>], name: String) throws(ThreadRefused) {
+  /// The connections are its own from here on. Nothing touches one before a thread has it, and `takeBack()` gives them back
+  /// until the first call.
+  init(_ connections: sending [Connection]) {
     threadCount = connections.count
-    queue = Mutex(State(openConnections: connections.count))
-    for (i, connection) in connections.enumerated() {
-      do throws(ThreadRefused) {
-        // SQLite recurses on deep expressions and triggers: a main thread's stack, not a secondary one's 512 KiB
-        try SystemThread.start(named: "\(name) \(i)", stackSize: 8 << 20) { [self] in
-          decided.wait()
-          guard !queue.withLock({ $0.isAbandoned }) else { return }
-          guard let connection = connection.take() else {
-            fatalError(
-              "a fault of OneSQLite: thread \(i) of its \(name)s found its connection taken already, wanted it for itself alone; look at who else calls take() on the Handover given to Lane.init"
-            )
-          }
-          serve(connection)
-        }
-      } catch {
-        abandon()
-        throw error
+    queue = Mutex(State(openConnections: connections.count, withoutAThread: connections))
+  }
+
+  /// A thread for each connection. Where it throws, some may run, which `takeBack()` ends.
+  func start(named name: String) throws(ThreadRefused) {
+    for i in 0..<threadCount {
+      // SQLite recurses on deep expressions and triggers: a main thread's stack, not a secondary one's 512 KiB
+      try SystemThread.start(named: "\(name) \(i)", stackSize: 8 << 20) { [self] in
+        ready.wait()
+        // none where the open went no further, and took them back
+        guard let connection = takeConnection() else { return }
+        serve(connection)
       }
     }
   }
 
-  func begin() { for _ in 0..<threadCount { decided.signal() } }
+  /// The compiler takes a connection that stays in the state for one that was given away too, so it is taken out in the very
+  /// call that gives it.
+  private func takeConnection() -> sending Connection? {
+    queue.withLock { $0.withoutAThread.popLast() }
+  }
 
-  /// In place of `begin()`: its threads end, and the connections stay the caller's.
-  func abandon() {
-    queue.withLock { $0.isAbandoned = true }
-    for _ in 0..<threadCount { decided.signal() }
+  /// For an open that goes no further, before any call: all connections, and its threads end.
+  func takeBack() -> sending [Connection] {
+    let connections = queue.withLock { state in
+      let all = state.withoutAThread
+      state.withoutAThread = []
+      return all
+    }
+    guard connections.count == threadCount else {
+      fatalError(
+        "a fault of OneSQLite: an open that goes no further found \(connections.count) of the \(threadCount) connections of a lane without a thread, wanted all; look at SQLiteDatabase.init, which gives a lane no call before all its threads were started"
+      )
+    }
+    for _ in 0..<threadCount { ready.signal() }
+    return connections
   }
 
   func stopTakingCalls() {
@@ -108,13 +97,17 @@ final class Lane: Sendable {
   /// cancelled, or whose limit passes, while `begin` waits for another program's lock goes on at once, and its body never runs.
   struct Frame: Sendable {
     let begin: @Sendable (Connection) throws -> Void
-    /// Run where `begin` or the body threw, and where the caller went before its body could start.
+    /// Run where the body returned. No limit of a read stops it: a statement that ends the transaction and is stopped halfway
+    /// would leave it open.
+    let commit: @Sendable (Connection) throws -> Void
+    /// Run where `begin`, the body or `commit` threw, and where the caller went before its body could start.
     let undo: @Sendable (Connection) -> Void
     /// Run last, whatever happened, and before a caller that is still there goes on.
     let end: @Sendable (Connection) -> Void
 
     /// For work that is one call of SQLite's, or none, and so begins as its thread takes it.
-    static let none = Frame(begin: { _ in }, undo: { _ in }, end: { _ in })
+    static let none = Frame(
+      begin: { _ in }, commit: { _ in }, undo: { _ in }, end: { _ in })
   }
 
   func perform<T: Sendable>(
@@ -128,7 +121,11 @@ final class Lane: Sendable {
         Task {
           try await limit.waitUntilPassed()
           job.refuse(limit.neverStartedError)
-          try await limit.interruptUntilCancelled()
+          // again and again: SQLite forgets an interrupt that came just before a statement started
+          while true {
+            job.interrupt()
+            try await Task.sleep(for: .milliseconds(10))
+          }
         }
       }
       defer { timer?.cancel() }
@@ -159,16 +156,16 @@ final class Lane: Sendable {
     case closed
   }
 
+  /// Called by a thread that `ready` has woken once, for the first of what it does here.
   private func serve(_ connection: Connection) {
     while true {
-      ready.wait()
       let next: Next = queue.withLock {
         if let job = $0.jobs.takeFirst() { return .job(job) }
         return $0.isClosed ? .closed : .nothing
       }
       switch next {
       case .job(let run): run(connection)
-      case .nothing: continue
+      case .nothing: break
       case .closed:
         connection.close()
         let waiting = queue.withLock { state in
@@ -180,22 +177,26 @@ final class Lane: Sendable {
         for continuation in waiting { continuation.resume() }
         return
       }
+      ready.wait()
     }
   }
 }
 
 /// The work is dropped before the caller resumes, as `perform`'s `withoutActuallyEscaping` requires.
-private final class Job<T: Sendable>: Sendable {
+final class Job<T: Sendable>: Sendable {
   typealias Work = @Sendable (Connection) throws -> T
 
   private enum State {
     case made(Work)
     case queued(Work, CheckedContinuation<T, any Error>)
     case refusedEarly(any Error)
-    case running
+    /// Its body runs, on the connection that this stops.
+    case running(Interrupter)
+    /// Its caller was told, or its body has ended and its caller is about to be told.
     case finished
   }
 
+  // one-owner: synchronous-caller: the onCancel of Swift's withTaskCancellationHandler refuses the job, and is called wherever the task is cancelled, may await nothing, and may run beside the thread of the job's connection
   private let state: Mutex<State>
 
   init(_ work: @escaping Work) { state = Mutex(.made(work)) }
@@ -235,6 +236,15 @@ private final class Job<T: Sendable>: Sendable {
     waiting?.resume(throwing: error)
   }
 
+  /// Stops the statement that the body runs, and does nothing where none runs. Once the body has ended the connection is the
+  /// package's own again, then another call's, and closed at last: none of these is stopped, as the lock is held while the
+  /// interrupt is sent.
+  func interrupt() {
+    state.withLock { state in
+      if case .running(let interrupter) = state { interrupter.interrupt() }
+    }
+  }
+
   /// The job stays `queued` while the frame begins, and is taken only then: until its body runs it can be refused.
   func run(on connection: Connection, in frame: Lane.Frame) {
     guard isQueued else { return }
@@ -247,7 +257,7 @@ private final class Job<T: Sendable>: Sendable {
     let continuation: CheckedContinuation<T, any Error>? = state.withLock { state in
       guard case .queued(let queuedWork, let continuation) = state else { return nil }
       work = queuedWork
-      state = .running
+      state = .running(connection.interrupter)
       return continuation
     }
     guard let continuation else {
@@ -255,7 +265,7 @@ private final class Job<T: Sendable>: Sendable {
       frame.end(connection)
       return
     }
-    let result = Result<T, any Error> {
+    let returned = Result<T, any Error> {
       guard let work else {
         fatalError(
           "a fault of OneSQLite: a queued call of the database had no body to run; look at Job.run, which takes the body with the continuation"
@@ -263,10 +273,16 @@ private final class Job<T: Sendable>: Sendable {
       }
       return try work(connection)
     }
+    work = nil
+    // before the frame goes on with the connection, which no interrupt is to meet
+    state.withLock { $0 = .finished }
+    let result = Result<T, any Error> {
+      let value = try returned.get()
+      try frame.commit(connection)
+      return value
+    }
     if case .failure = result { frame.undo(connection) }
     frame.end(connection)
-    work = nil
-    state.withLock { $0 = .finished }
     continuation.resume(with: result)
   }
 
