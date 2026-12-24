@@ -247,7 +247,9 @@ import Testing
           : rename(other + "-wal", path + "-wal") == 0 && rename(away, path) == 0
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      #expect(refusal(of: path, readers: 1) == words(Self.isBack))
+      #expect(
+        refusal(of: path, readers: 1)
+          == words(Self.isBack + "; " + Self.logIsLost + Self.itsLogIsInTheFile))
       #expect(acts.now == 2)
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
     }
@@ -272,8 +274,7 @@ import Testing
       #expect(
         refusal(of: path)
           == words(
-            Self.logIsLost
-              + "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+            Self.logIsLost + Self.itsLogIsInTheFile
           ))
       if isReplaced {
         #expect(
@@ -304,8 +305,7 @@ import Testing
       #expect(
         refusal(of: path)
           == words(
-            Self.logIsLost
-              + "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+            Self.logIsLost + Self.itsLogIsInTheFile
           ))
       if isReplaced { try FileManager.default.removeItem(atPath: path + "-wal") }
       #expect(try await rows(at: path) == [1, 100, 101, 102])
@@ -314,6 +314,51 @@ import Testing
 
   private static let logIsLost =
     "the log beside the file was deleted, or another was put in its place, "
+  private static let itsLogIsInTheFile =
+    "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+
+  /// The ways out of an open that say first what else ended it. The writer has the log open on each, and is the last to.
+  enum OtherWayOut: String, CaseIterable, CustomTestStringConvertible {
+    case fileWasAwayAsItWasAskedFor = "the file was away as each connection was asked for it"
+    case aReaderIsRefused = "the system refused a reader the file"
+    var testDescription: String { rawValue }
+
+    var name: String {
+      switch self {
+      case .fileWasAwayAsItWasAskedFor: VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved
+      case .aReaderIsRefused: VFSByFileName.actedOnBeforeItsSecondOpen
+      }
+    }
+  }
+
+  @Test(arguments: OtherWayOut.allCases)
+  func theRowsOfALogThatIsLostUnderAnOpenAreInTheFileWhateverElseEndedIt(_ way: OtherWayOut)
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killedWithItsFirstPageInTheLog(
+        way.name, holding: 1, andThen: [100, 101], in: folder)
+      let away = folder.appending(path: "away.db").path
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        if acts.now == 2 { return unsafe rename(away, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
+        guard unsafe unlink(path + "-wal") == 0 else { return SQLITE_IOERR }
+        // as where this process may open no more files
+        if way == .aReaderIsRefused { return SQLITE_CANTOPEN }
+        return unsafe rename(path, away) == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let ofTheLog = Self.logIsLost + Self.itsLogIsInTheFile
+      #expect(
+        refusal(of: path, readers: 1)
+          == (way == .aReaderIsRefused
+            ? "unable to open database file; " + words(ofTheLog)
+            : words(Self.isBack + "; " + ofTheLog)))
+      #expect(acts.now == (way == .aReaderIsRefused ? 1 : 2))
+      #expect(try await rows(at: path) == [1, 100, 101])
+    }
+  }
 
   /// The log is at its path still, with its rows, and no other program knows of an open that has the old `-shm` file.
   @Test(arguments: [false, true])

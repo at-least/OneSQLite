@@ -58,52 +58,70 @@ public final class SQLiteDatabase: Sendable {
     let writerConnection = Handover(writing)
     var readerConnections: [Handover<Connection>] = []
     var lanes: [Lane] = []
-    do throws(SQLiteError) {
-      for _ in 0..<readerCount {
-        readerConnections.append(
-          Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
+    do throws(Refused) {
+      do throws(SQLiteError) {
+        for _ in 0..<readerCount {
+          readerConnections.append(
+            Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
+        }
+      } catch {
+        throw .by(error)
       }
       // each opened the file by the path, one after the other. Asked of all once the last has: a file put there meanwhile, and
       // one that was there for a time only, is then another than some connection's
       let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
-      let haveOneFile = files.allSatisfy { $0.isStillThere && $0.path == files[0].path }
       // no reader reads before that: beside another file SQLite could write a journal into it, or its log
-      let lost =
-        haveOneFile
-        ? try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path) : nil
-      if !haveOneFile || lost != nil {
-        guard
-          let refusal = writerConnection.look({
-            $0.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost)
-          })
-        else {
-          fatalError(
-            "a fault of OneSQLite: the open found its writer's connection taken before its lane began; look at who else calls take() on the Handover in SQLiteDatabase.init"
-          )
-        }
-        throw refusal
+      guard files.allSatisfy({ $0.isStillThere && $0.path == files[0].path }) else {
+        throw .asItWasReplaced(orWhatIsBeside: nil)
       }
+      let lost: Connection.LostBeside?
+      do throws(SQLiteError) {
+        lost = try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path)
+      } catch {
+        throw .by(error)
+      }
+      if let lost { throw .asItWasReplaced(orWhatIsBeside: lost) }
       do throws(ThreadRefused) {
         lanes.append(try Lane([writerConnection], name: "sqlite writer"))
         lanes.append(try Lane(readerConnections, name: "sqlite reader"))
       } catch {
-        throw Connection.refusedForWantOfAThread(
-          path, reason: error.reason, threads: 1 + readerCount, busyTimeout: self.busyTimeout)
+        throw .by(
+          Connection.refusedForWantOfAThread(
+            path, reason: error.reason, threads: 1 + readerCount, busyTimeout: self.busyTimeout))
       }
     } catch {
       for lane in lanes { lane.abandon() }
-      // the writer's close would copy its log into the file and delete the log by its path, and what is there by now can be the
-      // log of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
-      // does either.
-      // What it costs: where the writer's own log was deleted and the writer has the last hold on it, the rows of that log go
-      // with it. Its close would have written them into the file, and deleted whoever's log is at the path
-      _ = writerConnection.look { $0.setCopiesLogOnClose(false) }
+      let refusal = writerConnection.look { writer in
+        // on every way out: the writer may be the last to have a log that is gone from its path, and its close copies none
+        let ofItsLog = writer.saveItsLogIfLost()
+        // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
+        // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
+        // does either
+        writer.setCopiesLogOnClose(false)
+        return switch error {
+        case .by(let error): writer.refusal(path, by: error, ofItsLog: ofItsLog)
+        case .asItWasReplaced(let lost):
+          writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, ofItsLog: ofItsLog)
+        }
+      }
       for connection in readerConnections { connection.take()?.close() }
       writerConnection.take()?.close()
-      throw error
+      guard let refusal else {
+        fatalError(
+          "a fault of OneSQLite: the open found its writer's connection taken before its lane began; look at who else calls take() on the Handover in SQLiteDatabase.init"
+        )
+      }
+      throw refusal
     }
     for lane in lanes { lane.begin() }
     (writer, readers) = (lanes[0], lanes[1])
+  }
+
+  /// Why an open goes no further. Its words wait for what became of the writer's log, which is asked once, at its end.
+  private enum Refused: Error {
+    case by(SQLiteError)
+    /// Not all connections have the file at the path, or have it and not all one of what is beside it.
+    case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
   }
 
   /// Has each reader read once. Nil where all have the writer's log and its `-shm` file.
@@ -119,7 +137,7 @@ public final class SQLiteDatabase: Sendable {
       }
       guard let refusal = refused ?? nil else { continue }
       // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows that
-      // its close would lose, and the refusal for a log that was lost saves them
+      // which this error says nothing of
       if writer.look({ $0.itsLogIsStillThere }) == false { return .log }
       throw refusal
     }

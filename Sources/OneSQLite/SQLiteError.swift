@@ -311,8 +311,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
   /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
-  /// and deletes none. Where the log alone was lost, the open has copied the writes of the one from before into the file, as
-  /// they may be in no other place any more, and the words say so, also where a read of another connection held some back.
+  /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
+  /// into the file, as they may be in no other place any more, and the words say so, also where a read of another connection held
+  /// some back. It does so on every way out of an open that had the log open, also where the words begin with another failure.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
