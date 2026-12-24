@@ -37,6 +37,27 @@ import Testing
     }
   }
 
+  @Test func anEmptyingOfTheLogWaitsForAReadOfTheSameDatabase() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let latch = Latch()
+      let holding = Task { try await db.read { _ in try latch.hold() } }
+      defer { latch.release() }
+      try await latch.waitEntered()
+      let emptying = try await callWaitingForALock(onTheWriterOf: db) {
+        try await db.emptyWriteAheadLog()
+      }
+      let log = URL(filePath: folder.appending(path: "test.db-wal").path)
+      #expect(try !Data(contentsOf: log).isEmpty, "the log was emptied under the read")
+      latch.release()
+      try await holding.value
+      try await emptying.value
+      #expect(try Data(contentsOf: log).isEmpty)
+      await db.close()
+    }
+  }
+
   @Test func aCallThatEndsAndWaitedForNoLockIsRefusedWithHowItEnded() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -45,7 +66,7 @@ import Testing
       }
       #expect(
         ofAWrite?.description
-          == "the call given to callWaitingForALock(onTheWriterOf:) ended and waited for no lock: have another connection hold the lock before, and until this has returned; open the database with a busyTimeout above zero, where it is \(Duration.seconds(10)); and give a read or a writeCopy(to:) to callWaitingForALock(onAReaderOf:). It returned"
+          == "the call given to callWaitingForALock(onTheWriterOf:) ended and waited for no lock: have another connection hold the lock before, and until this has returned (for an emptyWriteAheadLog() a read begun after a write does so too, one of the same database); open the database with a busyTimeout above zero, where it is \(Duration.seconds(10)); and give a read or a writeCopy(to:) to callWaitingForALock(onAReaderOf:). It returned"
       )
       let ofARead = await #expect(throws: SQLiteTestingError.self) {
         _ = try await callWaitingForALock(onAReaderOf: db) { throw SQLiteError.closed }

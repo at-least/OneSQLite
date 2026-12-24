@@ -12,6 +12,9 @@ public import OneSQLite
 ///     endTheOtherWrite()
 ///     try await write.value
 ///
+/// An `emptyWriteAheadLog` waits for reads of what is in the log too, those of `db` itself among them: one `db.read` whose body is
+/// held is enough for it, after a write.
+///
 /// Throws `SQLiteTestingError` where `call` ends and has waited for none, and `CancellationError` where the test is cancelled,
 /// which cancels `call` too. It returns also where the lock was given in the moment since. The first wait of the writer after
 /// this was called is taken for that of `call`, so the test has no other write of `db` begin beside it. The calls of `db`'s writer
@@ -49,10 +52,17 @@ private func callWaitingForALock<T: Sendable>(
     task.cancel()
     throw CancellationError()
   }
-  let (asked, other, calls) =
+  let (asked, holder, other, calls) =
     connections == .writer
-    ? ("onTheWriterOf", "onAReaderOf", "a read or a writeCopy(to:)")
-    : ("onAReaderOf", "onTheWriterOf", "a write, a vacuum() or an emptyWriteAheadLog()")
+    ? (
+      "onTheWriterOf",
+      "another connection hold the lock before, and until this has returned (for an emptyWriteAheadLog() a read begun after a write does so too, one of the same database)",
+      "onAReaderOf", "a read or a writeCopy(to:)"
+    )
+    : (
+      "onAReaderOf", "another connection hold the lock before, and until this has returned",
+      "onTheWriterOf", "a write, a vacuum() or an emptyWriteAheadLog()"
+    )
   let end =
     switch await task.result {
     case .success: "It returned"
@@ -60,6 +70,6 @@ private func callWaitingForALock<T: Sendable>(
     }
   throw SQLiteTestingError(
     description:
-      "the call given to callWaitingForALock(\(asked):) ended and waited for no lock: have another connection hold the lock before, and until this has returned; open the database with a busyTimeout above zero, where it is \(db.busyTimeout); and give \(calls) to callWaitingForALock(\(other):). \(end)"
+      "the call given to callWaitingForALock(\(asked):) ended and waited for no lock: have \(holder); open the database with a busyTimeout above zero, where it is \(db.busyTimeout); and give \(calls) to callWaitingForALock(\(other):). \(end)"
   )
 }
