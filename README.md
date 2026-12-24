@@ -763,8 +763,10 @@ deleted, with an empty one made in its place or none. A step that is taken wrong
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
 
 1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
-   - Where none was, make a new, empty database, as "A log without its database" says above its steps. You are done, and do not
-     take step 2.
+   - Where none was, and the database is at another path, give the program that path, and make no database at `F`. You are done,
+     and do not take step 2.
+   - Where none was, and there is no database yet, make a new, empty one, as "A log without its database" says above its steps.
+     You are done, and do not take step 2.
    - Where one was there, or you cannot find it out, go on to step 2.
 
 2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
