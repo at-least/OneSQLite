@@ -481,58 +481,57 @@ section, take it as it stands there, with what is said here for it.
 ## A file that was replaced during the open
 
 An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path was not the
-same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first what
-put, moved or deleted the file, or changed the link, and see that it does not do so again. Then look with `ls -l 'F'` what is
-there now:
+same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first
+what put, moved or deleted the file, or changed the link, and see that it does not do so again. Then look with `ls -l 'F'`
+what is there now:
 
 - *No file is at `F`.* Take the steps of "An empty file without a log" above from its step 2 on: they hold here too. A file
   that was moved away goes back only where they say so, when every program is ended. Under a program that runs on, its return
   makes the program's reads fail, and what the program writes then is lost.
-- *A file is there, and the error says that a link was pointed to another file.* The path leads to another database now, whose
-  log and journal are its own: leave all three, and ask the owner of the data whether it is the right one. End each program
-  that has the first file open still, as `sudo lsof -p <pid>` shows, by its own way: the rows that it wrote stay in that file
-  and its log. Then open the database again.
-- *A file is there, and the error says that the one from before is there again.* Leave its log and its journal, and open the
-  database again.
-- *Any other file is there, or you are not sure.* Take these steps. Nobody has to know whose the log is.
+- *A file is there.* Take these steps, whatever the error says was met, and whoever's the log is.
 
-1. **Keep every program out.** Let none open the database before step 6 says so, by this path or by another that leads there,
-   and see that nothing starts one by itself. Until step 6 move, delete and change nothing there, and do not open the file
-   with `sqlite3`.
+1. **Keep every program out.** Let none open the database before step 6 says so, by this path or another, and see that
+   nothing starts one by itself. Until step 6 move, delete and change nothing at the path, and do not open the file with
+   `sqlite3`.
 2. **Stop the programs that have the database open**, the file at `F` or one that was there before.
    - `sudo lsof -p <pid>` shows the files of a program that uses this database, and `sudo lsof 'L'` and `sudo lsof +L1` can
      name programs that you did not think of. Run `sudo kill -STOP <pid>` for each that has it open, and go on when
      `ps -o state= -p <pid>` prints a `T`. End one that does not have it open and may try again.
-   - Then compare the numbers: `sudo lsof -p <pid>` has one for each file under `NODE`, on Linux and on macOS, and
-     `ls -i 'F' 'L'` prints those of the two at the path. A program whose file or whose log has another number may be the last
-     that has it.
-3. **Copy what is at the path** into one new folder: `F`, `L`, and the journal, which is `F` with `-journal` after its name,
-   as far as they are there.
-4. **End the programs, and copy once more.**
-   - One with another number, on Linux: take its file and its log out, as "Take a deleted file out of a program on Linux" below
-     says, into a new folder for each program, also where `/proc/<pid>/fd` shows one without `(deleted)`. Then run
-     `sudo kill -KILL <pid>`.
-   - One with another number, on macOS or where `/proc/<pid>/fd` is refused to you: leave it stopped until step 6.
-   - Then each one with the same numbers: run `sudo kill -CONT <pid>`, and end it by its own way, not by `kill -KILL`. Its
-     close can write rows into the file that the log lacks.
-   - Then copy what is at the path into another new folder, as in step 3.
-5. **Have the owner of the data say which copy is right** for `F`.
-   - Make of each folder new ones to look into: the file alone, the file with its log, and, where there is a journal, the file
-     with that and with both. They keep their names, by which SQLite finds them. Open the file with `sqlite3` in these alone.
-   - One where `PRAGMA integrity_check` answers anything but `ok` is not right. An `ok` proves nothing, as the log of another
-     file can give it too: show the owner the rows of each.
-   - Where several have the same rows, take none that was taken out of a program, which can be a mix of two files, and of the
-     others one with the log.
-6. **Make `F` like the right one**, once the owner has said which it is.
+   - Compare the numbers of the file, the log and the journal, which is `F` with `-journal` after its name:
+     `sudo lsof -p <pid>` has those that a program has open under `NODE`, and `ls -i` prints those at the path.
+   - Where a link in the path was changed there are two paths, that of the file now and that of the first one. Steps 2 to 4
+     are for both.
+3. **Copy everything before you end a program**, each of these into a new folder:
+   - the file, the log and the journal at the path, and those of a file that was at the path and has another name now;
+   - on Linux, those of each program that has one with another number, or one that is gone from the path. Take them out of
+     each program apart, as "Take a deleted file out of a program on Linux" below says, and leave it stopped.
+4. **End the programs that have nothing of their own**: those whose numbers are all at the path. But leave one stopped where
+   a program with another number has the same file or log open, as its end can take rows from that program.
+   - Those with a log or a journal open: run `sudo kill -CONT <pid>` for all of them, as one can wait for another, and then
+     end each by its own way, which can write rows that no copy has.
+   - Those with neither: run `sudo kill -KILL <pid>`. They have nothing to save, and could write into a mix.
+   - Leave every other program stopped, and copy once more what is at the path, into a new folder.
+5. **Have the owner of the data say which copy is right.**
+   - For each different file that you copied make new folders to look into: the file alone, with each log that you copied,
+     with each journal, and with the log and the journal of its own copy. Give them their names at the path, and open the
+     file with `sqlite3` in these folders alone.
+   - Show the owner the rows of each. An `ok` of `PRAGMA integrity_check` proves nothing: a mix gives it too, and a file that
+     a journal has cut to no bytes. Any other answer says that the copy is wrong, but for lines that begin with
+     `malformed inverted index for FTS5 table` or `fts5: `, which speak of a full-text index alone.
+6. **Make `F` like the right one.**
    - Move `F` to a new folder, with all that has its name and `-wal`, `-shm` or `-journal` after it.
-   - Do this with each program that is stopped still: run `touch 'F'`, and where the right one is the file alone, copy the log
-     of step 3 to `L`. Then run `sudo kill -CONT <pid>`, take "Have a running program give its rows" below, and move away
-     what is at the path as before.
-   - Copy the right one to the path from the folder that it was made of, and nothing else of that folder: where it is the file
-     alone, leave the log there. Copy its log and its journal first, and then the file. Open the database again.
-   - Keep every folder, and tell the owner in which of them, or in which answers of a program, the rows of the old file are,
-     and whether the file showed them alone or with its log. Open only copies: beside a log of another file a file loses its
-     rows. Where the owner wants such rows in the database, "Write copied rows into a backup" below says how.
+   - End each program that is stopped still. Where the file and the log that it has open were copied, and the owner misses
+     none of its rows, run `sudo kill -KILL <pid>`. Any other gives its rows first: make an empty file at the path that its
+     file had, with its folder where that is gone too, and no log, run `sudo kill -CONT <pid>`, take "Have a running program
+     give its rows" below, and move away what is at that path as before.
+   - Copy the right one to the path from step 3 or 4, as `sqlite3` changes the folders of step 5. Where the owner chose it
+     with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
+     file that "Write copied rows into a backup" below makes of them. Open the database again.
+   - Keep every folder and answer, and tell the owner which have rows of the other database.
+
+On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
+program gives. Its reads can fail, or give rows of the other database too. Where it had no log open, they can lack the last
+writes, which are in a log of step 3 that nobody can safely join to its file. Tell the owner so, and keep that log.
 
 ## Take a deleted file out of a program on Linux
 
@@ -543,11 +542,12 @@ programs are ended or run on.
 1. Run `sudo kill -STOP <pid>` for every program that has the file or the log open. The stop is not there at once: go on only
    when `grep State /proc/<pid>/status` says `T (stopped)` for each of them. From then on none of them writes.
 2. Find the number of the file in `sudo ls -l /proc/<pid>/fd` of one of them. A deleted file is shown there with `(deleted)`
-   after the path it had, which is a new one in place of `F` or `L` where it was renamed first. Where a program has it open
-   under several numbers, take any one of them.
+   after the path it had, which is a new one in place of `F` or `L` where it was renamed first. Of several numbers of one
+   file, which have the same first number in `sudo ls -lLi`, take any one.
 3. Look at its owner and its permissions with `sudo ls -lL /proc/<pid>/fd/<number>`, and write them down.
-4. Make one new folder for all that you take out here. Run `sudo cp /proc/<pid>/fd/<number> <new folder>/<name>`, with the
-   name of `F` for the file and the name of `L` for the log.
+4. Make one new folder for all that you take out here, and a further one for each different file or log of the same name. Run
+   `sudo cp /proc/<pid>/fd/<number> <new folder>/<name>`, with the name of `F` for the file, the name of `L` for the log, and
+   for a journal that of `F` with `-journal` after it.
 5. Compare each copy, also a log alone, with `sudo cmp /proc/<pid>/fd/<number> <new folder>/<name>`, which prints nothing
    where the two are the same. The originals may be gone with the programs.
 
