@@ -411,6 +411,25 @@ extension SQLTests {
     }
   }
 
+  @Test func aListIsAskedAfterAnANDWhetherItIsEmpty() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let (none, some): ([Int64], [Int64]) = ([], [2, 3])
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        let ofNone: Int64 = try tx.oneValue(
+          "SELECT count(*) FROM \"t\" WHERE \"x\" < 3 AND (\(none)) IS NULL")
+        #expect(ofNone == 2)
+        let ofSome: Int64 = try tx.oneValue(
+          "SELECT count(*) FROM \"t\" WHERE \"x\" < 3 AND (\(some)) IS NULL")
+        #expect(ofSome == 0)
+        let all: [Int64] = try tx.values(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" > 1 AND (\(some)) IS NOT NULL ORDER BY \"x\"")
+        #expect(all == [2, 3])
+      }
+    }
+  }
+
   /// SQLite takes the first element: the DELETE would take one row of the two, and one of an empty list none.
   @Test func aListWhereSQLiteTakesOneValueIsRefusedBeforeARowIsReadOrWritten() async throws {
     try await withScratch { folder in

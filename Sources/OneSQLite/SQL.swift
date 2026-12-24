@@ -132,14 +132,29 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       let list = i - openingOfAList.count...i + 1
       // more beside it in the parentheses is a subquery that the caller wrote, as one with a LIMIT
       let whole = inParentheses(list, of: tokens)
-      if whole != list, takesOneValueNext(after: tokens[..<whole.lowerBound]) { return number }
+      guard whole != list, takesOneValueNext(after: tokens[..<whole.lowerBound]) else { continue }
+      // to SQLite an AND's operand is all of `(…) IS NULL`, by which a caller asks whether the list is empty
+      let isAskedWhetherItIsEmpty =
+        tokens[whole.lowerBound - 1].isWord("AND")
+        && beginsWithATestForNull(tokens[(whole.upperBound + 1)...])
+      if !isAskedWhetherItIsEmpty { return number }
     }
     return nil
   }
   private static let openingOfAList = tokens(of: [listOpening])
 
+  /// Whether an `IS NULL` is next, in any way that SQLite has to write it or its opposite.
+  private static func beginsWithATestForNull(_ tokens: some Collection<Token>) -> Bool {
+    guard let first = tokens.first else { return false }
+    if first.isWord(among: ["ISNULL", "NOTNULL"]) { return true }
+    // of IS NOT DISTINCT FROM NULL, all that can stand before the NULL
+    return tokens.first { !$0.isWord(among: ["IS", "NOT", "DISTINCT", "FROM"]) }?.isWord("NULL")
+      ?? false
+  }
+
   /// Whether the last token ends a comparison, a LIKE, a GLOB or a MATCH, or is the BETWEEN or the AND before a bound. Which
-  /// AND is a BETWEEN's is not told: SQLite takes one value after any other too, and asks whether that is 0.
+  /// AND is a BETWEEN's is not told: SQLite takes one value after any other too, and asks whether that is 0. So the list in
+  /// `BETWEEN 1 AND (…) IS NULL`, where the bound is the list alone, is taken for one that is asked whether it is empty.
   private static func takesOneValueNext(
     after tokens: some BidirectionalCollection<Token>
   ) -> Bool {

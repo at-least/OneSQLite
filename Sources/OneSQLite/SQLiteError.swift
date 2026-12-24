@@ -230,7 +230,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case valueOrdersNothing(sql: String, valueNumber: Int)
   /// A list in parentheses right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`,
   /// `IS NOT DISTINCT FROM`, `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, where SQLite would use its first element alone and an
-  /// empty list as NULL. After no other operator (`+`, `||`, `OR`, `->`), nor before one, is a list refused. Also the SELECT that a list is written as, where the caller wrote it by hand:
+  /// empty list as NULL. `AND (\(ids)) IS NULL`, and each other test for NULL there, asks whether the list is empty, and is taken.
+  /// After no other operator (`+`, `||`, `OR`, `->`), nor before one, is a list refused. Also the SELECT that a list is written as, where the caller wrote it by hand:
   /// `= (SELECT "value" FROM json_each(\(json)))`. One that means the first element ends it with `LIMIT 1`, which is taken.
   case listTakenForOneValue(sql: String, valueNumber: Int)
   case wrongCall(sql: String, returnsRows: Bool)

@@ -1608,7 +1608,7 @@ At run time, before SQLite runs anything, a call is refused when
   \(term) || '%'` instead, or in a name's place), or as a whole term of an `ORDER BY`, `GROUP BY` or `PARTITION BY`, the
   first or a later one, where it would be a constant that orders nothing;
 - a list stands in parentheses right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`,
-  `IS NOT DISTINCT FROM`, `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, as in `"id" = (\(ids))`, where SQLite would use its first element alone: `IN (\(ids))` and `NOT IN (\(ids))` take them all;
+  `IS NOT DISTINCT FROM`, `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, as in `"id" = (\(ids))`, where SQLite would use its first element alone: `IN (\(ids))` and `NOT IN (\(ids))` take them all. `AND (\(ids)) IS NULL`, which asks whether the list is empty, is taken;
 - `value`, `oneValue` or `values` is given a statement of more than one column. Where a table gained a column since a
   `SELECT *` of it was prepared, the refusal comes once SQLite has begun to read; a statement that writes is refused before
   it writes, always;

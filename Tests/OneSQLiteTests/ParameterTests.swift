@@ -322,6 +322,11 @@ import Testing
       "SELECT 1 FROM \"t\" WHERE \"x\" NOT BETWEEN 1 AND (\(ids))",
       // no comparison, and not told from the AND of a BETWEEN: SQLite asks whether the first element is 0
       "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) IS 3",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) NOT IN (3)",
+      // not of the list alone: the sum, and whether the comparison is NULL
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) + 1",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) IS NULL",
       "DELETE FROM \"t\" WHERE \"x\" = (\([String]()))", "UPDATE \"t\" SET \"x\" = (\(ids))",
     ] as [SQL])
   func aListThatSQLiteWouldTakeForOneValueIsNamed(_ sql: SQL) {
@@ -342,6 +347,12 @@ import Testing
       "SELECT 1 FROM \"t\" WHERE \"x\" BETWEEN 1 AND 2 AND \"x\" IN (\(ids))",
       "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND EXISTS (\(ids))",
       "SELECT 1 FROM \"t\" WHERE \"x\" LIKE (\(ids) LIMIT 1)",
+      // whether the list is empty, which AND leaves whole
+      "SELECT 1 WHERE (\(ids)) IS NULL", "SELECT 1 WHERE 1 AND (\(ids)) IS NULL",
+      "SELECT 1 WHERE 1 AND ((\(ids))) is not null", "SELECT 1 WHERE 1 AND (\(ids)) ISNULL",
+      "SELECT 1 WHERE 1 AND (\(ids)) NOTNULL", "SELECT 1 WHERE 1 AND (\(ids)) NOT NULL",
+      "SELECT 1 WHERE 1 AND (\(ids)) IS NOT DISTINCT FROM NULL",
+      "SELECT 1 WHERE 1 AND (\(ids)) IS DISTINCT FROM NULL AND 1",
       // the caller's own subquery, of the largest
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids) ORDER BY 1 DESC LIMIT 1)",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (SELECT max(\"value\") FROM (\(ids)))",
