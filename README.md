@@ -582,14 +582,16 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
      `sudo find / -name 'app.db-wal'`, and take the last of these points with each that you find, as another database can
      have that name too. Where you find none, tell the owner of the data that the last writes can be missing. Go on to step
      4.
-   - *One is at `L`, and who moved the file says that they moved this log with it, or all that was beside it.* It is the
-     file's own. Leave any other where it is, tell the owner of the data of it, and go on to step 4.
+   - *One is at `L` itself, and who moved the file says that this log stood beside the file and was moved there with it.* It
+     is the file's own. Leave any other where it is, tell the owner of the data of it, and go on to step 4.
    - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is there.* It is of that program,
      and the file's own. Go on to step 4.
-   - *One has the old name of the file with `-wal` after it, and is the only one with bytes; nothing is at the old path; and
-     no program was started with `F` since the move.* It is the file's own, and was left behind. Put it at `L`, before any
-     program opens the file there. Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was
-     moved from `old/app.db` to `new/main.db` it is this, with `sudo` before it where the files are another user's:
+   - *One has the old name of the file with `-wal` after it, in the old folder or in the new one, and is the only one with
+     bytes; nothing is at the old path; and no program was started with `F` since the move.* It is the file's own, and was
+     left behind, or was moved and not renamed with the file. Put it at `L`, before any program opens the file there. Where a
+     log of 0 bytes is at `L`, move that to a new folder first. For a file that was moved from `old/app.db` to `new/main.db`
+     it is this, with `new/app.db-wal` as the first path where the log is in the new folder, and with `sudo` before it where
+     the files are another user's:
 
      ```sh
      mv 'old/app.db-wal' 'new/main.db-wal'
