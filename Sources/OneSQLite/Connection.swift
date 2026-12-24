@@ -433,7 +433,9 @@ private struct Parsed {
   let makesSchema: Bool
   let altersTable: Bool
   let analyzes: Bool
-  let isPragma: Bool
+  /// It is a PRAGMA, of which SQLite makes the answer of some, as of foreign_key_check, as it prepares them, or an EXPLAIN,
+  /// whose every answer it makes so.
+  let isAnsweredAsPrepared: Bool
   let firstWrite: AuthorizedWrite?
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
@@ -1336,14 +1338,14 @@ struct ReadLimit: Sendable {
   private func keptStatement(for sql: String, pieces: [String]) throws(SQLiteError) -> Parsed {
     useCount += 1
     let exact = ExactText(sql)
-    if let found = kept[exact], !found.parsed.isPragma {
+    if let found = kept[exact], !found.parsed.isAnsweredAsPrepared {
       kept[exact] = (found.parsed, useCount)
       return found.parsed
     }
     var parsed = try makeStatement(sql, pieces: pieces)
-    // SQLite makes the answer of some, as of foreign_key_check, as it prepares them, by the schema that this connection read
-    // last, and a step of them does not find out that it changed since: they would give no row of what is new
-    if parsed.isPragma {
+    // the answer is by the schema that this connection read last, and a step does not find out that it changed since: a
+    // PRAGMA would give no row of what is new, and an EXPLAIN the plan from before an index
+    if parsed.isAnsweredAsPrepared {
       unsafe parsed.statement.finalize()
       try readSchemaAsItStands(inCallOf: sql)
       parsed = try makeStatement(sql, pieces: pieces)
@@ -2091,7 +2093,9 @@ struct ReadLimit: Sendable {
           Parsed(
             statement: statement, makesSchema: report.makesSchema,
             altersTable: report.alteredTable != nil,
-            analyzes: report.analyzes, isPragma: report.isPragma, firstWrite: report.firstWrite,
+            analyzes: report.analyzes,
+            isAnsweredAsPrepared: report.isPragma || statement.isExplain,
+            firstWrite: report.firstWrite,
             length: length,
             // the text is looked through only where the statement returns columns: a long INSERT returns none. Not only where it
             // returns one: a statement of two can come down to one, and gain one again
