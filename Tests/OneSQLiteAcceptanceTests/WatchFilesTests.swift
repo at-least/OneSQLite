@@ -27,7 +27,8 @@ import Testing
       do {
         try await db.writeCopy(to: copy)
         await tellAPerson(
-          "\(lost). A whole copy is at \(copy). Do not end this program before you have looked at it."
+          "\(lost). A whole copy is at \(copy). Another program can write after it, so do not end this one: "
+            + "take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
         )
       } catch {
         await tellAPerson(

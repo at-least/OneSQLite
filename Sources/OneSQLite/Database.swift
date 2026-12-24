@@ -244,6 +244,7 @@ public final class SQLiteDatabase: Sendable {
   /// - the open met the log or the `-shm` file of another database beside the file;
   /// - the log or the `-shm` file was deleted while the database was open here, which `lostFiles()` tells, and another program
   ///   has opened the path since: what it wrote may be missing, and each of the two may have written over the other's.
+  ///   A row of its own that a copy then lacks can still be read inside a `write`, whose connection has it in its memory.
   ///
   /// Cancelled before a reader is free for it, it throws `CancellationError` and makes nothing. After that it runs to its end,
   /// and its caller waits for that: the copy is then there.
