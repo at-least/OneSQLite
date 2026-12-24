@@ -714,13 +714,21 @@ final class ReadLimit: Sendable {
         busyTimeout: busyTimeout))
   }
 
+  private static let whatLimitsThreads: String = {
+    #if os(Linux)
+      " (ulimit -u and ulimit -v, which a systemd service has as LimitNPROC and LimitAS, and its TasksMax)"
+    #else
+      ""
+    #endif
+  }()
+
   static func refusedForWantOfAThread(
     _ path: String, reason: Int32, threads: Int, busyTimeout: Duration
   ) -> SQLiteError {
     refusedToOpen(
       path, log: log(ofDatabaseAt: path), code: SQLITE_CANTOPEN,
       saying:
-        "the system did not start one of the \(threads) threads that an open database has: \(unsafe String(cString: strerror(reason))) (errno \(reason)): close the databases that are no longer used, end threads of this program, or raise what limits it (ulimit -u and ulimit -v, or TasksMax and MemoryMax of its service)",
+        "the system did not start one of the \(threads) threads that an open database has: \(unsafe String(cString: strerror(reason))) (errno \(reason)): close the databases that are no longer used, end threads of this program, or raise what limits its threads or its address space\(whatLimitsThreads)",
       busyTimeout: busyTimeout)
   }
 

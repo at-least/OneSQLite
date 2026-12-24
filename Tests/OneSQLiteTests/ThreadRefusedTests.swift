@@ -42,7 +42,7 @@ import Testing
           }
           #expect(
             refused?.description
-              == "cannot open `\(path)`: the system did not start one of the 5 threads that an open database has: Resource temporarily unavailable (errno 11): close the databases that are no longer used, end threads of this program, or raise what limits it (ulimit -u and ulimit -v, or TasksMax and MemoryMax of its service)"
+              == "cannot open `\(path)`: the system did not start one of the 5 threads that an open database has: Resource temporarily unavailable (errno 11): close the databases that are no longer used, end threads of this program, or raise what limits its threads or its address space (ulimit -u and ulimit -v, which a systemd service has as LimitNPROC and LimitAS, and its TasksMax)"
           )
           // by its folder, as this process also has what tests beside this one had open when it was started
           let stillOpen = try openPaths().filter { $0.contains(folder) }

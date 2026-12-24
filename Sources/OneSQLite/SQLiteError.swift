@@ -286,6 +286,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `cp` does, is to a program that has it open as one emptied in place, and not as one renamed. The package's words for
   /// what is no database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
+  /// Two causes are not in the file, and the failure's step is `openCheck` for both. The system gave one of the five connections
+  /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
+  /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
+  /// path elsewhere: the words say which it was, and what is done then README says under "A file that was replaced during the
+  /// open".
+  ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
   /// none was. The next open must be allowed to write both.
