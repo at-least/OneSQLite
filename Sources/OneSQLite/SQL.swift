@@ -39,7 +39,10 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   static func parameter(_ number: Int) -> String { "\(parameterPrefix)\(number)" }
   static let listOpening = "SELECT \"value\" FROM json_each("
 
-  /// The first value that is a whole term of an ORDER BY, a GROUP BY or a PARTITION BY, in parentheses too.
+  // Each function below whose `tokens` have an `Int` as their index reads them from 0 on, as an array has them. A slice
+  // counts on from where it was cut, and would be read at the wrong places: give an `Array` of it.
+
+  /// The first value that is a whole term of an ORDER BY, a GROUP BY or a PARTITION BY, in parentheses and with a COLLATE too.
   static func orderingValueNumber<Tokens: RandomAccessCollection<Token>>(in tokens: Tokens) -> Int?
   where Tokens.Index == Int {
     // whether a comma stands between two terms of an ordering: outside of all parentheses, and in each that is open
@@ -56,7 +59,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
           isOrdering[isOrdering.count - 1] = false
         }
       case .value(let number):
-        let whole = inParentheses(i...i, of: tokens)
+        // before the value it has the parentheses alone, which the depth below is counted by
+        let whole = inParenthesesAndCollated(i, of: tokens)
         guard whole.lowerBound > 0, isOrdering[isOrdering.count - 1 - (i - whole.lowerBound)]
         else { continue }
         let before = tokens[whole.lowerBound - 1]
@@ -71,20 +75,34 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return nil
   }
 
-  /// Whether a term of an ordering ends with the token at `last`, or with each COLLATE and its name that follow it.
+  /// Whether a term of an ordering ends with the token at `last`.
   private static func aTermEnds<Tokens: RandomAccessCollection<Token>>(
     after last: Int, in tokens: Tokens
   ) -> Bool where Tokens.Index == Int {
-    var next = last + 1
-    // an operator that stands after its operand, and the expression can go on: `… COLLATE NOCASE = "name"`
-    while next < tokens.count, tokens[next].isWord("COLLATE") { next += 2 }
-    guard next < tokens.count else { return true }
-    let token = tokens[next]
+    guard last + 1 < tokens.count else { return true }
+    let token = tokens[last + 1]
     return [UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains { token == .mark($0) }
       || token.isWord(among: [
         "ASC", "DESC", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
         "GROUPS", "UNION", "EXCEPT", "INTERSECT", "ON", "RETURNING",
       ])
+  }
+
+  /// The value at `i` with all that leaves it the one value it is: each COLLATE and its name after it, and each pair of
+  /// parentheses that holds this and nothing else, in any order. The expression can go on after them, as in
+  /// `… COLLATE NOCASE = "name"`.
+  private static func inParenthesesAndCollated<Tokens: RandomAccessCollection<Token>>(
+    _ i: Int, of tokens: Tokens
+  ) -> ClosedRange<Int> where Tokens.Index == Int {
+    var whole = i...i
+    while true {
+      var wider = inParentheses(whole, of: tokens)
+      while wider.upperBound + 2 < tokens.count, tokens[wider.upperBound + 1].isWord("COLLATE") {
+        wider = wider.lowerBound...wider.upperBound + 2
+      }
+      if wider == whole { return whole }
+      whole = wider
+    }
   }
 
   /// `inner` with each pair of parentheses that holds it and nothing else.
