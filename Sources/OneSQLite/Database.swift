@@ -91,17 +91,21 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// One IMMEDIATE transaction, rolled back when `body` throws; writes run one at a time, in the order called.
-  /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before it starts: `CancellationError`
-  /// and the body never runs; once started, it runs to its end.
+  /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before `body` starts, also while the write
+  /// waits for another program's lock: `CancellationError` at once, and `body` never runs. Once started, it runs to its end.
   ///
   /// `body` runs on the writer's thread, outside the caller's task: a `@TaskLocal` has its default value there and
   /// `Task.isCancelled` is false. Read either before the call, into a constant `body` captures.
   @discardableResult
   public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
-    try await writer.perform { connection in
+    try await writer.perform(in: Self.writing) { connection in
       try Self.write(on: connection, checkingForeignKeys: false, body)
     }
   }
+
+  private static let writing = Lane.Frame(
+    begin: { try $0.control("BEGIN IMMEDIATE", during: .beginWrite) },
+    undo: { $0.rollbackIfOpen() }, end: { _ in })
 
   @available(
     *, unavailable,
@@ -120,17 +124,25 @@ public final class SQLiteDatabase: Sendable {
   public func writeWithoutForeignKeys<T: Sendable>(
     _ body: @Sendable (SQLiteWriteTx) throws -> T
   ) async throws -> T {
-    try await writer.perform { connection in
-      // SQLite takes this PRAGMA only outside a transaction
-      try connection.control("PRAGMA foreign_keys = OFF", during: .beginWrite)
-      defer { connection.enforceForeignKeys() }
-      return try Self.write(on: connection, checkingForeignKeys: true, body)
+    try await writer.perform(in: Self.writingWithoutForeignKeys) { connection in
+      try Self.write(on: connection, checkingForeignKeys: true, body)
     }
   }
+
+  /// SQLite takes the PRAGMA only outside a transaction.
+  private static let writingWithoutForeignKeys = Lane.Frame(
+    begin: {
+      try $0.control("PRAGMA foreign_keys = OFF", during: .beginWrite)
+      try writing.begin($0)
+    },
+    undo: writing.undo, end: { $0.enforceForeignKeys() })
 
   /// Rebuilds the file to the size its rows need, with SQLite's VACUUM. Returns whether the file has its new size
   /// already: not while a read under way still needs the log, and then a later write brings it. Needs free disk
   /// space of about the file's size; the `-wal` file keeps its size until `emptyWriteAheadLog()` cuts it or `close()` removes it.
+  ///
+  /// Cancelled while the calls before it run, it throws `CancellationError` and rebuilds nothing. After that it runs to its
+  /// end, its wait for another program's lock included, and its caller waits for that: SQLite waits and rebuilds in one call.
   @discardableResult
   public func vacuum() async throws -> Bool {
     try await writer.perform { connection in try connection.vacuum() }
@@ -142,7 +154,9 @@ public final class SQLiteDatabase: Sendable {
   ///
   /// It waits for the reads under way, and the writes called after it wait behind it, those of other connections too;
   /// reads go on. A read, or another connection's write, that lasts past the `busyTimeout` of the open ends it
-  /// with `SQLiteError.busy`: call again. Cancelled before it starts, it throws `CancellationError` and empties nothing.
+  /// with `SQLiteError.busy`: call again. Cancelled while the calls before it run, it throws `CancellationError` and empties
+  /// nothing. After that it goes on to its end, its waits included, and its caller waits for that: SQLite waits and copies in
+  /// one call.
   public func emptyWriteAheadLog() async throws {
     try await writer.perform { connection in try connection.emptyWriteAheadLog() }
   }
@@ -153,26 +167,21 @@ public final class SQLiteDatabase: Sendable {
     try await writer.perform { connection in connection.pagesWritten }
   }
 
+  /// In the transaction that `writing` began.
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
-    try connection.control("BEGIN IMMEDIATE", during: .beginWrite)
     let tx = SQLiteWriteTx(connection)
-    do {
-      let value = try run(body, with: tx)
-      guard connection.isInTransaction else { throw SQLiteError.rolledBack(sql: nil) }
-      if let sql = tx.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
-      if checkingForeignKeys {
-        let violations = try connection.foreignKeyViolations()
-        guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
-      }
-      // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the catch rolls it back
-      try connection.control("COMMIT", during: .commit)
-      return value
-    } catch {
-      connection.rollbackIfOpen()
-      throw error
+    let value = try run(body, with: tx)
+    guard connection.isInTransaction else { throw SQLiteError.rolledBack(sql: nil) }
+    if let sql = tx.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
+    if checkingForeignKeys {
+      let violations = try connection.foreignKeyViolations()
+      guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
     }
+    // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the frame rolls it back
+    try connection.control("COMMIT", during: .commit)
+    return value
   }
 
   /// `tx` ends before its transaction does, so a value that escaped its body never meets a later call's.
@@ -195,34 +204,34 @@ public final class SQLiteDatabase: Sendable {
   /// One snapshot, taken when `body` starts; reads run side by side. Cancellation, and a `@TaskLocal` in
   /// `body`, as `write`'s.
   ///
-  /// Past `limit`, counted from the call, a body still waiting for a reader never runs, and one that started has its
-  /// running statement stopped and its later ones refused: `SQLiteError.timedOut`. A body that asks SQLite for
-  /// nothing more returns its value, however late.
+  /// Past `limit`, counted from the call, a body still waiting for a reader, or for another program's lock on the file,
+  /// never runs, and one that started has its running statement stopped and its later ones refused:
+  /// `SQLiteError.timedOut`. A body that asks SQLite for nothing more returns its value, however late.
   public func read<T: Sendable>(
     within limit: Duration? = nil, _ body: @Sendable (SQLiteReadTx) throws -> T
   ) async throws -> T {
     let limit = limit.map(ReadLimit.init)
-    return try await readers.perform(within: limit) { connection in
+    return try await readers.perform(within: limit, in: Self.reading) { connection in
       if let limit, limit.hasPassed { throw limit.neverStartedError }
-      try connection.control("BEGIN DEFERRED", during: .beginRead)
       let tx = SQLiteReadTx(connection, readOnly: true)
-      do {
-        // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
-        _ = try connection.pragma("PRAGMA schema_version", during: .beginRead)
-        let value =
-          if let limit {
-            try connection.limited(to: limit) { try Self.run(body, with: tx) }
-          } else {
-            try Self.run(body, with: tx)
-          }
-        try connection.control("COMMIT", during: .commit)
-        return value
-      } catch {
-        connection.rollbackIfOpen()
-        throw error
-      }
+      let value =
+        if let limit {
+          try connection.limited(to: limit) { try Self.run(body, with: tx) }
+        } else {
+          try Self.run(body, with: tx)
+        }
+      try connection.control("COMMIT", during: .commit)
+      return value
     }
   }
+
+  private static let reading = Lane.Frame(
+    begin: {
+      try $0.control("BEGIN DEFERRED", during: .beginRead)
+      // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
+      _ = try $0.pragma("PRAGMA schema_version", during: .beginRead)
+    },
+    undo: { $0.rollbackIfOpen() }, end: { _ in })
 
   @available(
     *, unavailable,

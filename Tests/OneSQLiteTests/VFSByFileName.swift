@@ -125,6 +125,19 @@ enum VFSByFileName {
     nonisolated(unsafe) let methods: UnsafePointer<sqlite3_io_methods>
   }
 
+  /// Each time SQLite's layer refuses it a lock that another connection holds is counted: the one of the whole file, and in
+  /// WAL that of the writer. SQLite then waits, and asks again.
+  static let itsRefusedLocksAreCounted = "its-refused-locks-are-counted.db"
+  private static let refusedLocks = Mutex<[String: Int]>([:])
+
+  static func refusedLocks(in folder: URL) -> Int {
+    refusedLocks.withLock { $0[folder.lastPathComponent, default: 0] }
+  }
+
+  fileprivate static func countARefusedLock(of path: String) {
+    refusedLocks.withLock { $0[folderName(path), default: 0] += 1 }
+  }
+
   private static func folderName(_ path: String) -> String {
     URL(filePath: path).deletingLastPathComponent().lastPathComponent
   }
@@ -190,6 +203,14 @@ enum VFSByFileName {
         }
         unsafe file.pointee.pMethods = unsafe watchingMethods(as: methods)
         VFSByFileName.noteAMoment(after: "the open of", of: path)
+      }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.itsRefusedLocksAreCounted),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsCountingRefusedLocks(as: methods)
       }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods,
@@ -279,6 +300,28 @@ private func watchingMethods(as methods: UnsafePointer<sqlite3_io_methods>)
     return code
   }
   return unsafe UnsafePointer(watching)
+}
+
+/// `methods`, but for the two that ask for a lock, whose refusals `VFSByFileName.countARefusedLock(of:)` counts.
+private func methodsCountingRefusedLocks(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let counting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe counting.initialize(to: methods.pointee)
+  unsafe counting.pointee.xLock = { file, level in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xLock(file, level)
+    if code == SQLITE_BUSY { VFSByFileName.countARefusedLock(of: watched.path) }
+    return code
+  }
+  unsafe counting.pointee.xShmLock = { file, offset, count, flags in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xShmLock(file, offset, count, flags)
+    // the first of the locks of the log's index is the writer's (https://sqlite.org/walformat.html, 2.3.1)
+    if code == SQLITE_BUSY, offset == 0 { VFSByFileName.countARefusedLock(of: watched.path) }
+    return code
+  }
+  return unsafe UnsafePointer(counting)
 }
 
 private func watched(_ file: UnsafeMutablePointer<sqlite3_file>?) -> VFSByFileName.WatchedFile? {

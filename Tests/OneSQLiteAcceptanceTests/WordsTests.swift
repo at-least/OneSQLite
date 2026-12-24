@@ -129,7 +129,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .timedOut(sql: nil, limit: .milliseconds(100)),
-    "this read waited its whole limit of 0.1 seconds for a free reader, so its body never ran: call again, and give the long reads that hold the readers a limit with db.read(within:)"
+    "this read waited its whole limit of 0.1 seconds for a free reader, or for another program's lock on the file, so its body never ran: call again; give the long reads that hold the readers a limit with db.read(within:), and where another program keeps the file locked, end its transaction or the program"
   ),
   (
     .timedOut(sql: nil, limit: .zero),

@@ -82,8 +82,22 @@ final class Lane: Sendable {
     }
   }
 
+  /// What the package does on the connection around a call's body, which waits outside meanwhile: so a caller that is
+  /// cancelled, or whose limit passes, while `begin` waits for another program's lock goes on at once, and its body never runs.
+  struct Frame: Sendable {
+    let begin: @Sendable (Connection) throws -> Void
+    /// Run where `begin` or the body threw, and where the caller went before its body could start.
+    let undo: @Sendable (Connection) -> Void
+    /// Run last, whatever happened, and before a caller that is still there goes on.
+    let end: @Sendable (Connection) -> Void
+
+    /// For work that is one call of SQLite's, or none, and so begins as its thread takes it.
+    static let none = Frame(begin: { _ in }, undo: { _ in }, end: { _ in })
+  }
+
   func perform<T: Sendable>(
-    within limit: ReadLimit? = nil, _ work: @Sendable (Connection) throws -> T
+    within limit: ReadLimit? = nil, in frame: Frame = .none,
+    _ work: @Sendable (Connection) throws -> T
   ) async throws -> T {
     // the job holds `work` only until it runs or is refused, both before the caller resumes: it never escapes
     try await withoutActuallyEscaping(work) { work in
@@ -99,7 +113,7 @@ final class Lane: Sendable {
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           guard job.arm(continuation) else { return }
-          if !enqueue({ job.run(on: $0) }) { job.refuse(SQLiteError.closed) }
+          if !enqueue({ job.run(on: $0, in: frame) }) { job.refuse(SQLiteError.closed) }
         }
       } onCancel: {
         job.refuse(CancellationError())
@@ -199,7 +213,14 @@ private final class Job<T: Sendable>: Sendable {
     waiting?.resume(throwing: error)
   }
 
-  func run(on connection: Connection) {
+  /// The job stays `queued` while the frame begins, and is taken only then: until its body runs it can be refused.
+  func run(on connection: Connection, in frame: Lane.Frame) {
+    guard isQueued else { return }
+    do { try frame.begin(connection) } catch {
+      frame.undo(connection)
+      frame.end(connection)
+      return refuse(error)
+    }
     var work: Work?
     let continuation: CheckedContinuation<T, any Error>? = state.withLock { state in
       guard case .queued(let queuedWork, let continuation) = state else { return nil }
@@ -207,7 +228,11 @@ private final class Job<T: Sendable>: Sendable {
       state = .running
       return continuation
     }
-    guard let continuation else { return }
+    guard let continuation else {
+      frame.undo(connection)
+      frame.end(connection)
+      return
+    }
     let result = Result<T, any Error> {
       guard let work else {
         fatalError(
@@ -216,8 +241,18 @@ private final class Job<T: Sendable>: Sendable {
       }
       return try work(connection)
     }
+    if case .failure = result { frame.undo(connection) }
+    frame.end(connection)
     work = nil
     state.withLock { $0 = .finished }
     continuation.resume(with: result)
+  }
+
+  /// False where it was refused while it waited its turn: nothing is begun for it.
+  private var isQueued: Bool {
+    state.withLock { state in
+      if case .queued = state { return true }
+      return false
+    }
   }
 }

@@ -128,13 +128,17 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
 - `read(within: .seconds(10)) { tx in … }` is a read with a time limit, counted from the call. Past it a read still
-  waiting for one of the four readers never runs its body; one that started has the statement SQLite is running
-  stopped and every later one refused; the caller gets `SQLiteError.timedOut`, also where the body catches the error,
-  and the reader serves the next read. Not stopped: the body's own Swift code (a body that asks SQLite for nothing
-  more returns its value, however late), one long step inside SQLite (the sort of a large result), and the wait for
-  another program's lock on the file while the read starts. A write has no limit.
-- A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
-  started runs to its end (a read's limit apart), and its transaction commits or rolls back as it would have.
+  waiting for one of the four readers, or for another program's lock on the file as it starts, never runs its body; one
+  that started has the statement SQLite is running stopped and every later one refused; the caller gets
+  `SQLiteError.timedOut`, also where the body catches the error, and the reader serves the next read. A reader that waits
+  for another program's lock waits on, as long as any call waits for one, and serves the next read only then. Not
+  stopped: the body's own Swift code (a body that asks SQLite for nothing more returns its value, however late), and one
+  long step inside SQLite (the sort of a large result). A write has no limit.
+- A caller cancelled before its body starts gets `CancellationError` at once and the body never runs, also where the call
+  waits for another program's lock: the transaction that then begins is empty and is rolled back. The calls behind it wait
+  for that lock as they would have. A body that has started runs to its end (a read's limit apart), and its transaction
+  commits or rolls back as it would have. `vacuum()` and `emptyWriteAheadLog()` have no body: once the calls before them have
+  ended they run to their end, their waits for a lock included, whether or not the caller is cancelled.
   A write that must run even though its caller was cancelled (one that corrects a row after the cancel) is called inside
   `withTaskCancellationShield` (Linux, macOS 27, iOS 27) or, on an older system, in a task of its own:
   `try await Task { try await db.write { … } }.value`.

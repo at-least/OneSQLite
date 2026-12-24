@@ -211,7 +211,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case dateOutOfRange(Date, sql: String, valueNumber: Int)
   case transactionEnded
   case closed
-  /// `sql` is nil when the body never ran: the whole limit went by waiting for a reader.
+  /// `sql` is nil when the body never ran: the whole limit went by waiting for a reader, or for another program's lock on
+  /// the file as the read started.
   case timedOut(sql: String?, limit: Duration)
   /// `sql` is nil when the body returned and there was nothing left to commit.
   case rolledBack(sql: String?)
@@ -389,7 +390,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       }
         ?? (limit <= .zero
           ? "this read was given a limit of \(limit), so its body never ran: give db.read(within:) a limit above zero"
-          : "this read waited its whole limit of \(limit) for a free reader, so its body never ran: call again, and give the long reads that hold the readers a limit with db.read(within:)")
+          : "this read waited its whole limit of \(limit) for a free reader, or for another program's lock on the file, so its body never ran: call again; give the long reads that hold the readers a limit with db.read(within:), and where another program keeps the file locked, end its transaction or the program")
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
