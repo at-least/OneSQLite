@@ -109,10 +109,8 @@ private struct TableWrites {
 private struct Writes {
   private var tables: [FoldedName: [Writer: TableWrites]] = [:]
   /// How often what is written to a table was looked up, or held against a key: so many times for each key, whatever the
-  /// count of the tables.
-  let looks = LookCount()
-
-  final class LookCount { var count = 0 }
+  /// count of the tables. A copy counts on by itself: what is looked up in one is said back by who made it.
+  var looks = 0
 
   init(_ writes: Set<AuthorizedWrite>) {
     for write in writes {
@@ -123,19 +121,21 @@ private struct Writes {
 
   /// Nil for a table that is not written.
   subscript(_ table: FoldedName) -> TableWrites? {
-    looks.count += 1
-    return tables[table].map { $0.values.reduce(into: TableWrites()) { $0.note($1) } }
+    mutating get {
+      looks += 1
+      return tables[table].map { $0.values.reduce(into: TableWrites()) { $0.note($1) } }
+    }
   }
 
   /// What the statement writes to a table, and each trigger, without the foreign keys' actions.
-  func byStatementAndTriggers(to table: FoldedName) -> [TableWrites] {
-    looks.count += 1
+  mutating func byStatementAndTriggers(to table: FoldedName) -> [TableWrites] {
+    looks += 1
     return (tables[table] ?? [:]).filter { $0.key != .action }.map(\.value)
   }
 
   /// By the statement itself, and not only by a trigger or a foreign key's action. A DROP TABLE writes to the table it drops.
-  func isWrittenByTheStatement(_ table: FoldedName) -> Bool {
-    looks.count += 1
+  mutating func isWrittenByTheStatement(_ table: FoldedName) -> Bool {
+    looks += 1
     return tables[table]?[.statement] != nil
   }
 
@@ -184,8 +184,8 @@ private struct DeclaredKey {
 
   /// What the key does to the rows that refer, where a row referred to goes or changes: its ON DELETE, its ON UPDATE,
   /// both or neither.
-  private func actions(on writes: TableWrites?, counting looks: Writes.LookCount) -> Set<Action> {
-    looks.count += 1
+  private func actions(on writes: TableWrites?, counting looks: inout Int) -> Set<Action> {
+    looks += 1
     guard let writes else { return [] }
     var actions: Set<Action> = []
     if writes.deletes { actions.insert(Action(name: onDelete, isOnUpdate: false)) }
@@ -227,7 +227,7 @@ private struct DeclaredKey {
   /// What the statement, its triggers and the keys' actions do to the rows that keys refer to, and from.
   private struct Changes {
     let keys: [DeclaredKey]
-    let written: Writes
+    var written: Writes
     let actions: [Set<Action>]
     /// Of the keys with an action, by the table that it writes to.
     private var effects: [FoldedName: [Effect]] = [:]
@@ -238,8 +238,12 @@ private struct DeclaredKey {
 
     init(of keys: [DeclaredKey], by written: Writes) {
       self.keys = keys
+      var written = written
+      actions = keys.map { key in
+        let ofItsParent = written[key.parent.table]
+        return key.actions(on: ofItsParent, counting: &written.looks)
+      }
       self.written = written
-      actions = keys.map { $0.actions(on: written[$0.parent.table], counting: written.looks) }
       for (n, key) in keys.enumerated() where !actions[n].isEmpty {
         effects[key.child.table, default: []].append(key.effect(of: actions[n], at: n))
       }
@@ -249,9 +253,9 @@ private struct DeclaredKey {
     }
 
     /// Counted as so many looks, as each is held against what is written.
-    func ends(at table: FoldedName) -> [End] {
+    mutating func ends(at table: FoldedName) -> [End] {
       let found = ends[table] ?? []
-      written.looks.count += found.count
+      written.looks += found.count
       return found
     }
 
@@ -260,19 +264,19 @@ private struct DeclaredKey {
     }
 
     /// What starts an action of the key: the writes of the statement and of each trigger, and the effects of the keys.
-    private func causes(of this: Int) -> (named: [TableWrites], effects: [Effect]) {
-      func starts(_ writes: TableWrites) -> Bool {
-        !keys[this].actions(on: writes, counting: written.looks).isEmpty
-      }
-      let table = keys[this].parent.table
+    private mutating func causes(of this: Int) -> (named: [TableWrites], effects: [Effect]) {
+      let key = keys[this]
+      let named = written.byStatementAndTriggers(to: key.parent.table)
       return (
-        written.byStatementAndTriggers(to: table).filter(starts),
-        (effects[table] ?? []).filter { starts($0.writes) }
+        named.filter { !key.actions(on: $0, counting: &written.looks).isEmpty },
+        (effects[key.parent.table] ?? []).filter {
+          !key.actions(on: $0.writes, counting: &written.looks).isEmpty
+        }
       )
     }
 
     /// Whether the rows that the key refers to only go, or have a column that it refers to emptied.
-    func onlyGoes(whatIsReferredToBy this: Int) -> Bool {
+    mutating func onlyGoes(whatIsReferredToBy this: Int) -> Bool {
       let parent = keys[this].parent
       let (named, effects) = causes(of: this)
       return !named.contains(where: parent.isSet)
@@ -349,7 +353,7 @@ private struct DeclaredKey {
 
   /// Whether a row can be made to refer to another by what is written to the table that refers, but by the key's own
   /// actions.
-  private static func isGivenAValue(_ this: Int, among changes: Changes) -> Bool {
+  private static func isGivenAValue(_ this: Int, among changes: inout Changes) -> Bool {
     let child = changes.keys[this].child
     return changes.written.byStatementAndTriggers(to: child.table).contains {
       $0.inserts || child.isSet(by: $0)
@@ -366,7 +370,7 @@ private struct DeclaredKey {
   /// reference was broken before. Of a key to another table it looks up a row again only where the key's own column is set.
   ///
   /// The key's own actions do not count: they write a row only as it refers to one that was there.
-  private static func isLookedUpAgain(_ this: Int, among changes: Changes) -> Bool {
+  private static func isLookedUpAgain(_ this: Int, among changes: inout Changes) -> Bool {
     let table = changes.keys[this].child.table
     guard table == changes.keys[this].parent.table else { return false }
     let ends = changes.ends(at: table)
@@ -383,11 +387,12 @@ private struct DeclaredKey {
   /// A key found missing from an error is a case for ForeignKeyTests, and the fault is in one of four places: the writes
   /// that `authorize` tells and who makes them, `isGivenAValue`, `isLookedUpAgain`, or a condition of `isMended`.
   static func breakable(
-    among keys: [DeclaredKey], by written: Writes, in schema: SchemaObjects
+    among keys: [DeclaredKey], by written: inout Writes, in schema: SchemaObjects
   ) -> [DeclaredKey] {
     var changes = Changes(of: keys, by: written)
+    defer { written.looks = changes.written.looks }
     return keys.indices.filter { this in
-      isGivenAValue(this, among: changes) || isLookedUpAgain(this, among: changes)
+      isGivenAValue(this, among: &changes) || isLookedUpAgain(this, among: &changes)
         || !changes.actions[this].isEmpty && !isMended(this, among: &changes, in: schema)
     }.map { keys[$0] }
   }
@@ -2097,23 +2102,32 @@ final class ReadLimit: Sendable {
   private func failureReadingForeignKeys(_ code: Int32, for sql: String) -> SQLiteError {
     let error = failure(code, for: sql)
     guard case .constraint(let cause) = error, cause.isForeignKeyRefusal else { return error }
+    return .constraint(namingForeignKeys(in: cause, of: sql).named)
+  }
+
+  /// `cause`, by which a foreign key refused `sql`, with the keys that `sql` can break, or why they are not known. `looks`:
+  /// how often what `sql` writes to a table was looked at for it, 0 where they are not known, which says of its cost what no
+  /// time does.
+  func namingForeignKeys(in cause: SQLiteFailure, of sql: String) -> (
+    named: SQLiteFailure, looks: Int
+  ) {
     // parsed again: a kept statement's writes are of the schema and the foreign_keys it was first parsed with, and SQLite
     // prepares it again by itself
     let (parsing, parsed, _, report) = sql.withCString {
       unsafe parse($0, as: .body, keepingWritesAndReads: true)
     }
     guard parsing == SQLITE_OK else {
-      return .constraint(
+      return (
         cause.namingNoForeignKey(
-          because: .statementNotParsed(sqliteFailure(parsing, for: sql).words)))
+          because: .statementNotParsed(sqliteFailure(parsing, for: sql).words)), 0
+      )
     }
     unsafe parsed?.finalize()
     do throws(SQLiteError) {
-      return .constraint(
-        try naming(foreignKeysBreakableBy: Writes(report.writes), of: sql, in: cause))
+      return try naming(foreignKeysBreakableBy: Writes(report.writes), of: sql, in: cause)
     } catch {
       // the caller is told why its statement was refused, and beside it that the keys could not be read
-      return .constraint(cause.namingNoForeignKey(because: ForeignKeysUnread(readingSchema: error)))
+      return (cause.namingNoForeignKey(because: ForeignKeysUnread(readingSchema: error)), 0)
     }
   }
 
@@ -2121,18 +2135,17 @@ final class ReadLimit: Sendable {
   /// from them the rest, each part in the order of the names of the tables that refer.
   private func naming(
     foreignKeysBreakableBy written: Writes, of statement: String, in cause: SQLiteFailure
-  ) throws(SQLiteError) -> SQLiteFailure {
+  ) throws(SQLiteError) -> (named: SQLiteFailure, looks: Int) {
     var written = written
     let schema = try schemaObjects(notingRowsReplacedBy: statement, in: &written)
     var read: [FoldedName: TableColumns] = [:]
     for table in written.tablesOfRowidsSet {
       written.noteWhatRowidIs(in: table, with: try columns(of: table, in: schema, keptIn: &read))
     }
-    let keys = try declaredKeys(ofOrTo: written, in: schema, columnsKeptIn: &read)
-    defer { looksAtWrites = written.looks.count }
+    let keys = try declaredKeys(ofOrTo: &written, in: schema, columnsKeptIn: &read)
     var ofItsTable: [SQLiteForeignKey] = []
     var reached: [SQLiteForeignKey] = []
-    for key in DeclaredKey.breakable(among: keys, by: written, in: schema) {
+    for key in DeclaredKey.breakable(among: keys, by: &written, in: schema) {
       if written.isWrittenByTheStatement(key.child.table)
         || written.isWrittenByTheStatement(key.parent.table)
       {
@@ -2141,7 +2154,7 @@ final class ReadLimit: Sendable {
         reached.append(key.declared)
       }
     }
-    return cause.naming(ofTheStatementsTable: ofItsTable, reached: reached)
+    return (cause.naming(ofTheStatementsTable: ofItsTable, reached: reached), written.looks)
   }
 
   /// Of the last statement parsed, for a test: whether its first write is known, and how many writes are kept beside.
@@ -2154,14 +2167,12 @@ final class ReadLimit: Sendable {
       hasFirst: authorizer.report.firstWrite != nil, kept: authorizer.report.writes.count)
   }
 
-  /// How often the last refusal by a foreign key looked at what its statement writes to a table, for a test of its cost.
-  private(set) var looksAtWrites = 0
-  /// How often the statements of the package's own that are kept have run, for the same.
+  /// How often the statements of the package's own that are kept have run, for a test of what a refusal costs.
   var ownRuns: Int { ownKept.values.reduce(0) { $0 + $1.runs } }
 
   /// The foreign keys of the tables `written`, and those that refer to one.
   private func declaredKeys(
-    ofOrTo written: Writes, in schema: SchemaObjects,
+    ofOrTo written: inout Writes, in schema: SchemaObjects,
     columnsKeptIn read: inout [FoldedName: TableColumns]
   ) throws(SQLiteError) -> [DeclaredKey] {
     let sql = """

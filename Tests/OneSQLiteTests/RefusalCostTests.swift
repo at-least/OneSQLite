@@ -51,8 +51,11 @@ import Testing
       guard case .constraint(let failure) = refused else { throw refused }
       try #require(
         failure.foreignKeys.map(\.table) == ["last"] + (0..<referring).map { "c\($0)" }.sorted())
-      return Cost(
-        runsOfOwnStatements: connection.ownRuns - runs, looksAtWrites: connection.looksAtWrites)
+      let runsOfOwnStatements = connection.ownRuns - runs
+      // the very work of the refusal once more, as the error that a caller gets holds no count
+      let again = connection.namingForeignKeys(in: failure, of: "DELETE FROM \"t0\"")
+      try #require(again.named == failure)
+      return Cost(runsOfOwnStatements: runsOfOwnStatements, looksAtWrites: again.looks)
     }
   }
 
