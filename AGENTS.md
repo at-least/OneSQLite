@@ -17,7 +17,7 @@
   "failed to produce diagnostic for expression", an `@available(*, unavailable, message:)` overload says the fix
   (SQL.swift has one).
 - A test that goes in and out through the public API alone is an acceptance test, in Tests/OneSQLiteAcceptanceTests,
-  never in Tests/OneSQLiteTests, which no check refuses. Tests/TestSupport holds the helpers both share.
+  never in Tests/OneSQLiteTests. Tests/TestSupport holds the helpers both share.
 
 ## Decided
 

@@ -47,6 +47,11 @@
           "stops-after": 300
         },
         {
+          "check": "places",
+          "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["PlaceTests"] },
+          "stops-after": 300
+        },
+        {
           "check": "vendored",
           "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["VendoredTests"] },
           "stops-after": 300
