@@ -954,7 +954,7 @@ struct ReadLimit: Sendable {
 
   /// Copies the log that this connection has open into the file, where that log is gone from its path and the file is there
   /// still, and says what came of it: this connection may be the last to have it, and its writes would go with a close that
-  /// copies none. Nil where nothing was to be saved.
+  /// copies none. Nil where the log is at its path, and where the file is not: nothing is copied then.
   func saveItsLogIfLost() -> SQLiteLostLog? {
     guard !itsLogIsStillThere, itsFile.isStillThere else { return nil }
     var (pages, copied) = (Int32(0), Int32(0))

@@ -146,7 +146,10 @@ import Testing
         let areMoved = unsafe rename(new + "-wal", path + "-wal") == 0 && rename(new, path) == 0
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      #expect(refusal(of: path) == words(Self.another))
+      let refused = refusalAndLostLog(of: path)
+      #expect(refused.words == words(Self.another))
+      // the log of the old file is gone too, and the documentation of `lostLog` says that it does not tell so here
+      #expect(refused.lostLog == nil)
       #expect(try await rows(at: path) == [2])
     }
   }

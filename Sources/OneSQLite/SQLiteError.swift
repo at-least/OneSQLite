@@ -58,7 +58,11 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Of an open that is refused (`SQLiteError.cannotOpen`): that the log beside the file was deleted meanwhile, or another put in
   /// its place, and what became of the writes in it, which may be in no other place. It stands here whatever else the open is
   /// refused for, `isNotADatabase` and `isCorrupt` among it. The words of the failure tell it too, so only a program with
-  /// words of its own for one of these looks here, and says this one's `description` with them. Nil in any other failure.
+  /// words of its own for one of these looks here, and says this one's `description` with them.
+  ///
+  /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so it
+  /// does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot tell.
+  /// Nothing was copied then, and the words of the failure name the file.
   public private(set) var lostLog: SQLiteLostLog?
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
