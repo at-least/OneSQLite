@@ -35,7 +35,8 @@
   them says a step again. The steps do not fit the one line of an error: they were put there in 130 words and in 600, and
   each time a reader who followed them to the letter lost rows. A change of a step is tried so before it lands, by somebody
   who has the README's words alone and takes them bullet by bullet. So are the steps under "Watch the files of an open
-  database", for a program whose files are lost while it runs.
+  database", for a program whose files are lost while it runs, and those under "Before you open a database that was moved", to
+  which each text sends that has somebody give a program the path of a moved database.
 - Those steps say how to save what is gone once a program ends or a file is written over. To write saved rows into a backup
   can be done again as often as it fails, so README gives for it the facts that decide, a place to do it that is not the
   database's own, and the comparison that shows a mistake, and no recipe for each kind of table.

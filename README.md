@@ -70,9 +70,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   which of these it was, the end of the refused open leaves the log at the path as it is, and "A file that was replaced
   during the open" below has the steps. Where another program takes the file out of WAL meanwhile, the words say that, and
   the file can be opened again once it leaves it alone. So a program that puts a database in another's place has every
-  program close that one first. A database is moved or renamed while no program has it open, and with its log, whose name is
-  always that of the file with `-wal` after it: a file that has lost its log so opens without a word and without its last
-  writes, and the log damages the database where it is put beside it after new ones.
+  program close that one first. Where a database was moved or renamed, take the steps of "Before you open a database that was
+  moved" below before a program is given its new path.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
@@ -544,6 +543,82 @@ of "A log without its database" below.
 5. **Put the copy at `F`**: take step 3 of "A log without its database", and then its step 5, with the copy as the file that
    you have.
 
+## Before you open a database that was moved
+
+SQLite finds the log of a database by the name of its file alone: it is the path of the file with `-wal` after it. The log can
+hold the last writes, which are in no other file, where a program that had the database open was killed or runs still. A file
+that was moved or renamed without its log opens without a word and without them. And a write that is made so can never be
+joined with that log again: put beside the file after it, the log damages the database. So take these steps before a program
+is given the new path. Nothing is wrong yet, and where the two were moved together you are soon done.
+
+`F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where a link stands at the new path, `F` is the target
+of the link. The old path is the one by which programs had the database open last. Delete nothing in these steps.
+
+1. **See that no program runs on the database by its old path or by another than `F`, and start none before step 5.** Step 1
+   of "A log without its database" below says how such programs are found and kept out: take it with the old path as its `F`,
+   and then with the new one. `sudo lsof 'F'` names each program that has the moved file open too, by whatever path it opened
+   it, but for one whose file a move to another volume deleted.
+   - Where one has the database open that was not started with `F` since the move, step 2 there says how it is ended with no
+     row lost. Take it, and come back here where it finds that the file and the log of the program were moved or renamed
+     within their volume, or are where they were. Where it finds that one of the two was emptied or deleted, as a move to
+     another volume deletes it under a program that runs, take the steps there to their end, with the new path as `F`, and
+     none here.
+   - Ask who moved the file, and who runs the programs, whether one was started with `F` as its path since the move, as steps
+     3 and 4 go by that. One that was may run on, but where step 3 ends it.
+2. **Look for the log and the journal of the database**, with `ls -l` in the old folder and in the new one: each file with
+   `-wal` or with `-journal` in its name.
+   - One of 0 bytes holds nothing, and counts as none in what follows. One with `-shm` in its name holds no rows. Leave them
+     where they are.
+   - Where the old folder is gone, as it was renamed or moved as a whole, all that was in it is in the new one.
+   - Where nobody knows the old path, no log and no journal counts as the file's own by its name.
+3. **See that the file's own log is at `L`, and no other.** Take the first of these points that is so, and no other:
+   - *No log with bytes is in the two folders.* The last program closed the database, which leaves none. Where that program
+     was killed instead, or the machine went down, there was one: look for it by its old name on the whole machine, as by
+     `sudo find / -name 'app.db-wal'`, and take the last of these points with each that you find, as another database can
+     have that name too. Where you find none, tell the owner of the data that the last writes can be missing. Go on to step
+     4.
+   - *One is at `L`, and who moved the file says that they moved this log with it, or all that was beside it.* It is the
+     file's own. Leave any other where it is, tell the owner of the data of it, and go on to step 4.
+   - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is there.* It is of that program,
+     and the file's own. Go on to step 4.
+   - *One has the old name of the file with `-wal` after it, and is the only one with bytes; nothing is at the old path; and
+     no program was started with `F` since the move.* It is the file's own, and was left behind. Put it at `L`, before any
+     program opens the file there. Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was
+     moved from `old/app.db` to `new/main.db` it is this, with `sudo` before it where the files are another user's:
+
+     ```sh
+     mv 'old/app.db-wal' 'new/main.db-wal'
+     ```
+
+     Then go on to step 4.
+   - *In every other case nothing says whose a log is*, as where one is in each folder, where a file is at the old path still
+     or again, or where a program was started with `F` while the log was left behind. End the programs that run on `F`, by
+     their own way or by `sudo kill <pid>`. Take "See whose a log is" below for each log with bytes, with the file at `F`,
+     and come back here. Then move the log at `L` to a new folder, but where it is the one log that is the file's own, before
+     you put anything there.
+     - Where one is the file's own, see that it is at `L`.
+     - Where two are, as one that was left behind and one of a program that was started with `F` since, each has rows that the
+       other lacks, and neither may go to `L`. Take "Join two databases that each have rows" below: its two databases are the file
+       with the one log, and the file with the other. Move the file at `F` to a new folder, and copy the joined one to `F`,
+       without a log.
+     - Where none is, no log with bytes may be at `L`. Where you come back with a file to which the rows of a log were added,
+       move the one at `F` to a new folder first, and copy that one to `F`.
+     - Move each other log that you looked at to a new folder too, but for one beside a file at the old path, which is that
+       file's: who takes these steps again would take it for one that was left behind.
+4. **See that no journal of another database is at `F` with `-journal` after it.** By a journal with bytes SQLite writes over the
+   file as it opens it. Where none with bytes is in the two folders, go on to step 5.
+   - Where only programs with this package wrote the database, no such journal is its own. Move one that is there to a new
+     folder.
+   - Where another program wrote it, in another journal mode than WAL, and was killed, the file is not whole without its own
+     journal. It is its own where who moved the file says that they moved it with it, or where it has the old name, nothing is
+     at the old path, and no program was started with `F` since the move. Put it there as the log above, and move any other that
+     is there to a new folder.
+   - Where nobody knows whose it is, copy the file with the journal under that name to one new folder, and the file alone to
+     another. Open each copy with `sqlite3`, and give it `PRAGMA integrity_check`. Where one alone says `ok`, do as in that
+     one. Where both do, show the owner of the data the rows of the two, and do as they say.
+5. **Give the program `F`, and start it**, with an open as `.mustExist`, and with it each program that you ended. It has to
+   be allowed to write the file, the log and the folder.
+
 ## A log without its database
 
 An open throws `SQLiteError.logWithoutDatabase` where the file of a database is missing or empty, and its log is still there
@@ -775,8 +850,9 @@ first such row, and not before.
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
 
 1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
-   - Where the database is at another path, and the owner of the data says that it belongs there, give the program that path, and
-     make no database at `F`. You are done, and do not take step 2.
+   - Where the database is at another path, and the owner of the data says that it belongs there, make no database at `F`, and
+     give the program that path: where the database was moved or renamed, by the steps of "Before you open a database that was
+     moved" above. You are done, and do not take step 2.
    - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says above
      its steps. You are done, and do not take step 2.
    - In every other case, and where you cannot find it out, go on to step 2.
@@ -791,13 +867,14 @@ here sends you to a step of that section, take it as it stands there, with what 
 
 An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and does
 not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over the
-database or its beginning. Or the database was never at this path, but at another: then give that one, and leave the file as
-it is. Where the owner of the data says that no database was ever at the path, and no log with bytes is beside the file, move
-the file to a new folder, with an empty log and a journal where one is there, and make a new, empty database, as "A log
-without its database" says above its steps. A log with bytes is of some database all the same, and the start that makes a
-database is refused beside it: tell the owner of it, and take these steps, which move it away too, have its rows read out for
-the owner to see, and end in a new, empty database where they want none of them. In every other case take these steps. One
-that is taken wrong, or before its turn, can lose rows.
+database or its beginning. Or the database is at another path, and the owner of the data says that it belongs there: then
+leave the file as it is, and give the program that path, where the database was moved or renamed by the steps of "Before you
+open a database that was moved" above. Where the owner of the data says that no database was ever at the path, and no log
+with bytes is beside the file, move the file to a new folder, with an empty log and a journal where one is there, and make a
+new, empty database, as "A log without its database" says above its steps. A log with bytes is of some database all the same,
+and the start that makes a database is refused beside it: tell the owner of it, and take these steps, which move it away too,
+have its rows read out for the owner to see, and end in a new, empty database where they want none of them. In every other
+case take these steps. One that is taken wrong, or before its turn, can lose rows.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above.
 
@@ -1066,8 +1143,10 @@ whose the log is. The rows do, each compared whole.
 3. **Show the owner of the data each row that differs, before anybody says whose the log is.**
    - *The log is the file's own* where they know every row that it brings as one of this database, and every row that it
      takes away or changes as one that was deleted or changed by the last writes.
-   - *It is another database's* where one row that it brings is of another one, or one that it takes away was never deleted.
-     Then none of what it brings is used, also where most of it looks right.
+   - *It is another database's, or fits the file no longer,* where one row that it brings is of another one, or one that it
+     takes away was never deleted. Then never put the two together, also where most of what it brings looks right. Its rows
+     can be of this database all the same, as where a program wrote to the file without its log: step 4 has them read out and
+     added.
    - Where they cannot tell, count it as another database's.
    - *It has bytes, and brings nothing and takes nothing away.* Then the file has its rows already, or the log does not fit
      the file, and its pages are read by nobody: the check says `ok` in both cases. Read the rows of the log alone, as step

@@ -48,6 +48,7 @@ struct ReadmeHeading {
     ("watch-the-files-of-an-open-database", "0.21.0"),
     ("a-file-that-is-no-database", "0.21.1"),
     ("read-the-rows-out-of-a-damaged-file", "0.21.1"),
+    ("before-you-open-a-database-that-was-moved", "0.22.0"),
   ]
 
   private func faults(ofTheHeadingsIn readme: String) -> [String] {

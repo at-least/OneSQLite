@@ -856,14 +856,6 @@ private let refusedForTheLog = everyKind.flatMap { file in
   private static let nameWhatIsLeftOut =
     "sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" check.db"
 
-  /// The command, where README gives it.
-  private func commandOfREADME(_ command: String) throws -> String {
-    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    return try #require(
-      readme.contains(command) ? command : nil,
-      "README does not give the command `\(command)`: correct it, or what this test runs")
-  }
-
   enum HarmToTheParents: CaseIterable { case none, onePageLost, onePageTwice }
 
   /// `sqlite3` begins with foreign keys on, and what `.recover` writes turns them off in a transaction, where that does nothing.
@@ -985,15 +977,6 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(rows == expected)
       #expect(try await shell("sqlite3 rows.db .tables", in: folder) == "lost_and_found\n")
     }
-  }
-
-  /// What a line of README's commands prints, given in the folder, with this package's own `sqlite3`.
-  private func shell(_ command: String, in folder: URL) async throws -> String {
-    let line = "cd '\(folder.path)' && PATH='\(try productsFolder().path)':$PATH && \(command)"
-    let child = try Child("/bin/sh", arguments: ["-c", line], joiningErrors: true)
-    return try await onAThreadOfItsOwn {
-      try child.toItsEnd(within: patience, awaiting: "the end of \(command)")
-    }.printed
   }
 
   /// As a program that opens again and again until it is let in. SQLite copies the pages that were written since into the empty

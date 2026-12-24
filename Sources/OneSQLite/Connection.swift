@@ -791,7 +791,7 @@ struct ReadLimit: Sendable {
       throw Self.refusedToOpen(
         path, log: nil,
         saying:
-          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
+          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
         busyTimeout: busyTimeout)
     }
   }
@@ -1092,7 +1092,7 @@ struct ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: if no database was ever at this path, give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call L is `\(ownLog)`, and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
+        "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call L is `\(ownLog)`, and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
