@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import Testing
 
 /// The syncs of a test's own folder, which SQLite and the package ask the system for by `fsync`. In this test program that name
 /// is the function below, as the linker takes a program's own before the system's: so what is asked is seen as it is asked,
@@ -19,14 +20,16 @@ enum FolderSyncs {
     return unsafe stat(folder.path, &found) == 0 ? UInt64(found.st_ino) : nil
   }
 
-  /// From here on each sync of `folder`, which is there, is noted, and answered with the errno `refusal` where there is one.
-  static func watch(_ folder: URL, refusing refusal: Int32? = nil) {
-    guard let number = number(ofFolderAt: folder) else { return }
+  /// The names that are in `folder`, which is there, at each sync of it while `body` runs. A sync is answered with the errno
+  /// `refusal` where there is one. Not longer, as a later test's folder can have its number.
+  static func names(
+    foundAtEachSyncOf folder: URL, refusing refusal: Int32? = nil,
+    during body: () async throws -> Void
+  ) async throws -> [[String]] {
+    let number = try #require(number(ofFolderAt: folder))
     watched.withLock { $0[number] = Watched(folder: folder, refusal: refusal) }
-  }
-
-  static func namesFoundAtEach(of folder: URL) -> [[String]] {
-    guard let number = number(ofFolderAt: folder) else { return [] }
+    defer { watched.withLock { _ = $0.removeValue(forKey: number) } }
+    try await body()
     return watched.withLock { $0[number]?.found ?? [] }
   }
 
@@ -50,7 +53,11 @@ enum FolderSyncs {
     // RTLD_NEXT, a macro Swift is not given: the one after this program's
     let next = unsafe UnsafeMutableRawPointer(bitPattern: -1)
     guard let found = unsafe dlsym(next, "fsync") else {
-      fatalError("the system's fsync was not found behind that of FolderSyncs.swift: look at dlsym")
+      Issue.record("no fsync of the system was found behind this file's: look at dlsym")
+      return { _ in
+        errno = ENOSYS
+        return -1
+      }
     }
     return unsafe unsafeBitCast(found, to: Sync.self)
   }()

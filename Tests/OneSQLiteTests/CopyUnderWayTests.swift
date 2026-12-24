@@ -206,9 +206,9 @@ import Testing
     try await withScratch { folder in
       let (db, _) = try await database(folder)
       let home = try home(in: folder)
-      FolderSyncs.watch(home)
-      try await db.writeCopy(to: home.appending(path: "copy.db").path)
-      let found = FolderSyncs.namesFoundAtEach(of: home)
+      let found = try await FolderSyncs.names(foundAtEachSyncOf: home) {
+        try await db.writeCopy(to: home.appending(path: "copy.db").path)
+      }
       #expect(found.last == ["copy.db"], "found at each sync: \(found)")
       await db.close()
     }
@@ -220,10 +220,11 @@ import Testing
     try await withScratch { folder in
       let (db, _) = try await database(folder)
       let home = try home(in: folder)
-      FolderSyncs.watch(home, refusing: reason)
       let copy = home.appending(path: "copy.db").path
-      try await db.writeCopy(to: copy)
-      #expect(FolderSyncs.namesFoundAtEach(of: home).last == ["copy.db"])
+      let found = try await FolderSyncs.names(foundAtEachSyncOf: home, refusing: reason) {
+        try await db.writeCopy(to: copy)
+      }
+      #expect(found.last == ["copy.db"])
       #expect(try await rows(at: copy) == [1])
       await db.close()
     }
@@ -234,9 +235,11 @@ import Testing
     try await withScratch { folder in
       let (db, _) = try await database(folder)
       let home = try home(in: folder)
-      FolderSyncs.watch(home, refusing: EIO)
       let copy = home.appending(path: "copy.db").path
-      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      var refused: SQLiteError?
+      _ = try await FolderSyncs.names(foundAtEachSyncOf: home, refusing: EIO) {
+        refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      }
       #expect(
         refused?.description
           == "a whole copy of the database is at `\(copy)`, and may be gone after a power cut (1290): the system could not sync its folder: Input/output error; look at the disk of that folder, and write another copy to another disk before you count on this one"
