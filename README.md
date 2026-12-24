@@ -702,6 +702,14 @@ Then look with `ls -l 'F'` what is there now:
      a journal has cut to no bytes. Any other answer says that the copy is wrong, but for lines that begin with
      `malformed inverted index for FTS5 table` or `fts5: `, which speak of a full-text index alone, and with
      `CHECK constraint failed in` or `NULL value in`, which a right copy gives too for a row that broke the rule before.
+   - *No copy of the file is right*, with a log or without, as where a page of it is damaged on its disk. A sound backup is
+     not the right one then: it lacks what came after it. Where a running program had the file open, it gives its rows
+     first, as step 6 says. Where nothing was put over the file or its log, most rows can be read out of the file still:
+     copy it with its own log to a new folder, and take the steps 2 to 5 of "Have a running program give its rows" below
+     with `sqlite3` on that copy, as with a program whose file was written over. Give it the statements on its standard
+     input, with `-batch`, as it then goes on after one that failed. "Write copied rows into a backup" below makes the right
+     one of these rows and the backup. Tell the owner which rows are in neither, that the log which you keep can still hold
+     some of them, though no step here takes them out.
 6. **Make `F` like the right one.**
    - Move `F` to a new folder, with all that has its name and `-wal`, `-shm` or `-journal` after it.
    - End each program that is stopped still. Where the file and the log that it has open were copied, and the owner misses
@@ -712,8 +720,10 @@ Then look with `ls -l 'F'` what is there now:
      there then.
    - Copy the right one to the path from step 3 or 4, as `sqlite3` changes the folders of step 5. Where the owner chose it
      with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
-     file that "Write copied rows into a backup" below makes of them, or its copy by `db.writeCopy(to:)` as it is. Open the
-     database again.
+     file that "Write copied rows into a backup" below makes of them, or its copy by `db.writeCopy(to:)` as it is. Where no
+     copy was right, take the file that step 5 had you make. Where the disk is at fault, put it on another, or have the disk
+     looked at before. Where rows are missing, have the owner say whether it is opened so, as new rows take their keys. Open
+     the database again.
    - Keep every folder and answer, and tell the owner which have rows of the other database.
 
 On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
@@ -853,16 +863,16 @@ without one. Then ask it for its rows as any other.
 Do this in a new folder, never at `F`. While you keep the backup, the log and the statements, you can begin again after a
 mistake.
 
-1. **Make a new database of the rows alone**, with `sqlite3`: the `PRAGMA encoding` first, then the tables by the definitions
-   that were copied out, but for `sqlite_sequence` and the inner tables of a full-text index, which SQLite makes itself, and
-   the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last, as they act
-   on each row written. Where the file was deleted or renamed, the rows are whole, and a backup would bring back deleted
-   ones: go on to step 3 with this database.
-2. **Of a file or a log that was emptied, cut or written over, or that programs with different `-shm` files wrote into, add
-   to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page as zeros.
-   In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of 4096), a number, a text or a
-   blob can then be wrong without an error, and nothing shows it. So what was read never takes the place of a row of the
-   backup by itself.
+1. **Make a new database of the rows alone**, with `sqlite3`: the `PRAGMA encoding` first, then the tables by the
+   definitions that were copied out, but for `sqlite_sequence` and the inner tables of a full-text index, which SQLite makes
+   itself, and the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last,
+   as they act on each row written. Where a program gave the rows of a file that was deleted or renamed, they are whole, and
+   a backup would bring back deleted ones: go on to step 3 with this database.
+2. **Of a file or a log that was emptied, cut, written over or damaged, or that programs with different `-shm` files wrote
+   into, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page
+   as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of 4096), a number, a
+   text or a blob can then be wrong without an error, and nothing shows it. So what was read never takes the place of a row
+   of the backup by itself.
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
      as `"read"`. Write each row whose key the copy lacks.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
