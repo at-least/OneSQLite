@@ -1460,9 +1460,15 @@ While you keep both files and their logs, you can begin again after a mistake.
        backup the owner says it of each key that both have. Show them the rows that are the same in both to the letter as one
        list, and each of the others beside that of the other side.
      - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
-       which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. Where there is no
-       such backup, and one side was written without a log that was lost or left behind, count each row that this side lacks
-       so too, and tell the owner of it.
+       which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked.
+     - **Where there is no such backup, a row that one side alone has can be that side's own, or one that the other side
+       deleted, and nothing in the two tells which.** Where one side was written without a log that was lost or left behind,
+       count each row that this side lacks as the other's own: step 4 writes it, and you tell the owner of it. **Ask the owner
+       of every other row that one side alone has, so of each that only the side which was written without the log has: is it
+       to stay?** Show them these as one list, before step 3. Such a row was written there since, and is to stay, or it was
+       deleted by the writes in the log, and comes back where nobody says so. Or it is an old one that nobody touched, where
+       the other side was read out of a log alone, which has only the pages that were written since the last copy into the
+       file. One that is not to stay is a deleted one in step 4: it is not in the result.
      - After they parted, both can have given one key to a row of their own. Those are two rows.
 3. **List the keys that both gave to rows of their own, before you write a row.** Open a copy of the A that step 1 made, and
    `ATTACH` the B of step 1 as `"read"`. For a table `"t"` with the key `"id"` this gives each row of B whose key has
