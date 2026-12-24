@@ -16,8 +16,22 @@ import Testing
     }.map { String($0.dropLast()) }.filter { $0.hasPrefix("sqlite ") }.sorted()
   }
 
-  /// In a process of its own, whose address space is limited to what it has and `room` more. A connection's thread asks for
-  /// 8 MB of it for its stack: so the first is refused, or one after others have started. A limit of the count of threads
+  private let addressSpace = __rlimit_resource_t(RLIMIT_AS.rawValue)
+
+  private func limitTheAddressSpace(toWhatItHasAnd megabytes: Int) -> Bool {
+    var limit = rlimit()
+    guard let statm = try? String(contentsOfFile: "/proc/self/statm", encoding: .utf8),
+      let pages = statm.split(separator: " ").first.flatMap({ rlim_t($0) }),
+      unsafe getrlimit(addressSpace, &limit) == 0
+    else { return false }
+    limit.rlim_cur = pages * rlim_t(sysconf(Int32(_SC_PAGESIZE))) + rlim_t(megabytes) << 20
+    return unsafe setrlimit(addressSpace, &limit) == 0
+  }
+
+  /// In a process of its own, whose address space is limited to what it has and `megabytes` more. A connection's thread asks
+  /// for 8 MB of it for its stack: so the first is refused, or one after others have started. The limit is set in the middle
+  /// of the open, once each connection has its files open: set before, whatever else took the room in this process had the
+  /// system refuse SQLite the memory of the `-shm` file, and no thread. A limit of the count of threads
   /// (RLIMIT_NPROC) counts those of the user's other programs too, and binds no superuser.
   @Suite(.timeLimit(.minutes(1))) struct ThreadRefusedTests {
     @Test(arguments: [6, 14, 30])
@@ -25,18 +39,18 @@ import Testing
       _ megabytes: Int
     ) async throws {
       try await withScratch { folder in
-        let path = folder.appending(path: "test.db").path
+        let path = folder.appending(path: VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved)
+          .path
         let name = folder.lastPathComponent
         await #expect(processExitsWith: .success) {
           [path = path as String, folder = name as String, megabytes = megabytes as Int] in
-          let statm = try String(contentsOfFile: "/proc/self/statm", encoding: .utf8)
-          let pages = try #require(statm.split(separator: " ").first.flatMap { rlim_t($0) })
-          var limit = rlimit()
-          let addressSpace = __rlimit_resource_t(RLIMIT_AS.rawValue)
-          try #require(unsafe getrlimit(addressSpace, &limit) == 0)
-          limit.rlim_cur =
-            pages * rlim_t(sysconf(Int32(_SC_PAGESIZE))) + rlim_t(megabytes) << 20
-          try #require(unsafe setrlimit(addressSpace, &limit) == 0)
+          try requireVFSByFileName()
+          let acts = Counter()
+          VFSByFileName.once(in: URL(filePath: path).deletingLastPathComponent()) {
+            acts.add()
+            return acts.now == 1 || limitTheAddressSpace(toWhatItHasAnd: megabytes)
+              ? SQLITE_OK : SQLITE_IOERR
+          }
           let refused = #expect(throws: SQLiteError.self) {
             _ = try SQLiteDatabase(path: path, file: .mustBeNew)
           }
@@ -51,6 +65,8 @@ import Testing
             { try connectionThreads().isEmpty },
             awaiting: "the end of the threads that had started before one was refused")
           // with its limit gone the same process opens it, and a write runs
+          var limit = rlimit()
+          try #require(unsafe getrlimit(addressSpace, &limit) == 0)
           limit.rlim_cur = limit.rlim_max
           try #require(unsafe setrlimit(addressSpace, &limit) == 0)
           let db = try SQLiteDatabase(path: path, file: .mustExist)
