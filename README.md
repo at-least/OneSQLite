@@ -750,7 +750,8 @@ for it:
    - Go by what happened to the file of each program: two programs can have different files open. For each of them, take the
      one of the next three points that is so of its own file.
    - *The file was renamed, or moved within its volume, and nothing wrote over it in its place*, as that one counts as emptied,
-     which is said above. It is the very file of step 4.
+     which is said above. It is the very file of step 4, but where a program opened it under its new name and wrote to it: the
+     second point there says what to do then.
      - Where the program's log was not deleted, end the programs. No row is lost by that: the log stays where it is, also one
        that was renamed with the file.
      - Where you took its log out, copy the file from where it is now to the folder of that log, under the name of `F`, and
@@ -779,9 +780,16 @@ for it:
      file that was put at `F` later.
    - It is no longer the very file where it was emptied, also where the end of a program wrote the log into it, or where a
      program opened it under another name and wrote to it. **Of the latter the log that was left behind can have rows that the
-     file lacks**: where one with bytes was at `L` or beside the file, and no program has the database open, take "See whose a
-     log is" below with the file and that log. Then take step 5: where the log is the file's own by that, with the file of
-     step 1 there into which `sqlite3` wrote the log, and where it is not, with the file with which that section ends.
+     file lacks.** Count a file as such a one also where two logs have bytes: one beside it, with its new name and `-wal`
+     after that, and one at `L`. Once no program has the database open, do these in turn:
+     - *Write the log that stands beside the file into it*, where one with bytes does. Copy the two to a new folder, under the
+       names that they have, open the copy with `sqlite3`, give it `PRAGMA journal_mode = DELETE`, which answers `delete`, and
+       end `sqlite3`. That copy is the file in the next two.
+     - *Take "See whose a log is" below with that file and the log at `L`*, or the copy of that log which you made in step 1,
+       where it is gone from there. The log that you wrote into the file is none of those for which step 4 there has you look.
+       Where no log with bytes was at `L`, leave this out.
+     - *Take step 5 with the file that you have by then.* Where the log is the file's own by "See whose a log is", that is the
+       file of step 1 there into which `sqlite3` wrote the log. Where it is not, it is the file with which that section ends.
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
      program wrote to the database after the copy was begun. After such a write, rows can be missing from both your copy and
      the log.
@@ -793,10 +801,10 @@ for it:
    - Where no program had the database open, look for the file yourself, as it can have another name or be in another
      folder: in the folder of `F` and in those around it, and ask the owner of the data and whoever works on the machine.
      Where nobody knows whether a file that you find was moved there or is a copy, take "See whose a log is" below with it
-     and the log that stands beside it, or else the one at `L`. Where the log is the file's own by that, count the file as
-     the very one, and tell the owner of the data that it can be a copy, and that a change made between the copy and the
-     beginning of the log is missing then, which nothing shows. Where it is not, take step 5 with the file that you have by
-     then.
+     and the log that stands beside it, or else the one at `L`; where both have bytes, take the second point above. Where
+     the log is the file's own by that, count the file as the very one, and tell the owner of the data that it can be a
+     copy, and that a change made between the copy and the beginning of the log is missing then, which nothing shows. Where
+     it is not, take step 5 with the file that you have by then.
    - A copy that is known to be made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts,
      however new it is, and the log can damage it. Take step 5 with it.
 
