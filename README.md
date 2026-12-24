@@ -643,14 +643,19 @@ for it:
       - the log that this program was shown to have open under another name, or that stands beside the file where you found it,
         with that file's name and `-wal` after it. Look there also where no program had the database open: a log is often moved
         or renamed together with its file;
-      - the log at `L`, where the program had it open together with this file. Where no program had the database open, it is this
-        one too, but not where another database was at `F` after this file, whose log it would be.
+      - the log at `L`, where the program had it open together with this file. Where no program had the database open,
+        nothing tells whose it is, and you look: copy the file together with this log to one new folder, and the file alone
+        to another, and open each there with `sqlite3`. It is not the file's own where the first of the two has rows of
+        another database, or fails, or lacks rows that the second has. Its own can lack such rows only where the last writes
+        deleted them, which the owner of the data knows. Where you cannot tell it so either, take it as not its own, and
+        tell the owner of both.
 
-      Where it is one of the first two, move the log that is at `L`, if one is there, to a new folder, and copy the file's own
-      log to `L`, also one of no bytes. Where it is the third, and is gone by now or has no bytes, and no program wrote to the
-      database after you copied it in step 1, copy that copy to `L`. Where a program did write after that, or you do not know,
-      or there is none of the three, go on to step 5 with this file: without its log it opens as a sound database that lacks
-      the last writes. Do all this before the file is at `F`: an old log that is put under a database in use damages it.
+      Where it is one of the first two, move the log that is at `L`, if one is there, to a new folder, and copy the file's
+      own log to `L`, also one of no bytes. Where it is the third, and is gone by now or has no bytes, and no program wrote
+      to the database after you copied it in step 1, copy that copy to `L`. Where a program did write after that, or you do
+      not know, or there is none of the three, go on to step 5 with this file, which is not damaged by that: without its log
+      it opens as a sound database that lacks the last writes. Do all this before the file is at `F`: an old log that is put
+      under a database in use damages it.
    2. Copy the file to `F`. Where one is there by now, such as an empty one, move that to a new folder first.
    3. Open the database again, once the owner of the data was told, as is said above these steps. The open reads the file and
       the log. You are done, and do not take step 5.
