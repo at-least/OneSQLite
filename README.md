@@ -360,11 +360,33 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   with "not a database" or with a disk I/O error of the code 522 (the error's `isCorrupt`, its `isNotADatabase` or its
   `extendedCode`), let the program do what it does for a lost file: stop its work, write a copy, tell a person, and not end.
   Nor does a program see a loss from before it opened the database.
-- Give the program a way to be told three things by a person while it runs, before that is needed, as the code above gives
-  it none: to stop its work, to write another copy to a new path, and to do the reads of "Have a running program give its
-  rows" below. The first copy lacks what another program wrote after it, one fails where a disk is full, and one of a file
-  or a log that was emptied, cut or written over can fail or lack rows, which reads alone still give. Without a way, what
-  only the program has is gone with its end.
+- Give the program a way to be told four things by a person while it runs, before that is needed, as the code above gives it
+  none: to stop its work, to write another copy to a new path, to do the reads of "Have a running program give its rows"
+  below in a `write` each, and to do them by `askEachReader` below. The first copy lacks what another program wrote after
+  it, one fails where a disk is full, and one of a file or a log that was emptied, cut or written over can fail or lack
+  rows, which reads alone still give. Without a way, what only the program has is gone with its end.
+
+  ```swift
+  /// What the readers of `db` give for one statement. A row that one of them alone has in its memory is among it.
+  func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
+    let begun = DispatchGroup()
+    for _ in 0..<4 { begun.enter() }
+    return await withTaskGroup(of: [String].self) { group in
+      for _ in 0..<4 {
+        group.addTask {
+          let rows = try? await db.read { tx in
+            begun.leave()
+            // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+            _ = begun.wait(timeout: .now() + 1)
+            return try tx.values(SQL(trusted: statement)) as [String]
+          }
+          return rows ?? []
+        }
+      }
+      return await group.reduce(into: []) { $0.formUnion($1) }
+    }
+  }
+  ```
 
 These steps are for the person who is told. They are also for one who finds that a program says "malformed", "not a
 database" or a disk I/O error of the code 522, or that something emptied, cut or wrote over the file or the log of a
@@ -373,9 +395,10 @@ below.
 
 1. **Stop the work first, and end nothing.** Two programs that write on can write over each other's rows, so each second can
    lose more.
-   - Have every program that uses this database stop its work, also one that told nothing. Hold one that has no way to be told
-     so with `sudo kill -STOP <pid>`, and let it go on with `sudo kill -CONT <pid>` when a step below has it give its rows or
-     ends it. Then look for more: `sudo lsof 'L'`, `sudo lsof +L1`, which lists the open files of every program that were
+   - Have every program that uses this database stop its work, its reads too, also one that told nothing: the first read
+     after a write lets go of the rows that its connection had in its memory. Hold one that has no way to be told so with
+     `sudo kill -STOP <pid>`, and let it go on with `sudo kill -CONT <pid>` when a step below has it give its rows or ends
+     it. Then look for more: `sudo lsof 'L'`, `sudo lsof +L1`, which lists the open files of every program that were
      deleted, and `sudo lsof -p <pid>` show which have the database open, the file at `F` or one that was there before.
    - Then keep every other program out, and copy the log: take step 1 of "A log without its database". Where no log is at `L`,
      leave out what it says of one.
@@ -393,7 +416,9 @@ below.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` to a new folder too, as the end of a
        program writes into it, and write down its owner and its permissions. Then take "Have a running program give its
        rows" below with each program that has the database open, which also ends it, and then steps 3 and 5 of "A log
-       without its database", in place of steps 3 to 5 here.
+       without its database", in place of steps 3 to 5 here. Before the database is opened again, tell the owner of the data
+       which rows are missing in the result, and have them say whether it is opened so: new rows take the keys of those that
+       are missing.
      - Where that log is not at `L`, go on with the last case.
    - *One copy has everything.* It has where all of this is so:
      - a program wrote one, and can be told to write another;
@@ -413,7 +438,7 @@ below.
      - Copy what is at `F` and at `L` together into a new folder, and look at it in a second copy of that folder, as
        `sqlite3` can change it: where a program has ended, its rows are in no other place. It is one answer more, though it
        can be damaged.
-     - **Have each give both, before you end the first**: a copy to a new path, and every key by the steps 1 to 6 of "Have a
+     - **Have each give both, before you end the first**: a copy to a new path, and every key by the steps 1 to 7 of "Have a
        running program give its rows" below. Keep all the answers, the copy that a program told of too. Ask the owner of the
        data now which rows are in none of them, as nobody can be asked for more once the programs are ended.
      - Write down the owner and the permissions as step 4 says, and end them all.
@@ -719,12 +744,14 @@ Take these steps with each program that has the database open, and keep the answ
 its rows runs on as long as there is a chance that it will. Without one, end it: what no backup has
 of its rows is then in the log that you copied at most, out of which no step here takes it.
 
-**A program that can call `db.writeCopy(to:)` of this package gives all of them by it**, in one new file, and that stands in
-the place of all the steps below. But take them as well, and keep the copy as one answer more, where a program with another
-`-shm` file wrote into its log, and where its file or its log was emptied, cut or written over. There a whole copy that was
-made while the file was empty still is enough. It may have written one by itself, as "Watch the files of an open database"
-above says, and then it told where. What it wrote after that call is not in the copy: have it write another, to a new path,
-where it has.
+**A program that can call `db.writeCopy(to:)` of this package gives all of them by it, where its file and its log were
+neither emptied nor cut nor written over**, in one new file, and that stands in the place of all the steps below. Take them
+as well, and keep the copy as one answer more, where a program with another `-shm` file wrote into its log, and where its
+file or its log was emptied, cut or written over. There a whole copy that was made while the file was empty still is enough.
+Of a file that was emptied, cut or written over have the copy written last, in step 8: it reads the whole file, whose pages
+can take the place of the rows in the memory of the connection that writes it. It may have written one by itself, as "Watch
+the files of an open database" above says, and then it told where. What it wrote after that call is not in the copy: have it
+write another, to a new path, where it has.
 
 - Look at it in a new folder: copy it there, open that with `sqlite3`, and have the owner of the data say whether a row is
   missing, by the keys or the counts of all rows and not by the newest alone. An `ok` of `PRAGMA integrity_check` proves
@@ -746,10 +773,11 @@ Copy the log first, where there is one. Where nothing is at `F`, make an empty f
 without one. Then ask it for its rows as any other.
 
 1. **Begin a transaction that writes, before the first read.** A read outside of one may be refused now, or delete the log.
-   With this package it is a `write`, and not a `read`, whose connection can lack what the writing one has in its memory. A
-   program without this package that takes SQL is given `PRAGMA cache_size = 1000000`, so that a read that fails takes the
-   place of no page that is still there, and then `BEGIN IMMEDIATE`. It holds off what other connections would write, also a
-   program that writes by itself. Change nothing in it before step 6.
+   With this package it is a `write`. It goes by another connection than a `read`, and each of the two can have in its
+   memory what the other lacks: step 6 asks the readers. A program without this package that takes SQL is given
+   `PRAGMA cache_size = 1000000`, so that a read that fails takes the place of no page that is still there, and then
+   `BEGIN IMMEDIATE`. It holds off what other connections would write, also a program that writes by itself. Change nothing
+   in it before step 7.
 2. **Copy out the definitions**: the answers of `SELECT "sql" FROM sqlite_schema`, `PRAGMA user_version` and
    `PRAGMA encoding`.
 3. **Read the rows, each as a statement that writes it again.** This reads the row 1000 of a table `"t"` with the key `"id"`
@@ -767,12 +795,14 @@ without one. Then ask it for its rows as any other.
    The interactive `sqlite3` of SQLite 3.55.0 cuts each value at 300 characters and prints boxes, into an `.output` file too:
    give it `.mode batch` first, or `.mode list` in an older one.
    - Where the file was deleted or renamed, the program has all of it: leave the `WHERE` out, read each table whole, and go
-     on to step 7.
+     on to step 8.
    - Where programs with different `-shm` files wrote into one log, read one key at a time as well.
    - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
      read of a whole table fails at the first that is missing, or gives there what was written over it. Read one key at a
      time, or a few where they are too many, and then each key of a read that failed alone.
-   - The error does not name the key, so have the program print it before each read, as `SELECT 1000;` does.
+   - The error does not name the key, so have the program print it before each read, as `SELECT '1000';` does. Where the
+     program takes a text alone for an answer, as with `[String]` in this package, a number is refused: write
+     `CAST(max("id") AS TEXT)`, and read the version with `SELECT CAST("user_version" AS TEXT) FROM pragma_user_version`.
    - After a disk I/O error SQLite has ended the transaction: give `BEGIN IMMEDIATE` again before the next read. After any
      other error it is still open.
    - With this package read each key in a `write` of its own, from the highest key down, and catch the error outside of it: a
@@ -790,19 +820,33 @@ without one. Then ask it for its rows as any other.
      can give no row and no error.
 5. **Note the keys that gave no row.** A read that failed says nothing of its row, and `.recover`, which the error can name,
    is not for a file that is empty. Where a read by the table's own key gave no row and no error, the row was deleted, or
-   the file was written over and what stands there now lacks it: ask the owner of the data which.
-6. **Read each key that failed once more, when all else of this program is read.** A long value that is in its memory alone
-   is read from there only once the transaction has changed something.
+   the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the data which.
+6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that mostly
+   reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log that was
+   emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
+   - Give the statement of each key that gave no row, or whose read failed, to `askEachReader` of "Watch the files of an
+     open database" above. Once for each key is enough, as it asks all four.
+   - A program without it is given each of these keys in a `read` of its own, round after round, each round those that are
+     still missing and in another order. Reads that come one after another can all meet the same reader: once ten rounds
+     gave nothing, while other readers had 1299 of the rows. So have it begin many `read`s at once where it can, and go on
+     until none is missing or fifty rounds in a row gave no new answer. Even that does not prove that all four were asked:
+     tell the owner so where a row is missing still.
+   - Where the program also changes rows, or you do not know that it only adds them, read every key so, and keep each
+     different answer: a row that the `write` gave can be the older one of the file that was copied over yours. Keep these
+     answers in a file of their own, as a statement replaces the row that has its key.
+7. **Read each key that is still missing once more, when all else of this program is read.** A long value that is in its
+   memory alone is read from there only once the transaction has changed something.
    - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, then `PRAGMA user_version = 0`, and then the
      reads. Give no `ROLLBACK`: after it the program can answer "file is not a database" to everything.
    - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
      each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
-7. **Look that each answer is one line that ends in `);`, and ask the owner of the data which rows are missing in all that
+8. **Look that each answer is one line that ends in `);`, and ask the owner of the data which rows are missing in all that
    the program gave**, by a database of the rows alone as step 1 of "Write copied rows into a backup" below makes it. Do not
-   ask for those that the backup has. What the program still has can be asked for now alone. **Then end the program**, by
-   its own way or by `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it
-   before, take that log out once more, to another new folder, as the program may have written since, and then run `sudo
-   kill -KILL <pid>`.
+   ask for those that the backup has. What the program still has can be asked for now alone. Where its file was emptied, cut
+   or written over, have it write its copy now. Where that fails, or gives without an error no more than the backup has, the
+   rows that you read are all that it gives. **Then end the program**, by its own way or by `sudo kill <pid>`: what it
+   writes after your reads is lost. Where you took a deleted log out of it before, take that log out once more, to another
+   new folder, as the program may have written since, and then run `sudo kill -KILL <pid>`.
 
 ## Write copied rows into a backup
 
@@ -827,8 +871,8 @@ mistake.
    - Where two programs with different `-shm` files each gave the key to a row of their own, both rows hold. Write the one that
      the backup does not have under a free key, with the rows that refer to it, where the owner says so, and give them the list
      of the old keys and the new ones.
-   - Name to the owner also the new rows of more bytes than that, the keys that failed, and those whose rows were deleted.
-     Delete none by yourself.
+   - Name to the owner also the new rows of more bytes than that, the keys that failed, and those that gave no row. Delete
+     none by yourself.
 
    These facts decide how the rows are written:
    - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY: a dump numbers the rowids

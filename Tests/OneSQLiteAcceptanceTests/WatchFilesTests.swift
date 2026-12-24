@@ -37,6 +37,26 @@ import Testing
       }
       return true
     }
+
+    /// What the readers of `db` give for one statement. A row that one of them alone has in its memory is among it.
+    func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
+      let begun = DispatchGroup()
+      for _ in 0..<4 { begun.enter() }
+      return await withTaskGroup(of: [String].self) { group in
+        for _ in 0..<4 {
+          group.addTask {
+            let rows = try? await db.read { tx in
+              begun.leave()
+              // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+              _ = begun.wait(timeout: .now() + 1)
+              return try tx.values(SQL(trusted: statement)) as [String]
+            }
+            return rows ?? []
+          }
+        }
+        return await group.reduce(into: []) { $0.formUnion($1) }
+      }
+    }
   }
 
   private enum Fate: String, CaseIterable, CustomTestStringConvertible {
@@ -97,11 +117,57 @@ import Testing
     }
   }
 
-  @Test func theProgramOfREADMEIsTheOneTestedHere() throws {
+  /// Each reader is given a quarter of the rows by a read that ends only once all four have begun, and then an older copy is
+  /// written over the file, as by `cp`.
+  @Test func aRowThatOneReaderAloneHasInItsMemoryIsGivenWhereEachReaderIsAsked() async throws {
+    try await withScratch { folder in
+      let (path, backup) = (folder.appending(path: "test.db").path, folder.appending(path: "old"))
+      let db = try await freshDatabase(folder)
+      try await db.writeCopy(to: backup.path)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"long\" (\"id\" INTEGER PRIMARY KEY, \"note\" TEXT NOT NULL)")
+        for _ in 1...1000 {
+          try tx.execute(
+            "INSERT INTO \"long\" (\"note\") VALUES (\(String(repeating: "n", count: 400)))")
+        }
+      }
+      try await db.emptyWriteAheadLog()
+      let begun = DispatchGroup()
+      for _ in 0..<4 { begun.enter() }
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for quarter in 0..<4 {
+          group.addTask {
+            let count = try await db.read { tx in
+              begun.leave()
+              try #require(begun.wait(timeout: .now() + 60) == .success)
+              return try tx.rows(
+                "SELECT \"note\" FROM \"long\" WHERE \"id\" > \(quarter * 250) AND \"id\" <= \(quarter * 250 + 250)"
+              ).count
+            }
+            #expect(count == 250)
+          }
+        }
+        try await group.waitForAll()
+      }
+      let file = try FileHandle(forWritingTo: URL(filePath: path))
+      try file.truncate(atOffset: 0)
+      try file.write(contentsOf: Data(contentsOf: backup))
+      try file.close()
+
+      for id in [125, 375, 625, 875] {
+        let given = await Program().askEachReader(
+          of: db, "SELECT \"id\" || ' ' || length(\"note\") FROM \"long\" WHERE \"id\" = \(id)")
+        #expect(given == ["\(id) 400"])
+      }
+    }
+  }
+
+  @Test(arguments: ["/// Called until it returns true", "/// What the readers of `db` give"])
+  func theProgramOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
     func program(in text: String) throws -> [String] {
       let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
       let start = try #require(
-        lines.firstIndex { $0.contains("/// Called until it returns true") })
+        lines.firstIndex { $0.drop { $0 == " " }.hasPrefix(firstWords) })
       let margin = lines[start].prefix { $0 == " " }
       let end = try #require(lines[start...].firstIndex { $0 == margin + "}" })
       return lines[start...end].map { String($0.dropFirst(margin.count)) }
