@@ -67,6 +67,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   the end of the refused open leaves the log at the path as it is, and "A file that was replaced during the open" below has
   the steps. Where another program takes the file out of WAL meanwhile, the words say that, and the file can be opened again
   once it leaves it alone. So a program that puts a database in another's place has every program close that one first.
+- A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
+  as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
@@ -526,8 +528,9 @@ Two things hold for every step of this section, and for those of the other secti
   of the code 522, or that its file was emptied; by the file, wherever it is now, where `head -c 15` of it prints
   something else than `SQLite format 3`; or by somebody who knows what was copied over it. That a file is small beside its log
   is no sign of it.
-- **The steps hold too where a wrong file stands at `F`**, once that one is moved away. A program that has another file open
-  than the wrong one has the lost database, and its file was deleted or renamed.
+- **The steps hold too where a wrong file stands at `F`**, once that one is moved away: "A file that is no database" below
+  does that, and sends here. A program that has another file open than the wrong one has the lost database, and its file was
+  deleted or renamed.
 
 Where a step says to open the database again, start a program that uses it, which opens it as `.mustExist` where a step names
 no other way. From then on, and not before, you may also look at it with `sqlite3`.
@@ -671,6 +674,30 @@ here sends you to a step of that section, take it as it stands there, with what 
    the log, deleted, or it was renamed with the file: steps 2 and 4 there look for it. A program that has the database open can
    also have written a log at `L` since. So look with `ls -l 'L'` again before you ask a program for its rows and before you end
    one, and where one with bytes is there, copy it to a new folder.
+
+## A file that is no database
+
+An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and does
+not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over the
+database or its beginning. Or the path is wrong: then give the right one, and leave the file as it is. Where a database was at
+the path, or you do not know, take these steps. One that is taken wrong, or before its turn, can lose rows.
+
+`L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above.
+
+1. **Let no program open the database before a step says so**, by this path or by another, and see that nothing starts one by
+   itself. End none that has it open, and do not look at it with `sqlite3`. Find what wrote there, such as a script, a deploy or
+   a restore, and see that it does not do so again.
+2. **Copy the file, the log and the journal**, which is `F` with `-journal` after its name, together into one new folder: those
+   of them that are there.
+3. **Move the file alone to another new folder, within its volume**, such as one beside the folder that it is in. Leave the log
+   where it is.
+4. **Go on from step 2 of "An empty file without a log" above**, whether or not a log is there. Two things are to be known in
+   the steps to which it sends you:
+   - A program that has the moved file open has a file that counts as emptied, though `/proc` shows a new name for it: something
+     wrote over it in its place. It gives its rows before it ends.
+   - The moved file is never the very file, and is not put back: it would be refused again. It may be the database itself with
+     a damaged beginning. So keep it and its log, and tell the owner of the data of both before a backup or a new database
+     takes its place.
 
 ## A file that was replaced during the open
 

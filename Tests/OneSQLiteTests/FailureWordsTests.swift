@@ -139,7 +139,7 @@ import Testing
       code: 26, extendedCode: 26, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (26): M; if a running program has the database open, it may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, the file at the path must be a SQLite database"
+        == "SQLite cannot open `P` (26): M; the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database"
     )
   }
 

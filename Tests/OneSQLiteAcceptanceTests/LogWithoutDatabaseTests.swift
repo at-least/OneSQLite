@@ -346,7 +346,22 @@ private let refusedForTheLog = everyKind.flatMap { file in
     SQLiteError.logWithoutDatabase(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),
   ])
   func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
-    let words = error.description
+    try expectALinkToSteps(in: error.description)
+  }
+
+  @Test func theWordsForAFileThatIsNoDatabaseLinkToTheOneHeadingOfREADMEThatHasTheSteps()
+    async throws
+  {
+    try await withScratch { folder in
+      let path = folder.appending(path: "page.html").path
+      try Data("a page of text".utf8).write(to: URL(filePath: path))
+      let refused = try #require(
+        #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path, file: .mustExist) })
+      try expectALinkToSteps(in: refused.description)
+    }
+  }
+
+  private func expectALinkToSteps(in words: String) throws {
     let link = try #require(
       words.firstMatch(of: /https:\/\/(github\.com\/[^# ]+)#([^ ]+)/),
       "the words have no link: \(words)")

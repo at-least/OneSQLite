@@ -299,12 +299,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes
   /// neither the file nor the log (`-wal`) beside it, but for a file beside a journal as the last paragraph has it. The
-  /// log may hold the last writes of a database whose file this one was put over by mistake. A database is its file with
-  /// the log and the journal that stood beside it at the same moment, and pieces of two moments mix and damage it: which
-  /// file goes beside that log, and what is done with any other, README says under "A log without its database", and it
-  /// holds here too, once what stands at the path is moved to another folder. A file that was written over in place, as
-  /// `cp` does, is to a program that has it open as one emptied in place, and not as one renamed. The package's words for
-  /// what is no database name the log and the journal, which stand beside the target where a link is at `path`.
+  /// log may hold the last writes of a database whose file this one was put over by mistake, and a program that has that
+  /// database open may have its rows. The steps for a file that is no database, with a log beside it or without, stand in
+  /// README alone, under "A file that is no database", which the error's words link to. The package's words for what is no
+  /// database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
@@ -580,7 +578,7 @@ extension SQLiteFailure {
     }
     return switch code {
     case SQLITE_NOTADB:
-      "if a running program has the database open, it may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, the file at the path must be a SQLite database"
+      "the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database"
     case SQLITE_CORRUPT:
       "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_IOERR:
