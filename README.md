@@ -548,19 +548,44 @@ file that was moved or renamed without its log opens without a word and without 
 log must not stand beside the file again: it damages the database then. So take these steps before a program is given the new
 path. Nothing is wrong yet, and where the two were moved together you are soon done.
 
-`F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where a link stands at the new path, `F` is the
-target of the link. The old path is the one by which programs had the database open last. Where a step here sends you to
-another section, its `F` and its `L` are these two, those of the new path. Delete nothing in these steps.
+`F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where the path that programs are given now is a
+link, or leads through a folder that is a link, as `current/app.db` can, `F` is the path of the file itself, to which it
+leads: `readlink -f '<path>'` prints that. A program that is started with such a link is one that is started with `F`, in
+all that follows. Where a step here sends you to another section, its `F` and its `L` are these two, those of the new path.
+Delete nothing in these steps.
+
+**The old path is that of the file itself too: the one that it had as programs had it open last.** SQLite keeps the log
+beside the file, under the file's own name, and never beside a link. So where programs were given a link, or a path through
+a folder that is a link, the old path is the one to which that led **then**, and the old folder and the old name are those
+of that path, and not those of the link. Where the link leads now, or that it is gone, does not tell it, unless somebody
+knows that nobody changed it since: a move by a new link changes it, and the path that programs are given can read the same
+before and after. Learn the old path now, before step 1 ends a program:
+
+- From who moved the file or changed the link, or from what the script that did so has written down. Where they do not know
+  whether what they name was the file itself or a link again, and no log with bytes is beside it, nobody knows the old path.
+- From a program that has had the database open since before the move: `sudo lsof 'F'` names it, and `sudo lsof -p <pid>`
+  shows where the log that it has open is now, with `-wal` at the end of the name. Without that `-wal` it is the old path,
+  where the log was not moved. The file itself is shown there by its new name.
+- Where neither tells it, nobody knows the old path, also where the link is known, and also where the file has kept its
+  name. Steps 2 and 3 say what is done then. That no log is found beside the link does not say that the last program closed
+  the database.
+
+**Where the old path is `F` itself, the file was not moved**, as where a link alone was renamed, made or pointed elsewhere.
+Ask who did it whether the file was left where it was, under its name, and no other one was put in its place. Where they say
+so, its log and its journal are beside it still, where it has any. Copy the file and these together to a new folder, move
+none of them, end no program, and take of the steps the last alone, step 5. Where the owner of the data misses a row then,
+end the program, and take all the steps. Take them too where they do not say so, or do not know where the old link led.
 
 1. **End each program that has had the database open since before the move, and start none before step 5.**
    - Run `sudo lsof 'F'`, with the quotes and as root, for the reasons in step 1 of "A log without its database" below. It
      names each program that has the file open, by whatever path it opened it. Where there is none it prints nothing but
      warnings of other file systems, and ends with the exit status 1. Run `sudo lsof +L1` too, which lists the open files of
      every program that were deleted: the old path is in it where a move to another volume deleted the file or the log under
-     a program. Look at the old path itself with `ls -l`: that there is no such file is as it should be. Where a file is
-     there again, a program made it since, as a new database: `sudo lsof` with that path names that program, and it is ended
-     too. No other program need be looked for, as one that has the file not open has no row of it. But see that none is
-     started with the old path, by itself or by a supervisor: it could make a new database there.
+     a program. Look at the old path itself with `ls -l`: that there is no such file is as it should be, and so is a link
+     that leads to `F`. Where a file is there again, a program made it since, as a new database: `sudo lsof` with that path
+     names that program, and it is ended too. No other program need be looked for, as one that has the file not open has no
+     row of it. But see that none is started with the old path, or with a link that still leads there, by itself or by a
+     supervisor: it could make a new database there.
    - Ask who moved the file, and who runs the programs, whether one was started with `F` as its path since the move, as steps
      3 and 4 go by that. One that was may run on, but where step 3 ends it. Where the two commands named no other program
      with the file or its log open, go on to step 2. For each other one that has one of these open, take the one of the next
@@ -577,23 +602,32 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
    - **Copy the file, and each one with bytes, each to a new folder of its own, before one is moved or a program opens the
      file**: what comes next can change them or delete them.
    - Where the old folder is gone, as it was renamed or moved as a whole, all that was in it is in the new one.
-   - Where nobody knows the old path, no log and no journal counts as the file's own by its name.
+   - Where nobody knows the old path, no log and no journal counts as the file's own by its name, and that the new folder
+     has none says nothing. Look on the whole machine then: `sudo find / -name '*-wal*' -size +0c` lists every log with
+     bytes, also one that got a longer name. Where another program than one with this package wrote the database, look for
+     `'*-journal*'` in the same way. Leave out your own copies, and those of which whoever runs the program that writes them
+     says that they are another database's. Copy each of the others as above.
 3. **See that the file's own log is at `L`, and no other.** Take the first of these points that is so, and no other:
+   - *Nobody knows the old path.* The file's own log can be in a folder of which nobody thinks, also where one is at `L`.
+     Take the last of these points with the one at `L`, where there is one, and with each that you copied from elsewhere in
+     step 2. Where there is none at all, or none is the file's own, tell the owner of the data that the last writes can be
+     missing. Go on to step 4.
    - *No log with bytes is in the two folders.* The last program closed the database, which leaves none. Where that program
-     was killed instead, or the machine went down, there was one: look for it by its old name on the whole machine, as by
-     `sudo find / -name 'app.db-wal'`, and take the last of these points with each that you find, as another database can
-     have that name too. Where you find none, tell the owner of the data that the last writes can be missing. Go on to step
-     4.
+     was killed instead, or the machine went down, there was one: look on the whole machine for the old name of the file
+     itself with `-wal` after it, and not for that of a link, as by `sudo find / -name 'app.db-wal'`, and take the last of
+     these points with each that you find, as another database can have that name too. Where you find none, tell the owner
+     of the data that the last writes can be missing. Go on to step 4.
    - *One is at `L` itself, and who moved the file says that this log stood beside the file and was moved there with it.* It
      is the file's own. Leave any other where it is, tell the owner of the data of it, and go on to step 4.
    - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is in the two folders.* It is
      of that program, and the file's own. Go on to step 4.
    - *One has the old name of the file with `-wal` after it, in the old folder or in the new one, and is the only one with
-     bytes; no file is at the old path itself; and no program was started with `F` since the move.* It is the file's own, and
-     was left behind, or was moved and not renamed with the file. Put it at `L`, before any program opens the file there.
-     Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was moved from `old/app.db` to
-     `new/main.db` it is this where the log is in the old folder, and `mv 'new/app.db-wal' 'new/main.db-wal'` where it is in
-     the new one, with `sudo` before it where the files are another user's:
+     bytes; no file is at the old path itself, but for a link that leads to `F`; and no program was started with `F` since
+     the move.* It is the file's own, and was left behind, or was moved and not renamed with the file. Put it at `L`, before
+     any program opens the file there. Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that
+     was moved from `old/app.db` to `new/main.db` it is this where the log is in the old folder, and
+     `mv 'new/app.db-wal' 'new/main.db-wal'` where it is in the new one, with `sudo` before it where the files are another
+     user's:
 
      ```sh
      mv 'old/app.db-wal' 'new/main.db-wal'
@@ -613,23 +647,26 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
      - *None is.* Move what is at `L` to a new folder. Where you come back with a file to which the rows of a log were added,
        move the one at `F` to a new folder too, and copy that one to `F`, without a log.
 
-     Last, move each other log that you looked at to a new folder, as who takes these steps again would take it for one that
-     was left behind. One beside a file at the old path is that file's, and stays.
-4. **See that no journal of another database is at `F` with `-journal` after it.** By a journal with bytes SQLite writes over the
-   file as it opens it. Where none with bytes is in the two folders, go on to step 5.
+     Last, move each other log that you looked at in the old folder or in the new one to a new folder, as who takes these
+     steps again would take it for one that was left behind. One beside a file at the old path is that file's, and stays. So
+     does each that the search of the whole machine found and that is not the file's own: it is another database's. Tell who
+     runs the machine of one that has no file beside it.
+4. **See that no journal of another database is at `F` with `-journal` after it.** By a journal with bytes SQLite writes
+   over the file as it opens it. Where none with bytes is in the two folders, and step 2 found none elsewhere, go on to step
+   5.
    - Where only programs with this package wrote the database, no such journal is its own. Move one that is there to a new
      folder.
    - Where another program wrote it, in another journal mode than WAL, and was killed, the file is not whole without its own
-     journal. It is its own where who moved the file says that they moved it with it, or where it has the old name, nothing is
-     at the old path, and no program was started with `F` since the move. Put it there as the log above, and move any other that
-     is there to a new folder.
+     journal. It is its own where who moved the file says that they moved it with it, or where it has the old name, nothing
+     is at the old path but a link that leads to `F`, and no program was started with `F` since the move. Put it there as
+     the log above, and move any other that is there to a new folder.
    - Where nobody knows whose it is, copy the file with the journal under that name to one new folder, and the file alone to
      another. Open each copy with `sqlite3`, and give it `PRAGMA integrity_check`. Where one alone says `ok`, do as in that
      one. Where both do, show the owner of the data the rows of the two, and do as they say.
-5. **Give the program `F` as its path, and start it**, and each program that you ended too. It has to be allowed to write the
-   file, the log and the folder. In code that uses this package it opens the file as `.mustExist`, which makes no new
-   database where the path is wrong. Have the owner of the data see that the last rows are there, and keep every copy until
-   then.
+5. **Give the program `F` as its path, or a link that leads to it, and start it**, and each program that you ended too. It
+   has to be allowed to write the file, the log and the folder. In code that uses this package it opens the file as
+   `.mustExist`, which makes no new database where the path is wrong. Have the owner of the data see that the last rows are
+   there, and keep every copy until then.
 
 ## A log without its database
 
