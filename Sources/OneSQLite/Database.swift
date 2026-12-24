@@ -129,10 +129,9 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// SQLite takes the PRAGMA only outside a transaction.
   private static let writingWithoutForeignKeys = Lane.Frame(
     begin: {
-      try $0.control("PRAGMA foreign_keys = OFF", during: .beginWrite)
+      try $0.stopEnforcingForeignKeys()
       try writing.begin($0)
     },
     undo: writing.undo, end: { $0.enforceForeignKeys() })

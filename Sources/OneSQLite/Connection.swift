@@ -1419,6 +1419,20 @@ final class ReadLimit: Sendable {
     }
   }
 
+  /// Before the transaction of a `writeWithoutForeignKeys`. Inside one SQLite leaves the keys enforced and says nothing
+  /// (https://sqlite.org/pragma.html#pragma_foreign_keys), and the DROP of a table in the body would delete the rows that
+  /// refer to it by CASCADE, in silence: so it is read back, and crashes where they are enforced still. No call of this package
+  /// leaves a transaction open on its connection, so that is a fault of the package's own.
+  func stopEnforcingForeignKeys() throws(SQLiteError) {
+    try control("PRAGMA foreign_keys = OFF", during: .beginWrite)
+    let state = try pragma("PRAGMA foreign_keys", during: .beginWrite)
+    guard state == "0" else {
+      fatalError(
+        "a fault of OneSQLite: SQLite left foreign keys enforced for db.writeWithoutForeignKeys: PRAGMA foreign_keys answers \(state) after it was set OFF, wanted 0: stopped here, before its body ran, as a DROP in it would delete the rows that refer to the table; look at what left a transaction open on the writer's connection, inside which SQLite does not change it"
+      )
+    }
+  }
+
   /// Crashes where SQLite does not turn enforcement back on: the connection would take every later broken reference
   /// in silence.
   func enforceForeignKeys() {
