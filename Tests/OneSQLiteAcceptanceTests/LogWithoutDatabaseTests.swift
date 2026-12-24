@@ -1056,6 +1056,35 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// As README says above the steps of "An empty file without a log".
+  @Test func theRefusalOfADeletedFileEndsByItselfAndTheOpenThatMakesAFileHasNoTable() async throws {
+    try await withScratch { folder in
+      let program = try await freshDatabase(folder)
+      let path = folder.appending(path: "test.db").path
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      try FileManager.default.removeItem(atPath: path)
+      let refusal = SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")
+      #expect(throws: refusal) { _ = try SQLiteDatabase(path: path, file: .madeIfMissing) }
+
+      try await program.emptyWriteAheadLog()
+      #expect(throws: SQLiteError.noFile(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(try await rowCountOfT(in: program) == 1, "the program has the deleted file")
+      let second = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      let tables: Int64 = try await second.read { tx in
+        try tx.oneValue("SELECT count(*) FROM sqlite_schema")
+      }
+      #expect(tables == 0)
+      let refused = await #expect(throws: SQLiteError.self) { try await rowCountOfT(in: program) }
+      #expect(
+        refused?.description.contains("no such table: t") == true,
+        "the program reads the log of the new database, which is its own")
+      await second.close()
+      await program.close()
+    }
+  }
+
   /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
   /// is in the log alone. The close copies the log into the emptied file and deletes the log, but not where the database is
   /// more than 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.

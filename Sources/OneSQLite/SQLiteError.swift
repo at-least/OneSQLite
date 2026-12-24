@@ -317,11 +317,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `path` would replace the link, and be opened without the log and its writes. Where the path is not UTF-8, by a
   /// link or by the working folder, `log` cannot name the file, as a String cannot.
   ///
-  /// A program that catches this stops and tells its user. This refusal can end by itself too, as that of `emptyFile`. The
-  /// steps by which the rows are brought back, each with its reason, stand in README alone, under "A log without its
-  /// database", which the error's words link to. By itself, only a program whose database can be made anew from elsewhere, a
-  /// cache, deletes the file at `log` and opens again, and only where no other program and no second run of it opens that
-  /// path: one that has opened it since has its live log there.
+  /// A program that catches this stops and tells its user. This refusal can end by itself too, as README says above the
+  /// steps of "An empty file without a log", also by an open as `.madeIfMissing` that then makes a new database without a
+  /// table. The steps by which the rows are brought back, each with its reason, stand in README alone, under "A log without
+  /// its database", which the error's words link to. By itself, only a program whose database can be made anew from
+  /// elsewhere, a cache, deletes the file at `log` and opens again, and only where no other program and no second run of it
+  /// opens that path: one that has opened it since has its live log there.
   ///
   /// A log of no bytes holds nothing and is no reason to refuse, nor is a journal, nor a folder at the log's path.
   ///

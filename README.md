@@ -848,7 +848,10 @@ write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`. O
 an open can go through, and finds what was written since. The rest may be in the memory of the program that ran before alone,
 which is not ended for that. The one that came in reads "malformed" at such a row, or a long value of it with zeros in the
 place of a part, with no error and with an `ok` of `PRAGMA integrity_check`: step 2 of "Write copied rows into a backup"
-below says how these are found.
+below says how these are found. Where the file was deleted, an open as `.madeIfMissing` is refused as long as the log has
+bytes, and goes through once the running program has copied the log into the deleted file and emptied it, as by
+`db.emptyWriteAheadLog()`. It makes a new database without a table then, in whose log the running program reads from there
+on: it can answer "no such table", though the deleted file has the rows.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
