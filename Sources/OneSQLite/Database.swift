@@ -32,6 +32,9 @@ public final class SQLiteDatabase: Sendable {
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty or as a database with no table.
   ///
+  /// The database has a thread for each of its five connections, each with a stack of 8 MB of address space, until it is
+  /// closed. Where the system gives one of them no thread, the open throws `SQLiteError.cannotOpen` with its reason.
+  ///
   /// `busyTimeout` is how long this open, and each later call, waits for a lock that another connection holds:
   /// the package's own `busyTimeoutLeftOut` where it is left out, which `busyTimeout` of the open database then reads, and
   /// zero or less waits for none. Past it the open throws `SQLiteError.cannotOpen` with a failure of the code SQLITE_BUSY
@@ -54,18 +57,27 @@ public final class SQLiteDatabase: Sendable {
     self.busyTimeout = writing.busyTimeout
     let writerConnection = Handover(writing)
     var readerConnections: [Handover<Connection>] = []
+    var lanes: [Lane] = []
     do throws(SQLiteError) {
       for _ in 0..<readerCount {
         readerConnections.append(
           Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
       }
+      do throws(ThreadRefused) {
+        lanes.append(try Lane([writerConnection], name: "sqlite writer"))
+        lanes.append(try Lane(readerConnections, name: "sqlite reader"))
+      } catch {
+        throw Connection.refusedForWantOfAThread(
+          path, reason: error.reason, threads: 1 + readerCount, busyTimeout: self.busyTimeout)
+      }
     } catch {
+      for lane in lanes { lane.abandon() }
       for connection in readerConnections { connection.take()?.close() }
       writerConnection.take()?.close()
       throw error
     }
-    writer = Lane([writerConnection], name: "sqlite writer")
-    readers = Lane(readerConnections, name: "sqlite reader")
+    for lane in lanes { lane.begin() }
+    (writer, readers) = (lanes[0], lanes[1])
   }
 
   var readerCount: Int { readers.threadCount }

@@ -695,6 +695,16 @@ final class ReadLimit: Sendable {
         busyTimeout: busyTimeout))
   }
 
+  static func refusedForWantOfAThread(
+    _ path: String, reason: Int32, threads: Int, busyTimeout: Duration
+  ) -> SQLiteError {
+    refusedToOpen(
+      path, log: log(ofDatabaseAt: path), code: SQLITE_CANTOPEN,
+      saying:
+        "the system did not start one of the \(threads) threads that an open database has: \(unsafe String(cString: strerror(reason))) (errno \(reason)): close the databases that are no longer used, end threads of this program, or raise what limits it (ulimit -u and ulimit -v, or TasksMax and MemoryMax of its service)",
+      busyTimeout: busyTimeout)
+  }
+
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {

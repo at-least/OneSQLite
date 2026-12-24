@@ -1,0 +1,69 @@
+import CSQLite
+import Foundation
+import TestSupport
+import Testing
+
+@testable import OneSQLite
+
+// Apple's systems hold no process to RLIMIT_AS, and give a process of its own no other limit of its threads.
+#if os(Linux)
+  /// The names of this process's threads that a database started, as the system has them.
+  private func connectionThreads() throws -> [String] {
+    let folder = "/proc/self/task/"
+    return try FileManager.default.contentsOfDirectory(atPath: folder).compactMap {
+      // nil: a thread that ended since the listing
+      try? String(contentsOfFile: folder + $0 + "/comm", encoding: .utf8)
+    }.map { String($0.dropLast()) }.filter { $0.hasPrefix("sqlite ") }.sorted()
+  }
+
+  /// In a process of its own, whose address space is limited to what it has and `room` more. A connection's thread asks for
+  /// 8 MB of it for its stack: so the first is refused, or one after others have started. A limit of the count of threads
+  /// (RLIMIT_NPROC) counts those of the user's other programs too, and binds no superuser.
+  @Suite(.timeLimit(.minutes(1))) struct ThreadRefusedTests {
+    @Test(arguments: [6, 14, 30])
+    func anOpenThatTheSystemGivesNoThreadIsRefusedWithItsReasonAndLeavesNothingOpen(
+      _ megabytes: Int
+    ) async throws {
+      try await withScratch { folder in
+        let path = folder.appending(path: "test.db").path
+        let name = folder.lastPathComponent
+        await #expect(processExitsWith: .success) {
+          [path = path as String, folder = name as String, megabytes = megabytes as Int] in
+          let statm = try String(contentsOfFile: "/proc/self/statm", encoding: .utf8)
+          let pages = try #require(statm.split(separator: " ").first.flatMap { rlim_t($0) })
+          var limit = rlimit()
+          let addressSpace = __rlimit_resource_t(RLIMIT_AS.rawValue)
+          try #require(unsafe getrlimit(addressSpace, &limit) == 0)
+          limit.rlim_cur =
+            pages * rlim_t(sysconf(Int32(_SC_PAGESIZE))) + rlim_t(megabytes) << 20
+          try #require(unsafe setrlimit(addressSpace, &limit) == 0)
+          let refused = #expect(throws: SQLiteError.self) {
+            _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+          }
+          #expect(
+            refused?.description
+              == "cannot open `\(path)`: the system did not start one of the 5 threads that an open database has: Resource temporarily unavailable (errno 11): close the databases that are no longer used, end threads of this program, or raise what limits it (ulimit -u and ulimit -v, or TasksMax and MemoryMax of its service)"
+          )
+          // by its folder, as this process also has what tests beside this one had open when it was started
+          let stillOpen = try openPaths().filter { $0.contains(folder) }
+          #expect(stillOpen == [])
+          try await until(
+            { try connectionThreads().isEmpty },
+            awaiting: "the end of the threads that had started before one was refused")
+          // with its limit gone the same process opens it, and a write runs
+          limit.rlim_cur = limit.rlim_max
+          try #require(unsafe setrlimit(addressSpace, &limit) == 0)
+          let db = try SQLiteDatabase(path: path, file: .mustExist)
+          let one: Int? = try await db.write { tx in try tx.value("SELECT 1") }
+          #expect(one == 1)
+          // each thread takes its name as it first runs, which the open does not wait for
+          let all = (0..<4).map { "sqlite reader \($0)" } + ["sqlite writer 0"]
+          try await until(
+            { try connectionThreads() == all },
+            awaiting: "the names of the 5 threads of an open database")
+          await db.close()
+        }
+      }
+    }
+  }
+#endif

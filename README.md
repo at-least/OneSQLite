@@ -142,7 +142,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   A write that must run even though its caller was cancelled (one that corrects a row after the cancel) is called inside
   `withTaskCancellationShield` (Linux, macOS 27, iOS 27) or, on an older system, in a task of its own:
   `try await Task { try await db.write { … } }.value`.
-- Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads. The
+- Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads. An open that
+  the system gives no thread for one of the five throws `cannotOpen` with the system's reason, and leaves nothing open. The
   body runs on that thread, outside the caller's task: there a `@TaskLocal` has its default value and
   `Task.isCancelled` is false, with no error. Read either before the call, into a constant the body captures.
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length, the `json_each` and the JSON written

@@ -28,31 +28,48 @@ final class Lane: Sendable {
     var jobs = FirstInFirstOut<@Sendable (Connection) -> Void>()
     var takesCalls = true
     var isClosed = false
+    var isAbandoned = false
     var openConnections: Int
     var awaitingClose: [CheckedContinuation<Void, Never>] = []
   }
 
   private let queue: Mutex<State>
   private let ready = DispatchSemaphore(value: 0)
+  /// Signalled once for each thread, by `begin()` or by `abandon()`.
+  private let decided = DispatchSemaphore(value: 0)
   let threadCount: Int
 
-  init(_ connections: [Handover<Connection>], name: String) {
+  /// Its threads run once it returns, and touch no connection before `begin()`: until then the connections are the caller's,
+  /// who then calls either that or `abandon()`. Where it throws, no thread of it stays.
+  init(_ connections: [Handover<Connection>], name: String) throws(ThreadRefused) {
     threadCount = connections.count
     queue = Mutex(State(openConnections: connections.count))
     for (i, connection) in connections.enumerated() {
-      let thread = Thread { [self] in
-        guard let connection = connection.take() else {
-          fatalError(
-            "a fault of OneSQLite: thread \(i) of its \(name)s found its connection taken already, wanted it for itself alone; look at who else calls take() on the Handover given to Lane.init"
-          )
+      do throws(ThreadRefused) {
+        // SQLite recurses on deep expressions and triggers: a main thread's stack, not a secondary one's 512 KiB
+        try SystemThread.start(named: "\(name) \(i)", stackSize: 8 << 20) { [self] in
+          decided.wait()
+          guard !queue.withLock({ $0.isAbandoned }) else { return }
+          guard let connection = connection.take() else {
+            fatalError(
+              "a fault of OneSQLite: thread \(i) of its \(name)s found its connection taken already, wanted it for itself alone; look at who else calls take() on the Handover given to Lane.init"
+            )
+          }
+          serve(connection)
         }
-        serve(connection)
+      } catch {
+        abandon()
+        throw error
       }
-      thread.name = "\(name) \(i)"
-      // SQLite recurses on deep expressions and triggers: a main thread's stack, not a secondary one's 512 KiB
-      thread.stackSize = 8 << 20
-      thread.start()
     }
+  }
+
+  func begin() { for _ in 0..<threadCount { decided.signal() } }
+
+  /// In place of `begin()`: its threads end, and the connections stay the caller's.
+  func abandon() {
+    queue.withLock { $0.isAbandoned = true }
+    for _ in 0..<threadCount { decided.signal() }
   }
 
   func stopTakingCalls() {

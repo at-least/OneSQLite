@@ -14,7 +14,8 @@ public enum SQLiteStep: Hashable, Sendable {
   case emptyWriteAheadLog
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
-  /// file does not begin as a database does and SQLITE_MISUSE (21) otherwise.
+  /// file does not begin as a database does, SQLITE_CANTOPEN (14) where the system started no thread for a connection, and
+  /// SQLITE_MISUSE (21) otherwise.
   case openCheck
 
   fileprivate func place(_ sql: String) -> String {
