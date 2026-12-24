@@ -206,8 +206,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   program that has words of its own for one of these says `failure.lostLog` with them where it is not nil: the log beside the
   file was lost while the open was under way, and its words say what became of the last writes and where the steps are. It is
   nil too where the file itself was moved, deleted or replaced meanwhile: its log may be lost with it, and the words of the
-  failure name the file then. A test has an open that loses its log by OneSQLiteTesting's `losing(_:duringTheOpenOf:)`. What
-  a refused open leaves at the path is said by the documentation of `SQLiteError.cannotOpen`.
+  failure name the file then, unless something else refused the open too. A test has an open that loses its log by
+  OneSQLiteTesting's `losing(_:duringTheOpenOf:)`. What a refused open leaves at the path is said by the documentation of
+  `SQLiteError.cannotOpen`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
   it is 1811, a trigger's, where a key with RESTRICT refuses the change of the row referred to, and 787 everywhere else, also
   where a row under the same key refers to nothing.

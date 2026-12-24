@@ -60,9 +60,11 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// refused for, `isNotADatabase` and `isCorrupt` among it. The words of the failure tell it too, so only a program with
   /// words of its own for one of these looks here, and says this one's `description` with them.
   ///
-  /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so it
-  /// does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot tell.
-  /// Nothing was copied then, and the words of the failure name the file.
+  /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
+  /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
+  /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone: refused
+  /// for another reason, as that the system gave a connection no thread or a reader failed, it tells that reason, and does
+  /// not say that the file is another or gone.
   public private(set) var lostLog: SQLiteLostLog?
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused

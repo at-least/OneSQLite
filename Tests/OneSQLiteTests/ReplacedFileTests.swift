@@ -396,6 +396,27 @@ import Testing
     }
   }
 
+  /// As `SQLiteFailure.lostLog` says: the words and `lostLog` tell of a move only where nothing else refused the open.
+  @Test func anOpenRefusedForAnotherReasonDoesNotSayThatItsFileWasMoved() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      VFSByFileName.once(in: folder) {
+        guard unsafe rename(path, away) == 0, unsafe rename(path + "-wal", away + "-wal") == 0
+        else { return SQLITE_IOERR }
+        // as where this process may open no more files
+        errno = EMFILE
+        return SQLITE_CANTOPEN
+      }
+      let refused = refusalAndLostLog(of: path)
+      #expect(refused.words == "unable to open database file")
+      #expect(refused.lostLog == nil)
+      #expect(try await rows(at: away) == [1])
+    }
+  }
+
   /// The log is at its path still, with its rows, and no other program knows of an open that has the old `-shm` file.
   @Test(arguments: [false, true])
   func anOpenWhoseSharedMemoryIsLostBeforeItsReadersOpenItIsRefused(_ isReplaced: Bool) async throws
