@@ -367,26 +367,41 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   rows, which reads alone still give. Without a way, what only the program has is gone with its end.
 
   ```swift
-  /// What the readers of `db` give for one statement. A row that one of them alone has in its memory is among it.
+  /// What the readers of `db` give for one statement, and a line that begins with `--` for each that failed, and where not all
+  /// were asked. A row that one of them alone has in its memory is among it where no such line says that not all were asked.
   func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
     let begun = DispatchGroup()
+    let wereAll = Mutex(true)
     for _ in 0..<4 { begun.enter() }
-    return await withTaskGroup(of: [String].self) { group in
+    var said = await withTaskGroup(of: [String].self) { group in
       for _ in 0..<4 {
         group.addTask {
-          let rows = try? await db.read { tx in
-            begun.leave()
-            // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
-            _ = begun.wait(timeout: .now() + 1)
-            return try tx.values(SQL(trusted: statement)) as [String]
+          do {
+            return try await db.read { tx in
+              begun.leave()
+              // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+              if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
+              return try tx.values(SQL(trusted: statement)) as [String]
+            }
+          } catch {
+            // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
+            let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+            return ["-- a reader failed: \(words)"]
           }
-          return rows ?? []
         }
       }
-      return await group.reduce(into: []) { $0.formUnion($1) }
+      return await group.reduce(into: Set<String>()) { $0.formUnion($1) }
     }
+    if !wereAll.withLock({ $0 }) {
+      said.insert(
+        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+      )
+    }
+    return said
   }
   ```
+
+  It needs `import Synchronization`, and `import Dispatch` where Foundation is not imported.
 
 These steps are for the person who is told. They are also for one who finds that a program says "malformed", "not a
 database" or a disk I/O error of the code 522, or that something emptied, cut or wrote over the file or the log of a
@@ -834,10 +849,17 @@ without one. Then ask it for its rows as any other.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that mostly
    reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log that was
    emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
-   - Give the statement of each key that gave no row, or whose read failed, to `askEachReader` of "Watch the files of an
-     open database" above. Once for each key is enough, as it asks all four.
-   - A program without it is given each of these keys in a `read` of its own, round after round, each round those that are
-     still missing and in another order. Reads that come one after another can all meet the same reader: once ten rounds
+   - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of
+     each key that gave no row, or whose read failed, to `askEachReader` of "Watch the files of an open database" above,
+     one call after the other.
+   - Where the answer has the line `-- not all readers were asked at once`, the row can be missing in it, or an answer
+     that differs: end the other reads, and ask for this key again. Once for each key is enough only where the answer has
+     no such line, as all four were asked then.
+   - A line that begins with `--` is no row, and `sqlite3` takes it for a comment. A row counts also beside a line
+     `-- a reader failed`, as another reader gave it. A key with such a line and no row is one whose read failed, also
+     where its `write` gave no row and no error.
+   - A program without `askEachReader` is given each of these keys in a `read` of its own, round after round, each round
+     those that are still missing and in another order. Reads that come one after another can all meet the same reader: once ten rounds
      gave nothing, while other readers had 1299 of the rows. So have it begin many `read`s at once where it can, and go on
      until none is missing or fifty rounds in a row gave no new answer. Even that does not prove that all four were asked:
      tell the owner so where a row is missing still.
@@ -850,13 +872,14 @@ without one. Then ask it for its rows as any other.
      reads. Give no `ROLLBACK`: after it the program can answer "file is not a database" to everything.
    - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
      each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
-8. **Look that each answer is one line that ends in `);`, and ask the owner of the data which rows are missing in all that
-   the program gave**, by a database of the rows alone as step 1 of "Write copied rows into a backup" below makes it. Do not
-   ask for those that the backup has. What the program still has can be asked for now alone. Where its file was emptied, cut
-   or written over, have it write its copy now. Where that fails, or gives without an error no more than the backup has, the
-   rows that you read are all that it gives. **Then end the program**, by its own way or by `sudo kill <pid>`: what it
-   writes after your reads is lost. Where you took a deleted log out of it before, take that log out once more, to another
-   new folder, as the program may have written since, and then run `sudo kill -KILL <pid>`.
+8. **Look that each answer that does not begin with `--` is one line that ends in `);`, and ask the owner of the data
+   which rows are missing in all that the program gave**, by a database of the rows alone as step 1 of "Write copied rows
+   into a backup" below makes it. Do not ask for those that the backup has. What the program still has can be asked for
+   now alone. Where its file was emptied, cut or written over, have it write its copy now. Where that fails, or gives
+   without an error no more than the backup has, the rows that you read are all that it gives. **Then end the program**,
+   by its own way or by `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it
+   before, take that log out once more, to another new folder, as the program may have written since, and then run
+   `sudo kill -KILL <pid>`.
 
 ## Write copied rows into a backup
 

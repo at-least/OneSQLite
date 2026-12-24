@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import Synchronization
 import TestSupport
 import Testing
 
@@ -38,24 +39,37 @@ import Testing
       return true
     }
 
-    /// What the readers of `db` give for one statement. A row that one of them alone has in its memory is among it.
+    /// What the readers of `db` give for one statement, and a line that begins with `--` for each that failed, and where not all
+    /// were asked. A row that one of them alone has in its memory is among it where no such line says that not all were asked.
     func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
       let begun = DispatchGroup()
+      let wereAll = Mutex(true)
       for _ in 0..<4 { begun.enter() }
-      return await withTaskGroup(of: [String].self) { group in
+      var said = await withTaskGroup(of: [String].self) { group in
         for _ in 0..<4 {
           group.addTask {
-            let rows = try? await db.read { tx in
-              begun.leave()
-              // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
-              _ = begun.wait(timeout: .now() + 1)
-              return try tx.values(SQL(trusted: statement)) as [String]
+            do {
+              return try await db.read { tx in
+                begun.leave()
+                // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+                if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
+                return try tx.values(SQL(trusted: statement)) as [String]
+              }
+            } catch {
+              // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
+              let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+              return ["-- a reader failed: \(words)"]
             }
-            return rows ?? []
           }
         }
-        return await group.reduce(into: []) { $0.formUnion($1) }
+        return await group.reduce(into: Set<String>()) { $0.formUnion($1) }
       }
+      if !wereAll.withLock({ $0 }) {
+        said.insert(
+          "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+        )
+      }
+      return said
     }
   }
 
@@ -156,9 +170,37 @@ import Testing
 
       for id in [125, 375, 625, 875] {
         let given = await Program().askEachReader(
-          of: db, "SELECT \"id\" || ' ' || length(\"note\") FROM \"long\" WHERE \"id\" = \(id)")
-        #expect(given == ["\(id) 400"])
+          of: db, "SELECT \"id\" || ' ' || length(\"note\")\nFROM \"long\" WHERE \"id\" = \(id)")
+        #expect(given.contains("\(id) 400"))
+        #expect(
+          !given.contains { $0.hasPrefix("-- not all readers were asked at once") },
+          "the four reads were not under way at once, so one reader can have been asked twice and another not at all"
+        )
+        let failed = given.filter { $0 != "\(id) 400" }
+        #expect(
+          !failed.isEmpty, "the readers without the row read a file that lacks it, and say so")
+        #expect(
+          failed.allSatisfy { $0.hasPrefix("-- a reader failed: ") && !$0.contains("\n") },
+          "sqlite3 takes one line for a comment, and the rest of a longer answer for a statement that the next rows are part of"
+        )
       }
+    }
+  }
+
+  @Test func anAnswerSaysThatNotAllReadersWereAskedWhereAnotherReadHoldsOne() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let statement = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
+      let notAll =
+        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+      let latch = Latch()
+      let other = Task { try await db.read { _ in try latch.hold() } }
+      try await latch.waitEntered()
+      #expect(await Program().askEachReader(of: db, statement) == ["1", notAll])
+      latch.release()
+      try await other.value
+      #expect(await Program().askEachReader(of: db, statement) == ["1"])
     }
   }
 
