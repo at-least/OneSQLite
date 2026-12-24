@@ -11,6 +11,17 @@ enum ParseMode {
 enum ParseRefusal: Equatable {
   case transactionControl
   case connectionSetting
+
+  /// Itself, for the report of a parse that had refused by `earlier`, or by nothing yet. SQLite ends a parse with its first
+  /// refusal. Were a second of another kind to come, the caller would be told the wrong reason.
+  func noted(after earlier: ParseRefusal?) -> ParseRefusal {
+    guard earlier == nil || earlier == self else {
+      fatalError(
+        "a fault of OneSQLite: one parse of a statement was refused as \(earlier.map { "\($0)" } ?? "nothing") and then as \(self), wanted one kind of refusal; look at Authorizer.verdict, and at whether the SQLite carried goes on with a parse that was refused"
+      )
+    }
+    return self
+  }
 }
 
 enum Verdict: Equatable {
@@ -465,9 +476,7 @@ private struct ParseReport {
     switch verdict {
     case .allow, .deny(nil): break
     case .allowMakingSchema: makesSchema = true
-    case .deny(let denied?):
-      assert(refusal == nil || refusal == denied, "two kinds of refusal in one parse")
-      refusal = denied
+    case .deny(let denied?): refusal = denied.noted(after: refusal)
     }
   }
 }

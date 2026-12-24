@@ -46,4 +46,24 @@ import Testing
       "the verdict on the action numbered \(action) in sqlite3.h for .tail is \(got), want .deny(nil)"
     )
   }
+
+  @Test func aRefusalOfTheSameKindIsNotedAgain() {
+    #expect(ParseRefusal.connectionSetting.noted(after: nil) == .connectionSetting)
+    #expect(ParseRefusal.connectionSetting.noted(after: .connectionSetting) == .connectionSetting)
+  }
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// In a release build too, where an `assert` is nothing: the later refusal would take the place of the first.
+    @Test func aSecondKindOfRefusalInOneParseCrashesWithBothInItsWords() async throws {
+      let crashed = try await #require(
+        processExitsWith: .failure, observing: [\.standardErrorContent]
+      ) { _ = ParseRefusal.connectionSetting.noted(after: .transactionControl) }
+      let words = String(decoding: crashed.standardErrorContent, as: UTF8.self)
+      #expect(
+        words.contains(
+          "a fault of OneSQLite: one parse of a statement was refused as transactionControl and then as connectionSetting, wanted one kind of refusal"
+        ), "the crash says: \(words)")
+    }
+  #endif
 }
