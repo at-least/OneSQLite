@@ -44,14 +44,14 @@ import Testing
     func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
       let begun = DispatchGroup()
       let wereAll = Mutex(true)
-      for _ in 0..<4 { begun.enter() }
+      for _ in 0..<db.readerCount { begun.enter() }
       var said = await withTaskGroup(of: [String].self) { group in
-        for _ in 0..<4 {
+        for _ in 0..<db.readerCount {
           group.addTask {
             do {
               return try await db.read { tx in
                 begun.leave()
-                // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+                // none ends before all have begun, so that each has a reader of its own; a second is for one that cannot begin
                 if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
                 return try tx.values(SQL(trusted: statement)) as [String]
               }
@@ -147,7 +147,7 @@ import Testing
       }
       try await db.emptyWriteAheadLog()
       let begun = DispatchGroup()
-      for _ in 0..<4 { begun.enter() }
+      for _ in 0..<db.readerCount { begun.enter() }
       try await withThrowingTaskGroup(of: Void.self) { group in
         for quarter in 0..<4 {
           group.addTask {

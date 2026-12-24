@@ -29,6 +29,11 @@ public final class SQLiteDatabase: Sendable {
   /// wait, and each connection here waits by a handler of the package's.
   public let busyTimeout: Duration
 
+  /// How many reads run side by side: a further `read`, `writeCopy(to:)` or `lostFiles()` waits until one of them ends. Each open
+  /// has the same number, and none can be given another. For a test that has every reader busy, and for a program that asks each
+  /// of them.
+  public var readerCount: Int { readers.threadCount }
+
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty or as a database with no table.
   ///
@@ -135,8 +140,6 @@ public final class SQLiteDatabase: Sendable {
     writer.close()
     return refusal
   }
-
-  var readerCount: Int { readers.threadCount }
 
   deinit {
     writer.close()

@@ -14,7 +14,7 @@ import Testing
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       for end in ["", "-wal", "-shm"] { try FileManager.default.removeItem(atPath: path + end) }
-      let latches = (0..<4).map { _ in Latch() }
+      let latches = (0..<db.readerCount).map { _ in Latch() }
       let counts = try await withThrowingTaskGroup(of: Int64.self) { group in
         for latch in latches {
           group.addTask {
@@ -143,7 +143,7 @@ import Testing
     struct FilesAreLost: Error { let files: [SQLiteLostFile] }
     try await withScratch { folder in
       let (db, path) = try await database(folder)
-      let latches = (0..<4).map { _ in Latch() }
+      let latches = (0..<db.readerCount).map { _ in Latch() }
       let reads = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       defer { for latch in latches { latch.release() } }
       for latch in latches { try await latch.waitEntered() }

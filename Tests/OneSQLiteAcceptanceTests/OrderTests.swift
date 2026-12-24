@@ -35,7 +35,7 @@ extension TransactionTests {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      let held = (0..<4).map { _ in Latch() }
+      let held = (0..<db.readerCount).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
       let order = CallOrder()
@@ -90,7 +90,7 @@ extension TransactionTests {
   @Test func aCallerCancelledBeforeItsReadStartsNeverRunsTheBody() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let held = (0..<4).map { _ in Latch() }
+      let held = (0..<db.readerCount).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
       let order = CallOrder()
@@ -117,11 +117,13 @@ extension TransactionTests {
     }
   }
 
-  @Test func fourReadsRunSideBySide() async throws {
+  /// That a further one waits, `aReadThatWaitsItsWholeLimitForAReaderIsToldWhileTheReadersAreHeld` holds.
+  @Test func asManyReadsRunSideBySideAsTheDatabaseSaysWhichIsFour() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
+      #expect(db.readerCount == 4)
       let inside = Counter()
-      let held = (0..<4).map { _ in Latch() }
+      let held = (0..<db.readerCount).map { _ in Latch() }
       let reads = held.map { latch in
         Task {
           try await db.read { _ in
@@ -131,7 +133,9 @@ extension TransactionTests {
         }
       }
       for latch in held { try await latch.waitEntered() }
-      #expect(inside.now == 4, "\(inside.now) reads were inside their bodies at once, want 4")
+      #expect(
+        inside.now == db.readerCount,
+        "\(inside.now) reads were inside their bodies at once, want \(db.readerCount)")
       for latch in held { latch.release() }
       for read in reads { try await read.value }
     }

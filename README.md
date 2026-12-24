@@ -99,8 +99,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
-  the write's own body read and returned. Four reads run side by side, and a fifth waits for one of them. Inside it:
-  `rows` and `row` (at most one row, a second refused), `values`, `value` and `oneValue` for a statement of one column, and
+  the write's own body read and returned. Four reads run side by side (`db.readerCount`), and a fifth waits for one of them.
+  Inside it: `rows` and `row` (at most one row, a second refused), `values`, `value` and `oneValue` for a statement of one column, and
   `prepare`, which checks a statement against the schema, runs nothing and returns the names of the result's columns: what a
   test that prepares every statement of a program calls, and how it holds that `execute` is given one that returns none and
   `value`, `oneValue` and `values` one of a single column.
@@ -380,14 +380,14 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
     let begun = DispatchGroup()
     let wereAll = Mutex(true)
-    for _ in 0..<4 { begun.enter() }
+    for _ in 0..<db.readerCount { begun.enter() }
     var said = await withTaskGroup(of: [String].self) { group in
-      for _ in 0..<4 {
+      for _ in 0..<db.readerCount {
         group.addTask {
           do {
             return try await db.read { tx in
               begun.leave()
-              // none ends before all four have begun, so that each has a reader of its own; a second is for one that cannot begin
+              // none ends before all have begun, so that each has a reader of its own; a second is for one that cannot begin
               if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
               return try tx.values(SQL(trusted: statement)) as [String]
             }

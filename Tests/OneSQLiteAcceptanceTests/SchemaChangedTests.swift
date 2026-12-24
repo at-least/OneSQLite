@@ -50,7 +50,7 @@ enum Changer: String, CaseIterable, Sendable {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       func rowsOfEachReader(afterAStatement: Bool) async throws -> [Int] {
-        let latches = (0..<4).map { _ in Latch() }
+        let latches = (0..<db.readerCount).map { _ in Latch() }
         defer { for latch in latches { latch.release() } }
         let reads = latches.map { latch in
           Task {
@@ -183,7 +183,7 @@ enum Changer: String, CaseIterable, Sendable {
       try await db.write { tx in try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER) STRICT") }
       // four reads under way at one time are on four readers
       @Sendable func readOnEach() async throws -> [[Read]] {
-        let latches = (0..<4).map { _ in Latch() }
+        let latches = (0..<db.readerCount).map { _ in Latch() }
         return try await withThrowingTaskGroup { group in
           for latch in latches {
             group.addTask {
@@ -202,7 +202,7 @@ enum Changer: String, CaseIterable, Sendable {
       }
       #expect(
         try await readOnEach()
-          == Array(repeating: [.values([]), .refused(columns: ["a"])], count: 4))
+          == Array(repeating: [.values([]), .refused(columns: ["a"])], count: db.readerCount))
       let other = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .mustExist)
       try await other.write { tx in
@@ -210,7 +210,7 @@ enum Changer: String, CaseIterable, Sendable {
       }
       await other.close()
       let both = Read.refused(columns: ["a", "b"])
-      #expect(try await readOnEach() == Array(repeating: [both, both], count: 4))
+      #expect(try await readOnEach() == Array(repeating: [both, both], count: db.readerCount))
       await db.close()
     }
   }

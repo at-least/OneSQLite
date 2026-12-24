@@ -94,7 +94,7 @@ import Testing
   @Test func aReadThatWaitsItsWholeLimitForAReaderIsToldWhileTheReadersAreHeld() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let held = (0..<4).map { _ in Latch() }
+      let held = (0..<db.readerCount).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
       let ran = Counter()

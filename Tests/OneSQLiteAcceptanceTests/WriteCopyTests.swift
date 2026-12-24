@@ -379,7 +379,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
   @Test func aCopyCancelledWhileItWaitsForAReaderMakesNoFile() async throws {
     try await withScratch { folder in
       let (db, _) = try await made(folder)
-      let latches = (0..<4).map { _ in Latch() }
+      let latches = (0..<db.readerCount).map { _ in Latch() }
       let reads = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       defer { for latch in latches { latch.release() } }
       for latch in latches { try await latch.waitEntered() }
