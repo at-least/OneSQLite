@@ -509,8 +509,8 @@ what is there now:
 4. **End the programs that have nothing of their own**: those whose numbers are all at the path. But leave one stopped where
    a program with another number has the file, the log or the `-shm` file at the path open, as its end can take rows from
    that program.
-   - Where a log that is not empty, or a journal, is at the path: run `sudo kill -KILL <pid>` for those of them that have
-     neither a log nor a journal open, as they could write into a mix.
+   - Where a log that is not empty, or a journal, is at the path: leave those of them stopped that have neither a log nor a
+     journal open, as they could write into a mix.
    - Run `sudo kill -CONT <pid>` for all the rest of them, also for one that has the file alone open, as it can be in the
      middle of a transaction. Continue all before you end the first, as one can wait for another. Then end each by its own
      way, which can write rows that no copy has.
@@ -526,9 +526,11 @@ what is there now:
 6. **Make `F` like the right one.**
    - Move `F` to a new folder, with all that has its name and `-wal`, `-shm` or `-journal` after it.
    - End each program that is stopped still. Where the file and the log that it has open were copied, and the owner misses
-     none of its rows, run `sudo kill -KILL <pid>`. Any other gives its rows first: move away what is at the path that its
-     file had, as you did with `F`, make an empty file there, with its folder where that is gone too, and no log, run
-     `sudo kill -CONT <pid>`, take "Have a running program give its rows" below, and move away what is there then.
+     none of its rows, run `sudo kill -KILL <pid>`. That a copy of its file is damaged is no reason to: the program can be in
+     the middle of a transaction, whose half-written pages are in the copies too. Any other gives its rows first: move away
+     what is at the path that its file had, as you did with `F`, make an empty file there, with its folder where that is gone
+     too, and no log, run `sudo kill -CONT <pid>`, take "Have a running program give its rows" below, and move away what is
+     there then.
    - Copy the right one to the path from step 3 or 4, as `sqlite3` changes the folders of step 5. Where the owner chose it
      with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
      file that "Write copied rows into a backup" below makes of them. Open the database again.
