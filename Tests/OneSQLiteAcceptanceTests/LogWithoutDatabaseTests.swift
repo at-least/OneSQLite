@@ -526,17 +526,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// By the very commands of README, under "Read the rows out of a damaged file", in the order in which its step 2 gives them.
   @Test(arguments: Harm.allCases)
   func theCommandsOfREADMEReadEveryRowOutOfADamagedFileAndItsLog(_ harm: Harm) async throws {
-    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    func command(_ text: String) throws -> String {
-      try #require(
-        readme.contains(text),
-        "README does not give the command `\(text)`: correct it, or what this test runs")
-      return text
-    }
-    let recover = try command("sqlite3 copy/app.db .recover > rows.sql")
-    let write = try command("sqlite3 rows.db < rows.sql")
-    let pageOfZeros = try command("dd if=/dev/zero of=copy/app.db bs=4096 count=1")
-    let beginningOfZeros = try command(
+    let recover = try commandOfREADME(Self.takeTheRowsOut)
+    let write = try commandOfREADME(Self.writeTheRows)
+    let pageOfZeros = try commandOfREADME("dd if=/dev/zero of=copy/app.db bs=4096 count=1")
+    let beginningOfZeros = try commandOfREADME(
       "dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc")
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
@@ -597,6 +590,125 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       #expect(try await recovered(withTheLog: false, to: "alone.db") == [1])
       #expect(try await recovered(withTheLog: true, to: "both.db") == [101])
+    }
+  }
+
+  private static let takeTheRowsOut = "sqlite3 copy/app.db .recover > rows.sql"
+  private static let writeTheRows = "sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" rows.db < rows.sql"
+  private static let nameWhatIsLeftOut =
+    "sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" check.db"
+
+  /// The command, where README gives it.
+  private func commandOfREADME(_ command: String) throws -> String {
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    return try #require(
+      readme.contains(command) ? command : nil,
+      "README does not give the command `\(command)`: correct it, or what this test runs")
+  }
+
+  enum HarmToTheParents: CaseIterable { case none, onePageLost, onePageTwice }
+
+  /// `sqlite3` begins with foreign keys on, and what `.recover` writes turns them off in a transaction, where that does nothing.
+  @Test(arguments: HarmToTheParents.allCases, ["", " DEFERRABLE INITIALLY DEFERRED"])
+  func theCommandsOfREADMEWriteEachRowThatRefersToOneNotThereYetOrLost(
+    _ harm: HarmToTheParents, _ deferrable: String
+  ) async throws {
+    let commands = try [Self.takeTheRowsOut, Self.writeTheRows, Self.nameWhatIsLeftOut].map(
+      commandOfREADME)
+    try await withScratch { folder in
+      let copy = folder.appending(path: "copy")
+      try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+      let file = copy.appending(path: "app.db")
+      let made = try SQLiteDatabase(path: file.path, file: .mustBeNew)
+      try await made.write { tx in
+        try tx.execute(
+          SQL(
+            trusted:
+              "CREATE TABLE \"child\" (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER NOT NULL REFERENCES \"parent\" (\"id\")\(deferrable)) STRICT"
+          ))
+        try tx.execute(
+          "CREATE TABLE \"parent\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL) STRICT")
+        for id in 1001...1500 {
+          let name = "parent-\(id)-" + String(repeating: "x", count: 60)
+          try tx.execute("INSERT INTO \"parent\" (\"id\", \"name\") VALUES (\(id), \(name))")
+          try tx.execute("INSERT INTO \"child\" (\"id\", \"parent\") VALUES (\(id), \(id))")
+        }
+      }
+      await made.close()
+      var bytes = try Data(contentsOf: file)
+      func page(ofParent id: Int) throws -> Range<Int> {
+        let start = try #require(bytes.range(of: Data("parent-\(id)-".utf8))).lowerBound
+        return start / 4096 * 4096..<(start / 4096 + 1) * 4096
+      }
+      let (one, another) = (try page(ofParent: 1250), try page(ofParent: 1100))
+      try #require(one != another)
+      switch harm {
+      case .none: break
+      case .onePageLost: bytes.replaceSubrange(one, with: Data(repeating: 0xA5, count: 4096))
+      case .onePageTwice: bytes.replaceSubrange(one, with: Data(bytes[another]))
+      }
+      try bytes.write(to: file)
+
+      var said: [String] = []
+      for command in commands { said.append(try await shell(command, in: folder)) }
+      #expect(said[0] == "")
+      #expect(said[1].trimmingCharacters(in: .whitespacesAndNewlines) == "defensive off")
+      let found = try SQLiteDatabase(
+        path: folder.appending(path: "rows.db").path, file: .mustExist)
+      let (children, parents, without) = try await found.read { tx in
+        (
+          try tx.values("SELECT \"id\" FROM \"child\" ORDER BY \"id\"") as [Int],
+          try tx.values("SELECT \"id\" FROM \"parent\" ORDER BY \"id\"") as [Int],
+          try tx.rows("PRAGMA foreign_key_check").count
+        )
+      }
+      await found.close()
+      #expect(children == Array(1001...1500))
+      #expect(without == 500 - parents.count)
+      #expect((parents.count == 500) == (harm == .none))
+      let namedAsLeftOut = said[2].split(separator: "\n").filter {
+        $0.contains(/near line [0-9]+: UNIQUE constraint failed: parent\.id/)
+      }
+      let statements = try String(
+        contentsOf: folder.appending(path: "rows.sql"), encoding: .utf8
+      ).split(separator: "\n").filter { $0.hasPrefix("INSERT OR IGNORE INTO 'parent'") }
+      #expect(namedAsLeftOut.count == statements.count - parents.count)
+      #expect(namedAsLeftOut.isEmpty == (harm != .onePageTwice))
+    }
+  }
+
+  /// README says which columns of `lost_and_found` are the key and the values, as nothing prints that the tables are gone.
+  @Test func theRowsOfADatabaseWhoseFirstPageIsLostAreInLostAndFoundWithTheirKeys() async throws {
+    let commands = try [Self.takeTheRowsOut, Self.writeTheRows].map(commandOfREADME)
+    try await withScratch { folder in
+      let copy = folder.appending(path: "copy")
+      try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+      let file = copy.appending(path: "app.db")
+      let made = try SQLiteDatabase(path: file.path, file: .mustBeNew)
+      try await made.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY, \"x\" TEXT NOT NULL) STRICT")
+        try tx.execute("CREATE TABLE \"b\" (\"x\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+        try tx.execute("INSERT INTO \"a\" (\"id\", \"x\") VALUES (5, 'five'), (9, 'nine')")
+        try tx.execute("INSERT INTO \"b\" (\"x\") VALUES ('of b')")
+      }
+      await made.close()
+      var bytes = try Data(contentsOf: file)
+      bytes.replaceSubrange(100..<200, with: Data(repeating: 0xA7, count: 100))
+      try bytes.write(to: file)
+      for command in commands {
+        let said = try await shell(command, in: folder)
+        #expect(
+          ["", "defensive off"].contains(said.trimmingCharacters(in: .whitespacesAndNewlines)))
+      }
+      let definitions = try await shell(
+        try commandOfREADME("grep -a 'CREATE ' copy/app.db"), in: folder)
+      #expect(definitions.contains("CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY"))
+      let rows = try await shell(
+        "sqlite3 rows.db 'SELECT \"rootpgno\", \"nfield\", quote(\"id\"), quote(\"c0\"), quote(\"c1\") FROM \"lost_and_found\" ORDER BY \"rootpgno\", \"id\"'",
+        in: folder)
+      #expect(rows == "2|2|5|NULL|'five'\n2|2|9|NULL|'nine'\n3|1|NULL|'of b'|NULL\n")
+      #expect(try await shell("sqlite3 rows.db .tables", in: folder) == "lost_and_found\n")
     }
   }
 

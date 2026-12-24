@@ -998,27 +998,61 @@ are, and they say whether they want them.
 
    ```
    sqlite3 copy/app.db .recover > rows.sql
-   sqlite3 rows.db < rows.sql
+   sqlite3 -cmd "PRAGMA foreign_keys = OFF" rows.db < rows.sql
+   sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd "PRAGMA foreign_keys = OFF" check.db
    ```
+
+   The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it
+   a row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
+   prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its
+   table. A damaged page can give one key twice. `check.db` is not used after that.
 
    - Where the file is empty or lost, give the first command only once a page of zeros is in its place:
      `dd if=/dev/zero of=copy/app.db bs=4096 count=1`. Without it `sqlite3` takes the path for a new database, and deletes the
      log.
-   - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes of
-     its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. Then give both commands again,
-     with new names for `rows.sql` and `rows.db`. Where it says so again, as of a file of a few bytes without its log, that
-     copy gives no row.
-   - The second command prints `defensive off`, which is no error. `PRAGMA user_version` is 0 in `rows.db` where the first
-     page was lost, and a program that goes by it would change the tables again. Give `rows.db` the number that the backup
-     has, or that the owner of the data or whoever wrote the program knows, by `PRAGMA user_version = <number>`.
-   - `rows.db` has the tables and the rows that could be read. A table `lost_and_found` in it has rows of which nothing
-     tells the table. Show them to the owner, and write one into its table only where they say so.
-   - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take the
-     steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`.
-     What you have then is what you end with.
+   - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes
+     of its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. Then give the commands
+     again, with new names for all that they write. Where it says so again, as of a file of a few bytes without its log,
+     that copy gives no row.
+   - The second and the third command print `defensive off`, which is no error. **Any other line of theirs says that a
+     statement of `rows.sql` did not do its work**, which writes a row, or makes a table, an index or a trigger. The line
+     names its first line, as `near line 689`, and `sed -n '689p' rows.sql` prints that one.
+     - Of a row, show it to the owner of the data beside the one that `rows.db` has under that key: each can be the right
+       one, or both, or an old one that the damage brought back. Where the two are the same, one is enough, but a page that
+       is there twice stands in the place of another, whose rows are lost: step 3 has you look for them. Otherwise change a
+       copy of `rows.sql` as they say: empty the line of the row that does not hold, which leaves the others their numbers,
+       or give one of the two a free key. Where a value does not fit its column, the row is a damaged one, and they say what
+       it is to be, or that it is left out.
+     - Of a table, an index or a trigger, write the definition that the backup has, or whoever wrote the program, in its
+       place in a copy of `rows.sql`.
+     - Give the changed copy to the second and the third command, with new names for `rows.db` and `check.db`, until each
+       line that is left is one of which you told the owner. Keep `rows.sql`: a row that is not in `rows.db` is there still.
+   - `PRAGMA user_version` is 0 in `rows.db` where the first 100 bytes of the file were lost and the log has no first page,
+     and a program that goes by it would change the tables again. Give `rows.db` the number that the backup has, or that the
+     owner of the data or whoever wrote the program knows, by `PRAGMA user_version = <number>`. Where nobody knows it, tell
+     the owner that it is 0.
+   - A table `lost_and_found` in `rows.db` has rows of which nothing tells the table. Show them to the owner, and write one
+     into its table only where they say so.
+     - **Where the first page was lost, the definitions of the tables were, and every row can be in there**, with no table
+       beside it and no line that says so. Make the tables by the definitions that the backup has, or whoever wrote the
+       program. `grep -a 'CREATE ' copy/app.db` prints those that the page shows still, each to its end or in part.
+     - The rows with one number in `rootpgno` are those of one table, and nothing says of which: tell it by the number of
+       the columns and by their values, and have the owner say it where two tables are alike. `id` is the rowid, which is
+       the key of a table that has an INTEGER PRIMARY KEY, and the column of that key is NULL among the others: take it from
+       `id`, as SQLite would make up another. `id` is NULL for a table WITHOUT ROWID.
+     - `c0`, `c1` and so on are the columns in the order in which the row has them, which is that of the definition, but
+       WITHOUT ROWID the columns of the key come first. `nfield` says how many the row has. One that was added to the table
+       after the row was written is not among them: it has its default value.
+   - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take
+     the steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`
+     once each row of that is in its table, or the owner does not want it. What you have then is what you end with.
 3. **Tell the owner of the data what is missing.** A page that is damaged, or that a shorter text cut off the file, is in no
    place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
-   such a page, or was deleted since the backup: name these too. Then go back to the step that sent you.
+   such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
+   rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
+   which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
+   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. Then go back
+   to the step that sent you.
 
 ## Write copied rows into a backup
 
