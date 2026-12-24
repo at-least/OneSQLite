@@ -1548,7 +1548,9 @@ mistake.
    hold here too, but for that of a table without any key: here, write into it every row of B but those that are one row by
    step 2. Equal rows of B are as many rows, of which `EXCEPT` and `INTERSECT` show one. So count: write a row as many times
    as B has it, less the times that the backup from before they parted has it, or all of them where the two do not come from
-   one database.
+   one database. **Where they come from one, and there is no such backup, write none of them by yourself**: A can have each
+   already. Show the owner each row of the table with the number of times that A has it and that B has it, those of which the
+   two numbers are the same as one list, and write as many as they say are missing.
 5. **Look at the result.**
    - `PRAGMA integrity_check` says `ok`, and `PRAGMA foreign_key_check` names no row that it does not name in A or in B.
    - The rows of which the owner decided in step 2 are as they said: with the values that hold, or not there. The next three
@@ -1558,7 +1560,7 @@ mistake.
      copy of the A of step 1 as `"old"`.
    - Each row of B is there once, under its own key or under the new one of the list. Count them, and compare the other
      columns. In a table without any key, count how many times each row is there: as many as in A and in B together, less
-     those that are one row.
+     those that are one row, or as many as the owner said in step 4.
    - Each row of B still refers to what it referred to: for each reference, read the row together with the one to which it
      refers, by a `JOIN`, in B and in the result, and compare the columns that are no keys. Where B lacks the table or the
      row to which one refers, there is nothing to join in B: compare the columns that refer then, which are to have the
