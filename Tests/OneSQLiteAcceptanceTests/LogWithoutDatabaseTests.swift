@@ -451,28 +451,19 @@ private let refusedForTheLog = everyKind.flatMap { file in
     let links = words.matches(of: /https:\/\/(github\.com\/[^# ]+)#([^ ;]+)/)
     if links.isEmpty { return ["the words have no link: \(words)"] }
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    var isInCode = false
-    var headings: [String] = []
-    var headingsWithSteps: [String] = []
-    for line in readme.split(separator: "\n") {
-      if line.hasPrefix("```") { isInCode.toggle() }
-      if !isInCode, let heading = line.wholeMatch(of: /#{1,6} +(.+)/) {
-        headings.append(linkOnGitHub(ofHeading: heading.1))
-      } else if !isInCode, line.hasPrefix("1. "), let last = headings.last {
-        headingsWithSteps.append(last)
-      }
-    }
+    let headings = ReadmeHeading.all(in: readme)
     var faults: [String] = []
     for link in links {
       let (address, heading) = (String(link.1), String(link.2))
       if !readme.contains("https://\(address).git") {
         faults.append("README gives another address of the package than \(address)")
       }
-      if headings.filter({ $0 == heading }).count != 1 {
+      let named = headings.filter { $0.link == heading }
+      if named.count != 1 {
         faults.append(
-          "the words link to #\(heading), and README's headings are \(headings): give the heading of the steps the name of the link, or the words the link of the heading"
+          "the words link to #\(heading), and README's headings are \(headings.map(\.link)): give the heading of the steps the name of the link, or the words the link of the heading"
         )
-      } else if !headingsWithSteps.contains(heading) {
+      } else if !named[0].hasSteps {
         faults.append(
           "README has no numbered step under the heading #\(heading) that the words link to: a line that begins with \"1. \""
         )
@@ -1003,13 +994,6 @@ private let refusedForTheLog = everyKind.flatMap { file in
     return try await onAThreadOfItsOwn {
       try child.toItsEnd(within: patience, awaiting: "the end of \(command)")
     }.printed
-  }
-
-  /// In lower case, with a hyphen for each space, and without what is no letter, digit, hyphen or underscore.
-  private func linkOnGitHub(ofHeading heading: Substring) -> String {
-    heading.lowercased().replacing(" ", with: "-").filter {
-      $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_"
-    }
   }
 
   /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
