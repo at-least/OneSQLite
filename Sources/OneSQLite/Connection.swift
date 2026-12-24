@@ -646,14 +646,41 @@ private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> 
   guard let box = unsafe box else { return 0 }
   // the connection holds its BusyWait, and SQLite calls this only inside the connection's own calls
   let wait = unsafe Unmanaged<BusyWait>.fromOpaque(box).takeUnretainedValue()
-  let tryAgain = wait.pausesBeforeNextTry(afterTries: tries) { pause in
-    let parts = pause.components
-    // rounded up: a part of a millisecond left would pause none and try again at once
-    let milliseconds =
-      parts.seconds * 1000 + (parts.attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
-    _ = sqlite3_sleep(Int32(clamping: milliseconds))
+  return wait.pausesBeforeNextTry(afterTries: tries, pausing: pause) ? 1 : 0
+}
+
+private func pause(_ pause: Duration) {
+  let parts = pause.components
+  // rounded up: a part of a millisecond left would pause none and try again at once
+  let milliseconds =
+    parts.seconds * 1000 + (parts.attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
+  _ = sqlite3_sleep(Int32(clamping: milliseconds))
+}
+
+/// `waitForTheLock` for a test, which tells of each pause as it begins. No connection has it but by `tellsItsWaits(to:)`.
+private let tellAndWaitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = {
+  box, tries in
+  guard let box = unsafe box else { return 0 }
+  let told = unsafe Unmanaged<ToldWait>.fromOpaque(box).takeUnretainedValue()
+  return told.wait.pausesBeforeNextTry(afterTries: tries) {
+    told.listener.tell()
+    pause($0)
+  } ? 1 : 0
+}
+
+/// Who hears that a connection waits for another one's lock: OneSQLiteTesting alone. Told from one by which object it is.
+final class LockWaitListener: Sendable {
+  let tell: @Sendable () -> Void
+  init(_ tell: @escaping @Sendable () -> Void) { self.tell = tell }
+}
+
+private final class ToldWait {
+  let wait: BusyWait
+  let listener: LockWaitListener
+  init(_ wait: BusyWait, to listener: LockWaitListener) {
+    self.wait = wait
+    self.listener = listener
   }
-  return tryAgain ? 1 : 0
 }
 
 /// The one call SQLite takes from another thread than the connection's. `@safe`: a `Job` holds one only while its body runs,
@@ -687,6 +714,8 @@ struct ReadLimit: Sendable {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
   private let busyWait: BusyWait
+  /// Of a test alone. SQLite has it by its address.
+  private var toldWait: ToldWait?
 
   static let keptLimit = 128
   private var kept: [ExactText: (parsed: Parsed, lastUse: UInt64)] = [:]
@@ -1209,6 +1238,21 @@ struct ReadLimit: Sendable {
     case .failed(let cause), .busy(let cause): .cannotOpen(path: path, log: ownLog, cause)
     default: error
     }
+  }
+
+  /// Each wait for another connection's lock is told to `listener` from here on, in the place of one from before. False where
+  /// it is so already, a millisecond later: that holds this connection's thread, so that one that has another connection takes
+  /// the next call.
+  func tellsItsWaits(to listener: LockWaitListener) -> Bool {
+    if let toldWait, toldWait.listener === listener {
+      pause(.milliseconds(1))
+      return false
+    }
+    let told = ToldWait(busyWait, to: listener)
+    unsafe sqlite3_busy_handler(
+      handle, tellAndWaitForTheLock, unsafe Unmanaged.passUnretained(told).toOpaque())
+    toldWait = told
+    return true
   }
 
   func close() {

@@ -412,6 +412,33 @@ extension SQLiteDatabase {
   }
 }
 
+extension SQLiteDatabase {
+  package enum Connections: Sendable { case writer, readers }
+
+  /// OneSQLiteTesting's `callWaitingForALock`, called by nothing else. Once it returns, `tell` is called from a connection's thread at
+  /// the beginning of each pause that one of `connections` makes for another connection's lock, and no more after the next call of
+  /// this for them.
+  ///
+  /// It has each connection by itself, so it returns once each was free for a moment: after the calls made before it.
+  package func tellWaits(
+    for connections: Connections, to tell: @escaping @Sendable () -> Void
+  ) async throws {
+    let lane = connections == .writer ? writer : readers
+    let listener = LockWaitListener(tell)
+    var told = 0
+    while told < lane.threadCount {
+      told += try await withThrowingTaskGroup(of: Bool.self) { group in
+        for _ in 0..<lane.threadCount {
+          group.addTask {
+            try await lane.perform { $0.tellsItsWaits(to: listener) }
+          }
+        }
+        return try await group.reduce(0) { $1 ? $0 + 1 : $0 }
+      }
+    }
+  }
+}
+
 public class SQLiteReadTx: ~Sendable {
   private var connection: Connection?
   private let isReadOnly: Bool

@@ -1,5 +1,7 @@
 import CSQLite
 import Foundation
+import OneSQLiteTesting
+import Synchronization
 import TestSupport
 import Testing
 
@@ -9,28 +11,8 @@ import Testing
 /// wait of the database is longer than a test's patience: a caller told only at its end is one that is never told.
 @Suite(.timeLimit(.minutes(1))) struct WaitForALockTests {
   private func database(_ folder: URL) throws -> (SQLiteDatabase, path: String) {
-    try requireVFSByFileName()
-    let path = folder.appending(path: VFSByFileName.itsRefusedLocksAreCounted).path
-    return (
-      try SQLiteDatabase(path: path, file: .mustBeNew, readers: 1, busyTimeout: .seconds(120)),
-      path
-    )
-  }
-
-  /// `call`, once SQLite was refused the lock that it needs.
-  private func waiting<T: Sendable>(
-    in folder: URL, _ call: @escaping @Sendable () async throws -> T
-  ) async throws -> (Task<T, any Error>, ended: DispatchSemaphore) {
-    let before = VFSByFileName.refusedLocks(in: folder)
-    let ended = DispatchSemaphore(value: 0)
-    let task = Task {
-      defer { ended.signal() }
-      return try await call()
-    }
-    try await until(
-      { VFSByFileName.refusedLocks(in: folder) > before },
-      awaiting: "SQLite to be refused the lock that the other connection holds")
-    return (task, ended)
+    let path = folder.appending(path: "test.db").path
+    return (try SQLiteDatabase(path: path, file: .mustBeNew, busyTimeout: .seconds(120)), path)
   }
 
   enum Write: CaseIterable, Sendable {
@@ -59,7 +41,9 @@ import Testing
       let holder = try unsafe otherConnection(
         path, flags: SQLITE_OPEN_READWRITE, running: "BEGIN IMMEDIATE")
       let ran = Events()
-      let (cancelled, ended) = try await waiting(in: folder) {
+      let ended = DispatchSemaphore(value: 0)
+      let cancelled = try await callWaitingForALock(onTheWriterOf: db) {
+        defer { ended.signal() }
         try await write(db) { tx in
           ran.add("the cancelled write")
           try tx.execute("INSERT INTO \"p\" (\"id\") VALUES (1)")
@@ -134,9 +118,11 @@ import Testing
       let (db, path) = try database(folder)
       let recovery = try Recovery(ofTheLogOf: path)
       let ran = Counter()
-      // `waiting` throws where the read does not reach the lock within it, and the wait for its end lasts longer
+      // `callWaitingForALock` throws where the read does not reach the lock within it, and the wait for its end lasts longer
       let limit = Duration.seconds(12)
-      let (limited, ended) = try await waiting(in: folder) {
+      let ended = DispatchSemaphore(value: 0)
+      let limited = try await callWaitingForALock(onAReaderOf: db) {
+        defer { ended.signal() }
         try await db.read(within: limit) { _ in ran.add() }
       }
       await #expect(throws: Never.self) {
@@ -162,7 +148,9 @@ import Testing
       let (db, path) = try database(folder)
       let recovery = try Recovery(ofTheLogOf: path)
       let ran = Counter()
-      let (cancelled, ended) = try await waiting(in: folder) {
+      let ended = DispatchSemaphore(value: 0)
+      let cancelled = try await callWaitingForALock(onAReaderOf: db) {
+        defer { ended.signal() }
         try await db.read { _ in ran.add() }
       }
       cancelled.cancel()
@@ -177,6 +165,27 @@ import Testing
       }
       #expect(tables == [])
       #expect(ran.now == 0, "the read's body ran \(ran.now) times, want 0")
+      await db.close()
+    }
+  }
+
+  /// SQLite has one handler for each connection, and which of them takes a read is not known.
+  @Test func eachReaderTellsThatItWaitsForALock() async throws {
+    try await withScratch { folder in
+      let (db, path) = try database(folder)
+      let recovery = try Recovery(ofTheLogOf: path)
+      let threads = Mutex<Set<ObjectIdentifier>>([])
+      try await db.tellWaits(for: .readers) {
+        let thread = ObjectIdentifier(Thread.current)
+        _ = threads.withLock { $0.insert(thread) }
+      }
+      let reads = (0..<db.readerCount).map { _ in Task { try await db.read { _ in } } }
+      defer { for read in reads { read.cancel() } }
+      try await until(
+        { threads.withLock { $0.count } == db.readerCount },
+        awaiting: "each reader to tell that it waits for the lock")
+      recovery.end()
+      for read in reads { try await read.value }
       await db.close()
     }
   }
@@ -203,7 +212,7 @@ import Testing
       try await db.write { tx in try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER) STRICT") }
       let holder = try unsafe otherConnection(
         path, flags: SQLITE_OPEN_READWRITE, running: "BEGIN IMMEDIATE")
-      let (cancelled, _) = try await waiting(in: folder) { try await call(db) }
+      let cancelled = try await callWaitingForALock(onTheWriterOf: db) { try await call(db) }
       cancelled.cancel()
       unsafe sqlite3_close_v2(holder)
       await #expect(throws: Never.self) { try await cancelled.value }
