@@ -1388,23 +1388,25 @@ each have rows" below.
    itself, and the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last,
    as they act on each row written. Where a program gave the rows of a file that was deleted or renamed, they are whole, and
    a backup would bring back deleted ones: go on to step 3 with this database.
-2. **Of a file or a log that was emptied, cut, written over or damaged, of a log that does not fit its file, or of what
-   programs with different `-shm` files wrote, add to a copy of the backup the rows that it lacks, and change no other row
-   there.** SQLite can read a missing page as zeros, or what was written over it. In a row of more than 4061 bytes, or 1002
-   in a table WITHOUT ROWID (with the usual pages of 4096), a part of a long text or blob, and the columns after it, can then
-   be wrong without an error, and `PRAGMA integrity_check` says `ok`. So what was read never takes the place of a row of the
-   backup by itself. This names the rows of a table `"t"` with the key `"id"` that have such zeros in the column `"x"`, where
-   a blob can have them by right, and nothing names those with other wrong bytes:
+2. **Look first whether two programs with different `-shm` files wrote, or one wrote to the file while the log that was read
+   was not beside it. Where one of these is so, add nothing by the points of this step.** Both can have given one key to a
+   row of their own, and one of the two would be lost, and a row that the log deleted would come back without a word. Take
+   the steps 2 to 5 of "Join two databases that each have rows" below in place of this step, with the backup as A, the
+   database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made, or
+   before the log was taken away, where there is one. What the next paragraph says of zeros holds for the rows of B there
+   too. Then go on to step 3. Where you have no backup, the last paragraph of this step holds in place of all this.
+
+   **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit
+   its file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing
+   page as zeros, or what was written over it. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the
+   usual pages of 4096), a part of a long text or blob, and the columns after it, can then be wrong without an error, and
+   `PRAGMA integrity_check` says `ok`. So what was read never takes the place of a row of the backup by itself. This names
+   the rows of a table `"t"` with the key `"id"` that have such zeros in the column `"x"`, where a blob can have them by
+   right, and nothing names those with other wrong bytes:
 
    ```sql
    SELECT "id" FROM "t" WHERE instr(CAST("x" AS BLOB), zeroblob(500));
    ```
-
-   **Where two programs with different `-shm` files wrote, or one wrote to the file while the log that was read was not
-   beside it, do not take the points below.** Both can have given one key to a row of their own, and one of the two would be
-   lost. Take the steps 2 to 5 of "Join two databases that each have rows" below in their place, with the backup as A, the
-   database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made, or
-   before the log was taken away, where there is one. Then go on to step 3.
 
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
      as `"read"`. Then write each row whose key the copy lacks.
