@@ -306,17 +306,17 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `cp` does, is to a program that has it open as one emptied in place, and not as one renamed. The package's words for
   /// what is no database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
-  /// Two causes are not in the file, and the failure's step is `openCheck` for both. The system gave one of the five connections
+  /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
   /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the words say which it was, and what is done then README
-  /// says under "A file that was replaced during the open". For both, the close of the refused open copies no log into a file
+  /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log alone was lost, the open has copied the writes of the one from before into the file, as
   /// they may be in no other place any more, and the words say so, also where a read of another connection held some back.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
-  /// The step is `openCheck` too where another program took the file out of WAL in the moment after the open had put it there:
+  /// The third is that another program took the file out of WAL in the moment after the open had put it there:
   /// the words name the journal mode, no row is lost, and the file can be opened again once that program leaves the mode alone.
   ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
@@ -578,6 +578,8 @@ extension SQLiteFailure {
       return way
     }
     return switch code {
+    case SQLITE_NOTADB:
+      "if a running program has the database open, it may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, the file at the path must be a SQLite database"
     case SQLITE_CORRUPT:
       "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_IOERR:
@@ -605,7 +607,7 @@ extension SQLiteFailure {
     // the last alone with the code SQLITE_IOERR_SHORT_READ: of the file, or of a log that was cut
     case SQLITE_CORRUPT, SQLITE_NOTADB,
       SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
-      "; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
+      "; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
     default:
       "; look at the disks of the database and of the copy, and call again"
     }

@@ -5,7 +5,7 @@ import Testing
 
 /// `file`: where it is, with no link in its path.
 private func notADatabase(_ file: String) -> String {
-  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was there, copy the log and the journal, if they are there, at `\(file)-wal` and `\(file)-journal` to another folder before anything is put or opened there, as the log may hold its last writes"
+  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a running program has the database open, it may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has and a database was there, copy the log and the journal, if they are there, at `\(file)-wal` and `\(file)-journal` to another folder before anything is put or opened there, as the log may hold its last writes"
 }
 
 /// What an open does with what it finds at the path, by what its caller expects there.

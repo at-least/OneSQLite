@@ -159,7 +159,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
       #expect(
         refused?.description
-          == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
+          == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
       )
       #expect(filesOf(copy) == [], "what the call made is taken away")
       await db.close()

@@ -37,7 +37,7 @@ struct NewCopy: ~Copyable {
   /// file is told from another at its path later, and not by its number as it was made: on macOS a FAT or exFAT volume gives a
   /// file of no bytes another number than it has with its first.
   private let file: Int32
-  /// Open from before the file is made, so that a folder that cannot be synced is told before anything is written.
+  /// Open from before the file is made, so that one that this process may not open is told before anything is written.
   private let folder: Int32
 
   /// `path` names a file: `Connection.wordsOfNoFile(_:)` found nothing to say of it.
