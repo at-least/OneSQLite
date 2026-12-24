@@ -395,7 +395,9 @@ struct WrongFileCase: CustomTestStringConvertible {
         return SQLITE_OK
       }
       if file == .mustExist {
-        #expect(throws: SQLiteError.noFile(path: path)) {
+        let log =
+          try realPath(folder) + "/" + VFSByFileName.actedOnBeforeTheFirstLookAtTheFile + "-wal"
+        #expect(throws: SQLiteError.noFile(path: path, log: log)) {
           _ = try SQLiteDatabase(path: path, file: file)
         }
       } else {

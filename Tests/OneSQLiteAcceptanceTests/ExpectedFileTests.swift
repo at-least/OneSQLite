@@ -14,12 +14,13 @@ private func notADatabase(_ file: String) -> String {
   func aPathWithNoFileIsRefusedWhereOneMustExistAndNoneIsMade(_ name: String) async throws {
     try await withScratch { folder in
       let path = folder.appending(path: name).path
-      let refused = #expect(throws: SQLiteError.noFile(path: path)) {
+      let log = try realPath(folder) + "/" + name + "-wal"
+      let refused = #expect(throws: SQLiteError.noFile(path: path, log: log)) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
       #expect(
         refused?.description
-          == "no file is at `\(path)`, which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too. If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \"\(path)\", file: .mustBeNew), which takes the path of the target where this one is a link"
+          == "no file is at `\(path)`, which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too; the path they call L is `\(log)`. If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \"\(path)\", file: .mustBeNew), which takes the path of the target where this one is a link"
       )
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
       #expect(left == [])
@@ -32,12 +33,14 @@ private func notADatabase(_ file: String) -> String {
       let link = folder.appending(path: "link.db").path
       let target = folder.appending(path: "target.db").path
       try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
-      let missing = #expect(throws: SQLiteError.noFile(path: link)) {
+      let log = try realPath(folder) + "/target.db-wal"
+      let missing = #expect(throws: SQLiteError.noFile(path: link, log: log)) {
         _ = try SQLiteDatabase(path: link, file: .mustExist)
       }
       #expect(
         missing?.description.contains("If the path is a link, no file is at the link's target")
           == true)
+      #expect(missing?.description.contains("the path they call L is `\(log)`") == true)
       let there = #expect(throws: SQLiteError.fileExists(path: link)) {
         _ = try SQLiteDatabase(path: link, file: .mustBeNew)
       }
@@ -54,9 +57,13 @@ private func notADatabase(_ file: String) -> String {
       let file = folder.appending(path: "a-file")
       try Data("no folder".utf8).write(to: file)
       let path = file.appending(path: "absent.db").path
-      #expect(throws: SQLiteError.noFile(path: path)) {
+      let refused = #expect(throws: SQLiteError.noFile(path: path, log: nil)) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
+      #expect(
+        refused?.description.contains(
+          "; no path is what they call L, as this one leads through a file where a folder has to be. If"
+        ) == true)
     }
   }
 

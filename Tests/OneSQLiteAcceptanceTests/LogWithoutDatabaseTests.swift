@@ -188,7 +188,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// What an open does where no log with bytes stands beside.
   private func outcomeWithNoLog(_ path: String, _ file: SQLiteFile, _ lost: Lost) -> Outcome {
     switch (file, lost) {
-    case (.mustExist, .missing): .refused(.noFile(path: path))
+    case (.mustExist, .missing): .refused(.noFile(path: path, log: path + "-wal"))
     case (.mustExist, .empty), (.mustExist, .emptyOnFAT):
       .refused(.emptyFile(path: path, log: path + "-wal"))
     case (.mustBeNew, .empty), (.mustBeNew, .emptyOnFAT): .refused(.fileExists(path: path))
@@ -409,7 +409,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.
   @Test(arguments: [
     SQLiteError.logWithoutDatabase(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),
-    .noFile(path: "P"),
+    .noFile(path: "P", log: "P-wal"), .noFile(path: "P", log: nil),
   ])
   func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
     #expect(try faultsOfTheLinksToSteps(in: error.description) == [])

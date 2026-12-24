@@ -553,9 +553,10 @@ it, and then delete the log.
 
 The steps name two paths by a letter:
 
-- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase` and of `emptyFile` name it, and a
-  program reads it as their `log`, whether or not a log is there. Those of `noFile` name the path that was opened: that is
-  `F`, or a link to it. Where the name is not UTF-8, take it from the folder.
+- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase`, of `emptyFile` and of
+  `noFile` name it, and a program reads it as their `log`, whether or not a log is there. Those of `noFile` name none where
+  the path leads through a file in the place of a folder: `F` is then the path that was opened, with that folder back. Where
+  the name is not UTF-8, take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F`
   is the target of the link.
 

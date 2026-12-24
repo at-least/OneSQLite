@@ -1067,7 +1067,7 @@ struct ReadLimit: Sendable {
     if file == .mustExist {
       guard answer == 0 else {
         // deleted since SQLite opened it, and the readers would find none
-        if Self.isOfNoFile(reason) { throw .noFile(path: path) }
+        if Self.isOfNoFile(reason) { throw .noFile(path: path, log: ownLog) }
         throw Self.refusedBySystem(
           path, log: ownLog, errno: reason, busyTimeout: busyWait.timeout)
       }
@@ -1177,7 +1177,7 @@ struct ReadLimit: Sendable {
         unsafe file != .madeIfMissing
         && opened.map { unsafe Self.isOfNoFile(sqlite3_system_errno($0)) } == true
       unsafe sqlite3_close_v2(opened)
-      if isMissing { throw .noFile(path: path) }
+      if isMissing { throw .noFile(path: path, log: Self.log(ofDatabaseAt: path)) }
       throw .cannotOpen(
         path: path, log: Self.log(ofDatabaseAt: path),
         SQLiteFailure(

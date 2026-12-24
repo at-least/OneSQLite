@@ -264,7 +264,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// be open in a program still: a program that catches this stops and tells its user, and makes a new one by itself only
   /// where it is sure that no database it needs was at that path. The steps stand in README alone, under "An empty file without
   /// a log", which the error's words link to.
-  case noFile(path: String)
+  ///
+  /// `log` is where the log of the database would stand, worked out as that of `logWithoutDatabase`: beside the target where
+  /// `path` is a link. It is what README's steps call `L`, and without its `-wal` it is the path that they call `F`. A log that
+  /// is there has no bytes. Nil where SQLite makes the name of no file of `path`: here that is a path which leads through a file,
+  /// where a folder has to be.
+  case noFile(path: String, log: String?)
   /// A file with no bytes, opened as `.mustExist`, or with the one byte `S`, which SQLite writes into an empty file on a FAT
   /// or exFAT volume on an Apple system, and takes for none; as `.mustBeNew`, a file of that byte is `fileExists`, beside a
   /// log too. It is one of three things, and nothing tells them apart:
@@ -490,8 +495,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           ? "; the list stops at \(SQLiteForeignKeyViolation.listLimit) rows, and more may refer so"
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
-    case .noFile(let path):
-      "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too. If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link"
+    case .noFile(let path, let log):
+      "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too; \(log.map { "the path they call L is \(quoted($0))" } ?? "no path is what they call L, as this one leads through a file where a folder has to be"). If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link"
     case .emptyFile(let path, let log):
       // as for the next: what is safe at once whatever happened, and the steps in README alone
       "an empty file is at \(quoted(path)), which was opened as .mustExist. Nothing tells whether another program is making its database in it now, no database was there yet, or one was and its file was emptied. If the path is wrong, give the path the database is at. If no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call L is \(quoted(log))"

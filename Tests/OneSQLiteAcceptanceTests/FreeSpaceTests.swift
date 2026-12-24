@@ -162,6 +162,7 @@ import Testing
           ": a database's file and the three beside it are files on disk, so look at what is there")
           == true, "it says: \(folderThere.map { "\($0)" } ?? "nothing")")
       let absent = folder.appending(path: "tset.db").path
+      let absentLog = try realPath(folder) + "/tset.db-wal"
       let missing = #expect(throws: SQLiteTestingError.self) {
         try filesHolding("a", ofDatabaseAt: absent)
       }
@@ -169,7 +170,7 @@ import Testing
         missing?.description
           == "filesHolding(_:ofDatabaseAt:) found no file at `\(absent)`: give the path the database was opened with"
       )
-      #expect(throws: SQLiteError.noFile(path: absent)) {
+      #expect(throws: SQLiteError.noFile(path: absent, log: absentLog)) {
         try executeWithoutSecureDelete("DELETE FROM \"t\"", onDatabaseAt: absent)
       }
       await db.close()
