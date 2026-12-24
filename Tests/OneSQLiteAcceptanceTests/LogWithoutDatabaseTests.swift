@@ -361,12 +361,35 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// The first link is for a program that has the file open, and the second for a file that none has open.
+  @Test func theWordsForADamagedFileLinkToBothHeadingsOfREADMEThatHaveTheSteps() async throws {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder)
+      await made.close()
+      let file = folder.appending(path: "test.db")
+      var bytes = try Data(contentsOf: file)
+      bytes.replaceSubrange(100..<200, with: Data(repeating: 0xA7, count: 100))
+      try bytes.write(to: file)
+      let refused = try #require(
+        #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: file.path, file: .mustExist)
+        })
+      #expect(refused.description.contains("the file is damaged"))
+      #expect(refused.description.contains("#read-the-rows-out-of-a-damaged-file"))
+      try expectALinkToSteps(in: refused.description)
+    }
+  }
+
   private func expectALinkToSteps(in words: String) throws {
-    let link = try #require(
-      words.firstMatch(of: /https:\/\/(github\.com\/[^# ]+)#([^ ]+)/),
-      "the words have no link: \(words)")
+    let links = words.matches(of: /https:\/\/(github\.com\/[^# ]+)#([^ ;]+)/)
+    try #require(!links.isEmpty, "the words have no link: \(words)")
+    for link in links { try expectSteps(at: String(link.2), ofPackage: String(link.1)) }
+  }
+
+  private func expectSteps(at link: String, ofPackage address: String) throws {
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    #expect(readme.contains("https://\(link.1).git"), "README gives another address of the package")
+    #expect(
+      readme.contains("https://\(address).git"), "README gives another address of the package")
     var isInCode = false
     var links: [String] = []
     var sectionsWithSteps: [String] = []
@@ -379,11 +402,11 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
     }
     #expect(
-      links.filter { $0 == link.2 }.count == 1,
-      "the words link to #\(link.2), and README's headings are \(links): give the heading of the steps the name of the link, or the words the link of the heading"
+      links.filter { $0 == link }.count == 1,
+      "the words link to #\(link), and README's headings are \(links): give the heading of the steps the name of the link, or the words the link of the heading"
     )
     #expect(
-      sectionsWithSteps.contains(String(link.2)),
+      sectionsWithSteps.contains(link),
       "README has no numbered step under the heading that the words link to: a line that begins with \"1. \""
     )
   }
@@ -434,6 +457,114 @@ private let refusedForTheLog = everyKind.flatMap { file in
       )
       #expect(got == want, "of \(value), written again by \(copied)")
     }
+  }
+
+  /// The harm to the file of a database whose last row is in its log alone, or in no log.
+  enum Harm: String, CaseIterable, CustomTestStringConvertible {
+    case zeros = "its first 100 bytes are zeros"
+    case otherBytes = "its first 100 bytes are other bytes"
+    case text = "a text was copied over it"
+    case emptied = "it was emptied"
+    case deleted = "it was deleted"
+    var testDescription: String { rawValue }
+    /// Its log has every page: nothing was copied into the file before.
+    var needsTheWholeLog: Bool { self == .text || self == .emptied || self == .deleted }
+
+    func harm(_ file: Data) -> Data? {
+      switch self {
+      case .zeros: Data(count: 100) + file.dropFirst(100)
+      case .otherBytes: Data(repeating: 0xA7, count: 100) + file.dropFirst(100)
+      case .text: Data("a text".utf8)
+      case .emptied: Data()
+      case .deleted: nil
+      }
+    }
+  }
+
+  /// By the very commands of README, under "Read the rows out of a damaged file", in the order in which its step 2 gives them.
+  @Test(arguments: Harm.allCases)
+  func theCommandsOfREADMEReadEveryRowOutOfADamagedFileAndItsLog(_ harm: Harm) async throws {
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    func command(_ text: String) throws -> String {
+      try #require(
+        readme.contains(text),
+        "README does not give the command `\(text)`: correct it, or what this test runs")
+      return text
+    }
+    let recover = try command("sqlite3 copy/app.db .recover > rows.sql")
+    let write = try command("sqlite3 rows.db < rows.sql")
+    let pageOfZeros = try command("dd if=/dev/zero of=copy/app.db bs=4096 count=1")
+    let beginningOfZeros = try command(
+      "dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc")
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      let made = try await freshDatabase(folder)
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      if !harm.needsTheWholeLog { try await made.emptyWriteAheadLog() }
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      let file = try harm.harm(Data(contentsOf: URL(filePath: path)))
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      await made.close()
+      let copy = folder.appending(path: "copy")
+      func makeTheCopy() throws {
+        try? FileManager.default.removeItem(at: copy)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+        try file?.write(to: copy.appending(path: "app.db"))
+        try log.write(to: copy.appending(path: "app.db-wal"))
+      }
+      try makeTheCopy()
+      if file?.isEmpty != false { _ = try await shell(pageOfZeros, in: folder) }
+      let said = try await shell(recover, in: folder)
+      #expect(said.contains("file is not a database") == (harm == .otherBytes), "it said: \(said)")
+      if said.contains("file is not a database") {
+        try makeTheCopy()
+        _ = try await shell(beginningOfZeros, in: folder)
+        #expect(try await shell(recover, in: folder) == "")
+      }
+      _ = try await shell(write, in: folder)
+      let found = folder.appending(path: "rows.db").path
+      #expect(try await rows(ofDatabaseAt: found, .mustExist) == [1, 2])
+    }
+  }
+
+  /// README has the steps taken with the file alone too, for this.
+  @Test func theLogOfAnotherDatabaseHidesTheRowsOfADamagedFileThatTheFileAloneGives() async throws {
+    try await withScratch { folder in
+      let copy = folder.appending(path: "copy")
+      let other = folder.appending(path: "other")
+      for each in [copy, other] {
+        try FileManager.default.createDirectory(at: each, withIntermediateDirectories: false)
+      }
+      let own = try await freshDatabase(copy)
+      try await own.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      await own.close()
+      let foreign = try await freshDatabase(other)
+      try await foreign.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (101)") }
+      let foreignLog = try Data(contentsOf: other.appending(path: "test.db-wal"))
+      await foreign.close()
+      let damaged =
+        try Data(count: 100)
+        + Data(contentsOf: copy.appending(path: "test.db")).dropFirst(100)
+      func recovered(withTheLog: Bool, to name: String) async throws -> [Int64] {
+        try damaged.write(to: copy.appending(path: "app.db"))
+        if withTheLog { try foreignLog.write(to: copy.appending(path: "app.db-wal")) }
+        let said = try await shell(
+          "sqlite3 copy/app.db .recover > \(name).sql && sqlite3 \(name) < \(name).sql", in: folder)
+        #expect(!said.contains("rror"), "it said: \(said)")
+        return try await rows(ofDatabaseAt: folder.appending(path: name).path, .mustExist)
+      }
+      #expect(try await recovered(withTheLog: false, to: "alone.db") == [1])
+      #expect(try await recovered(withTheLog: true, to: "both.db") == [101])
+    }
+  }
+
+  /// What a line of README's commands prints, given in the folder, with this package's own `sqlite3`.
+  private func shell(_ command: String, in folder: URL) async throws -> String {
+    let line = "cd '\(folder.path)' && PATH='\(try productsFolder().path)':$PATH && \(command)"
+    let child = try Child("/bin/sh", arguments: ["-c", line], joiningErrors: true)
+    return try await onAThreadOfItsOwn {
+      try child.toItsEnd(within: patience, awaiting: "the end of \(command)")
+    }.printed
   }
 
   /// In lower case, with a hyphen for each space, and without what is no letter, digit, hyphen or underscore.

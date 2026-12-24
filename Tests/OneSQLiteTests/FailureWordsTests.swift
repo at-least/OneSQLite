@@ -16,11 +16,11 @@ import Testing
     (8, "make the file and its folder writable for this process"),
     (
       11,
-      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
     ),
     (
       26,
-      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
     ),
     (
       15,
@@ -46,7 +46,7 @@ import Testing
       busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description
-        == "SQLite failed (522): M, for `S`; if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+        == "SQLite failed (522): M, for `S`; if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
     )
   }
 
@@ -130,7 +130,7 @@ import Testing
       code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
     )
   }
 

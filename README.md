@@ -470,12 +470,12 @@ below.
      - No file is there, or an empty one, and a log with bytes is at `L`: take "A log without its database", from its step 2.
      - Neither is there: take "An empty file without a log" below, from its step 2.
 
-     One thing comes before the step there that opens the database again. Two programs that had different files can each have
-     rows that the other lacks, also under the same keys, and a backup lacks what came after it. So compare what you are about
-     to open with each copy and with what the owner of the data knows of, and tell them which rows it lacks. Tell them too
-     that a log which you keep, or a file which the end of a program left, may still hold some, though no step here takes them
-     out. Have them say whether it is opened so: once it is open, new rows take the keys of those that are missing. No step
-     joins the rows of two programs that had different files either: keep every file.
+     One thing comes before the step there that opens the database again. Two programs that had different files can each
+     have rows that the other lacks, also under the same keys, and a backup lacks what came after it. So compare what you
+     are about to open with each copy and with what the owner of the data knows of, and tell them which rows it lacks. Tell
+     them too that a log which you keep, or a file which the end of a program left, may still hold some. Have them say
+     whether it is opened so: once it is open, new rows take the keys of those that are missing. No step joins the rows of
+     two programs that had different files either: keep every file.
 3. **Look at the copy** as "Have a running program give its rows" below says. Where the owner of the data misses a row in it,
    take the steps there before you end the program.
 4. **Write down the owner and the permissions of the lost file, and then end the program.** The third rule asks for them, as
@@ -520,8 +520,9 @@ its name holds no rows: leave it where it is.
 Two things hold for every step of this section, and for those of the other sections that send here:
 
 - **A file that was cut, or written over in its place, as by `cp`, counts as one that was emptied, and not as one that was
-  renamed**, also where it was moved since and has a new name. So does a file whose log was emptied, cut or written over. The
-  program that has it open alone has its rows, and gives them before it ends. Neither the numbers of the files nor `/proc`
+  renamed**, also where it was moved since and has a new name. So does a file whose log was emptied, cut or written over. A
+  program that has it open can be the only one that has its rows, and gives them before it ends. Where no program has it open,
+  the file and its log can hold the rows still, and step 5 has them read out. Neither the numbers of the files nor `/proc`
   show it, as it is the same file still. It shows by the program, which says "malformed", "not a database" or a disk I/O error
   of the code 522, or that its file was emptied; by the file, wherever it is now, where `head -c 15` of it prints
   something else than `SQLite format 3`; or by somebody who knows what was copied over it. That a file is small beside its log
@@ -538,7 +539,7 @@ missing from the moment on that it is open:
   journal that are beside it now to a new folder, and open the copy there with `sqlite3`. What the last key was, only the
   programs that ran and the people who use them may know;
 - which files and logs you keep. Each may hold rows that are not in the database, also a log or a file of another database
-  that was at the path, and no step here takes them out.
+  that was at the path.
 
 Where rows are missing, or can be, have them say whether it is opened so. Then start a program that uses it, which opens it as
 `.mustExist` where a step names no other way. From then on, and not before, you may also look at it at `F` with `sqlite3`.
@@ -661,14 +662,17 @@ for it:
      the file that you have then to `F`.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
      have: copy it to `F`.
-   - Where none gave a copy or rows and you have a file, copy the newest to `F`: one that was renamed, or that you took out
+   - Where no program gave a copy or rows, and the file was emptied, cut, written over or damaged, take "Read the rows out
+     of a damaged file" below before you take a backup, with that file and its log. Take it with the log alone where the
+     file is nowhere to be found and a log with bytes was at `L`. Copy the file that it ends with to `F`.
+   - Where nothing gave rows so and you have a file, copy the newest to `F`: one that was renamed, or that you took out
      of a program, is newer than every backup. Where a log and a journal were kept together with it, copy them before it, to
      `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this order an open between
      the two is refused. In the other it would find a sound database that lacks the last writes.
-   - What was written after your file was made, or was written over, and that no program gave, is missing now. The log of step 1,
-     or one that you took out of a program, may hold it, and so may a file that you moved away from `F`. Keep them.
-   - Open the database again. Where you have neither rows nor a file, tell the owner of the data the same, and make a new, empty
-     database, as is said above these steps.
+   - What was written after your file was made, or was written over, and that neither a program nor the log gave, is missing
+     now. Keep each log and each file all the same.
+   - Open the database again. Where you have neither rows that the owner wants nor a file, tell the owner of the data the
+     same, and make a new, empty database, as is said above these steps.
 
 ## An empty file without a log
 
@@ -714,8 +718,9 @@ lose rows.
    - A program that has the moved file open has a file that counts as emptied, though `/proc` shows a new name for it: something
      wrote over it in its place. It gives its rows before it ends.
    - The moved file is never the very file, and is not put back: it would be refused again. It may be the database itself with
-     a damaged beginning. So keep it and its log, and tell the owner of the data of both before a backup or a new database
-     takes its place.
+     a damaged beginning, or its log may have every page. So where no program has it open, step 5 there has the rows read out
+     of the folder of step 2 here, before a backup or a new database takes its place. Keep the file and its log also then,
+     and tell the owner of the data of both.
 
 ## A file that was replaced during the open
 
@@ -772,12 +777,8 @@ Then look with `ls -l 'F'` what is there now:
      `CHECK constraint failed in` or `NULL value in`, which a right copy gives too for a row that broke the rule before.
    - *No copy of the file is right*, with a log or without, as where a page of it is damaged on its disk. A sound backup is
      not the right one then: it lacks what came after it. Where a running program had the file open, it gives its rows
-     first, as step 6 says. Where nothing was put over the file or its log, most rows can be read out of the file still:
-     copy it with its own log to a new folder, and take the steps 2 to 5 of "Have a running program give its rows" below
-     with `sqlite3` on that copy, as with a program whose file was written over. Give it the statements on its standard
-     input, with `-batch`, as it then goes on after one that failed. "Write copied rows into a backup" below makes the right
-     one of these rows and the backup. Tell the owner which rows are in neither, that the log which you keep can still hold
-     some of them, though no step here takes them out.
+     first, as step 6 says. Otherwise take "Read the rows out of a damaged file" below from its step 2, with the file and its
+     own log. The file that it ends with is the right one.
 6. **Make `F` like the right one.**
    - Move `F` to a new folder, with all that has its name and `-wal`, `-shm` or `-journal` after it.
    - End each program that is stopped still. Where the file and the log that it has open were copied, and the owner misses
@@ -796,7 +797,8 @@ Then look with `ls -l 'F'` what is there now:
 
 On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
 program gives. Its reads can fail, or give rows of the other database too. Where it had no log open, they can lack the last
-writes, which are in a log of step 3 that nobody can safely join to its file. Tell the owner so, and keep that log.
+writes, which are in a log of step 3 that nobody can safely join to its file. Tell the owner so, and keep that log. "Read the
+rows out of a damaged file" below can give some of them out of the log alone.
 
 ## Take a deleted file out of a program on Linux
 
@@ -820,7 +822,7 @@ programs are ended or run on.
 
 Take these steps with each program that has the database open, and keep the answers in files elsewhere. One that cannot give
 its rows runs on as long as there is a chance that it will. Without one, end it: what no backup has
-of its rows is then in the log that you copied at most, out of which no step here takes it.
+of its rows can then be in its file and its log alone, out of which "Read the rows out of a damaged file" below takes them.
 
 **A program that can call `db.writeCopy(to:)` of this package gives all of them by it, where its file and its log were
 neither emptied nor cut nor written over**, in one new file, and that stands in the place of all the steps below. Take them
@@ -896,9 +898,10 @@ without one. Then ask it for its rows as any other.
      `WHERE "code" = 'k050'`.
    - Read a table WITHOUT ROWID by its own key alone, those of the backup and those that anybody knows of. There `"rowid"`
      can give no row and no error.
-5. **Note the keys that gave no row.** A read that failed says nothing of its row, and `.recover`, which the error can name,
-   is not for a file that is empty. Where a read by the table's own key gave no row and no error, the row was deleted, or
-   the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the data which.
+5. **Note the keys that gave no row.** A read that failed says nothing of its row. `.recover`, which the error can name,
+   reads the files and not the memory of this program: it is for the time after its end. Where a read by the table's own key
+   gave no row and no error, the row was deleted, or the file was written over and what stands there now lacks it: after
+   steps 6 and 7 ask the owner of the data which.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that mostly
    reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log that was
    emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
@@ -933,6 +936,65 @@ without one. Then ask it for its rows as any other.
    what it writes after your reads is lost. Where you took a deleted log out of it before, do not end it yet: take that log
    out once more, in the same way and to another new folder, as the program may have written since, and then run
    `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
+
+## Read the rows out of a damaged file
+
+This is for a file that something emptied, cut, wrote over or damaged, with the log that stood beside it, and for a log whose
+file is lost, **once no program has the database open**. One that has it open gives its rows first, as "Have a running program
+give its rows" above says. The file and the log can hold every row still, also where an open refuses the file.
+
+Never do it at `F`. The program `sqlite3` writes into the file that it opens, and deletes the log at its end. So each step
+below begins with a new copy of the folder in which the file and its log are kept together: under the names of `F` and of
+`L`, and without a journal. The steps write `copy/app.db` for the file in that copy.
+
+`sqlite3` is SQLite's own command-line program: that of this package, by the command under "Ask a statement's plan" below, or
+another one that has `.recover`. One without it answers `unknown command`.
+
+**The log can be another database's**, and it hides every row of the file then: both steps give the rows of that database,
+and no error. So where the file has bytes, and no program was shown to have the file and the log open together, take the
+steps twice: with a copy of the two, and with a copy of the file alone. Where the first gives rows of another database, or
+lacks rows that the second gives, the log is not the file's own. Its own can lack such rows only where the last writes
+deleted them, which the owner of the data knows. Otherwise go on with what the first gave: that the second gives fewer rows,
+or none, is no sign against the log. Where the log is not the file's own, look for its own, which has the last writes and
+can have been moved or renamed: a file with `-wal` in its name, in the folder of `F` and in those around it. Where you find
+one, take the steps with a copy of the file and that log, and look in the same way whether it is the file's own; of several,
+take each apart. Where none is, go on with what the file alone gave, and tell the owner that each row after the last one
+that you have can be missing. Show them the rows of the other log too: where the file alone gave none, these are all there
+are, and they say whether they want them.
+
+1. **Open a copy as it is.** Where the file is empty or lost, go on to step 2. Look with `sqlite3 copy/app.db` at the rows of
+   each table and at `PRAGMA integrity_check`. The log can have the pages that are damaged in the file.
+   - Where the check says `ok`, show the owner of the data how many rows there are, which is the last, and how they differ
+     from a backup, by the `EXCEPT` of "Write copied rows into a backup" below. The `ok` proves nothing alone.
+   - Where the owner says that the rows are right, end `sqlite3`, and look that no log with bytes is beside the file. That
+     file is what you end with. It goes to `F` without a log: go back to the step that sent you.
+   - Where it answers with an error or anything else, or the owner misses a row, go on to step 2.
+2. **Take the rows out by `.recover`**, in another new copy, as the open of step 1 can have deleted the log in the first. It
+   reads the log beside the file too, and does not say so:
+
+   ```
+   sqlite3 copy/app.db .recover > rows.sql
+   sqlite3 rows.db < rows.sql
+   ```
+
+   - Where the file is empty or lost, give the first command only once a page of zeros is in its place:
+     `dd if=/dev/zero of=copy/app.db bs=4096 count=1`. Without it `sqlite3` takes the path for a new database, and deletes the
+     log.
+   - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes of
+     its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. Then give both commands again,
+     with new names for `rows.sql` and `rows.db`. Where it says so again, as of a file of a few bytes without its log, that
+     copy gives no row.
+   - The second command prints `defensive off`, which is no error. `PRAGMA user_version` is 0 in `rows.db` where the first
+     page was lost, and a program that goes by it would change the tables again. Give `rows.db` the number that the backup
+     has, or that the owner of the data or whoever wrote the program knows, by `PRAGMA user_version = <number>`.
+   - `rows.db` has the tables and the rows that could be read. A table `lost_and_found` in it has rows of which nothing
+     tells the table. Show them to the owner, and write one into its table only where they say so.
+   - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take the
+     steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`.
+     What you have then is what you end with.
+3. **Tell the owner of the data what is missing.** A page that is damaged, or that a shorter text cut off the file, is in no
+   place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
+   such a page, or was deleted since the backup: name these too. Then go back to the step that sent you.
 
 ## Write copied rows into a backup
 
