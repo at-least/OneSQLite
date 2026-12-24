@@ -1179,17 +1179,18 @@ whose the log is. The rows do, each compared whole.
    that sent you here.
 4. **Where it is not the file's own, or does not fit the file, look for one that is and does.** It has the last writes, and
    can have been moved or renamed: a file with `-wal` in its name, in the folder of the file, in that of `F` and in those
-   around them. Take these steps with each that you find. Where none is the file's own, do this:
-   - Read the rows of the log alone, and show them to the owner: take the steps 2 and 3 of "Read the rows out of a damaged
-     file" below as for a file that is lost, but add nothing to a backup there. Where it needs the definitions of the
-     tables, they are in this file.
-   - Where they are of this database, add them to this file: take the steps 2 and 3 of "Write copied rows into a backup"
-     below, with this file alone as the backup, and with the database of the log's rows as the one of its step 1. Where the
-     file alone is damaged, take the one with which "Read the rows out of a damaged file" ends for the file alone in its
-     place. The file that you have then has the rows of the log in it. Where one of them is of another database, use none.
-   - Go on without a log, and go back to the step that sent you here. Tell the owner that each row after the last one that
-     you have can be missing, that a row which the last writes deleted can be there still, and that a change made between a
-     copy and the beginning of the log is missing, which nothing shows.
+   around them. Take the steps 1 to 3 with each that you find. Where none is the file's own, do these in turn:
+   - *Read the rows of the log alone*: take step 2 of "Read the rows out of a damaged file" below as for a file that is lost,
+     but for its last point, and nothing else of that section. Where it needs the definitions of the tables, they are in this
+     file. Then come back here with its `rows.db`, and show the owner the rows.
+   - *Where they are of this database, add them to a copy of this file*: take the steps 2 and 3 of "Write copied rows into a
+     backup" below, with this file alone as the backup, and with `rows.db` as the database of its step 1. Then come back here
+     with the file that you have by then, which has the rows of the log in it. Where this file alone is damaged, take the
+     whole of "Read the rows out of a damaged file" with it first, and the file with which that ends in its place. Where one
+     of the rows is of another database, add none.
+   - *Tell the owner* that each row after the last one that you have can be missing, that a row which the last writes deleted
+     can be there still, and that a change made between a copy and the beginning of the log is missing, which nothing shows.
+     Then go back to the step that sent you here, with the file that you have by now and without a log.
 
 ## Read the rows out of a damaged file
 
@@ -1340,7 +1341,8 @@ row after the last one that you have can be missing.
        was written is not among them either: it has its default value.
    - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take
      the steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`
-     once each row of that is in its table, or the owner does not want it. What you have then is what you end with.
+     once each row of that is in its table, or the owner does not want it. What you have then is what you end with: come back
+     with it to step 3 here.
 3. **Tell the owner of the data what is missing.** A page that is damaged, or that a shorter text cut off the file, is in no
    place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
@@ -1348,13 +1350,13 @@ row after the last one that you have can be missing.
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in what
    you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover` ends a
    text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of which a
-   page is missing. Where the open of step 1 gives rows, or that of a new copy of the file that you made out of the log, this
-   names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the whole text in `hex`:
-   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
-   ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
-   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds
-   of `00` on end: these are a missing page, and the owner says what becomes of that text. Then go on as is said above these
-   steps.
+   page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you made out of a
+   log with the first page, this names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the whole
+   text in `hex`: `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a
+   damaged table it ends with an error at the first damaged page: ask for a range of keys at a time then, by
+   `AND "id" BETWEEN 1 AND 1000`, and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that
+   hex, but where it has hundreds of `00` on end: these are a missing page, and the owner says what becomes of that text.
+   Then go on as is said above these steps.
 
 ## Write copied rows into a backup
 
@@ -1381,10 +1383,11 @@ each have rows" below.
    SELECT "id" FROM "t" WHERE instr(CAST("x" AS BLOB), zeroblob(500));
    ```
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
-     as `"read"`. Write each row whose key the copy lacks. But where two programs with different `-shm` files wrote, both
-     can have given one key to a row of their own: take the steps 2 to 5 of "Join two databases that each have rows" below
-     then, in place of this step, with the backup as A, the database of step 1 as B, and as the backup from before they
-     parted one from before the second `-shm` file was made.
+     as `"read"`. Write each row whose key the copy lacks. But where two programs with different `-shm` files wrote, or one
+     wrote to the file while the log that was read was not beside it, both can have given one key to a row of their own: take
+     the steps 2 to 5 of "Join two databases that each have rows" below then, in place of this step, with the backup as A,
+     the database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made,
+     or before the log was taken away, where there is one. Then go on to step 3.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
      Give the owner each beside the backup's, to say which holds. Until then the backup's stays. Write the values that they
      choose, and delete a row of which they say that it was deleted. A change that a column's COLLATE does not see, as of
