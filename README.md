@@ -446,9 +446,11 @@ below.
      by `sudo kill <pid>`, and through the supervisor where it has one. **After the last of them has ended, have the program
      write another copy, to a new path**, and go on to step 3 with that. Where no other had the database open since the
      program told of its copy, that copy will do, also of a program that cannot be told anything.
-   - *A program has the file and the log at the path, and another `-shm` file than another program, or than the one at the
-     path.* The two wrote over each other's rows in the one log, also where the other has ended. So a copy of one can lack
-     rows that it confirmed itself, which its memory alone still has.
+   - *A program has the file and the log at the path, and another `-shm` file than another program that has the same file
+     and the same log open, or than the one at the path.* A program whose file or log is another one, as where one was
+     started after the files were moved, is not meant, but the last case. The two wrote over each other's rows in the one
+     log, also where the other has ended. So a copy of one can lack rows that it confirmed itself, which its memory alone
+     still has.
      - Copy what is at `F` and at `L` together into a new folder, and look at it in a second copy of that folder, as
        `sqlite3` can change it: where a program has ended, its rows are in no other place. It is one answer more, though it
        can be damaged.
@@ -474,8 +476,9 @@ below.
      have rows that the other lacks, also under the same keys, and a backup lacks what came after it. So compare what you
      are about to open with each copy and with what the owner of the data knows of, and tell them which rows it lacks. Tell
      them too that a log which you keep, or a file which the end of a program left, may still hold some. Have them say
-     whether it is opened so: once it is open, new rows take the keys of those that are missing. No step joins the rows of
-     two programs that had different files either: keep every file.
+     whether it is opened so: once it is open, new rows take the keys of those that are missing. Where they want the rows of
+     two programs that had different files in one database, join them before that, as "Write copied rows into a backup"
+     below says at its beginning. Keep every file.
 3. **Look at the copy** as "Have a running program give its rows" below says. Where the owner of the data misses a row in it,
    take the steps there before you end the program.
 4. **Write down the owner and the permissions of the lost file, and then end the program.** The third rule asks for them, as
@@ -628,9 +631,11 @@ for it:
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
      program wrote to the database after the copy was begun. After such a write, rows can be missing from both your copy and
      the log.
-   - Where two programs had different files open, each file goes with the log that the same program had, as that log is once the
-     program is stopped or ended: the copy of step 1 can lack its last writes. Copy each pair to a folder of its own, and have
-     the owner of the data say which goes to `F`. The other is kept.
+   - Where two programs had different files open, each file goes with the log that the same program had, as that log is once
+     the program is stopped or ended: the copy of step 1 can lack its last writes. Copy each pair to a folder of its own,
+     under the names of `F` and of `L` also where one of the two was renamed, as SQLite finds a log by its name alone, and
+     have the owner of the data say which goes to `F`. The other is kept. Where they want the rows of both in one database,
+     join them as "Write copied rows into a backup" below says at its beginning, and take step 5 with the result.
    - Where no program had the database open, look for the file yourself, as it can have another name or be in another folder: in
      the folder of `F` and in those around it, and ask the owner of the data and whoever works on the machine.
    - A copy made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts, however new it is, and
@@ -664,7 +669,7 @@ for it:
    step 4, or the very file where its own log is gone. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
    - Where a program gave rows by reads, take "Write copied rows into a backup" below, also where it gave a copy too, and copy
-     the file that you have then to `F`.
+     the file that you have then to `F`. So do with the file in which you joined two databases.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
      have: copy it to `F`.
    - Where no program gave a copy or rows, and the file was emptied, cut, written over or damaged, take "Read the rows out
@@ -760,9 +765,9 @@ Then look with `ls -l 'F'` what is there now:
      backup: "A log without its database" above says before its steps how to tell. Its numbers are those at the path, and
      yet it alone has its rows. Run `sudo kill -CONT <pid>`, and take "Have a running program give its rows" below with it
      before anything else here is ended.
-   - Nor is one that has the file and the log at the path, and another `-shm` file than another program or than the one at the
-     path. Run `sudo kill -CONT <pid>` for each, and have each give both, a copy and every key, as step 2 of "Watch the files
-     of an open database" above says of them, before you end the first.
+   - Nor is one that has the file and the log at the path, and another `-shm` file than another program that has the same
+     file and the same log open, or than the one at the path. Run `sudo kill -CONT <pid>` for each, and have each give both,
+     a copy and every key, as step 2 of "Watch the files of an open database" above says of them, before you end the first.
    - Leave one stopped where a program with another number has the file, the log or the `-shm` file at the path open, as its
      end can take rows from that program.
    - Where a log that is not empty, or a journal, is at the path: leave those of them stopped that have neither a log nor a
@@ -1006,24 +1011,33 @@ are, and they say whether they want them.
 Do this in a new folder, never at `F`. While you keep the backup, the log and the statements, you can begin again after a
 mistake.
 
+**To join two databases that each have rows**, as of two programs that had different files, copy each file with its own log
+to a new folder, the log under the name of that copy and `-wal` after it. SQLite finds a log by this name alone, and opens
+the file without the rows of the log, and without a word, where one of the two was renamed. Open each copy there with
+`sqlite3`, give it `PRAGMA journal_mode = DELETE`, which writes the log into the file and answers `delete`, and end
+`sqlite3`. Take the one that the owner of the data names as the backup, and the other as the database of step 1. Begin with
+step 2, whose point on two programs says how both rows of one key are written.
+
 1. **Make a new database of the rows alone**, with `sqlite3`: the `PRAGMA encoding` first, then the tables by the
    definitions that were copied out, but for `sqlite_sequence` and the inner tables of a full-text index, which SQLite makes
    itself, and the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last,
    as they act on each row written. Where a program gave the rows of a file that was deleted or renamed, they are whole, and
    a backup would bring back deleted ones: go on to step 3 with this database.
 2. **Of a file or a log that was emptied, cut, written over or damaged, or that programs with different `-shm` files wrote
-   into, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page
-   as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of 4096), a number, a
-   text or a blob can then be wrong without an error, and nothing shows it. So what was read never takes the place of a row
-   of the backup by itself.
+   into, and of two databases that you join, add to a copy of the backup the rows that it lacks, and change no other row
+   there.** SQLite can read a missing page as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID
+   (with the usual pages of 4096), a number, a text or a blob can then be wrong without an error, and nothing shows it. So
+   what was read never takes the place of a row of the backup by itself.
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
-     as `"read"`. Write each row whose key the copy lacks.
+     as `"read"`. Write each row whose key the copy lacks. Do this for all of them before you give a row a free key, as that
+     key can be the one of another row.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
-     Give the owner each beside the backup's, to say which holds. Until then the backup's stays. A change that a column's
-     COLLATE does not see, as of case under NOCASE, is not among them.
-   - Where two programs with different `-shm` files each gave the key to a row of their own, both rows hold. Write the one that
-     the backup does not have under a free key, with the rows that refer to it, where the owner says so, and give them the list
-     of the old keys and the new ones.
+     Give the owner each beside the backup's, to say which holds. Until then the backup's stays. Of two databases that you
+     join, both rows hold, and the next point says how. A change that a column's COLLATE does not see, as of case under
+     NOCASE, is not among them.
+   - Where two programs with different `-shm` files, or with different files, each gave the key to a row of their own, both
+     rows hold. Write the one that the backup does not have under a free key, with the rows that refer to it, where the
+     owner says so, and give them the list of the old keys and the new ones.
    - Name to the owner also the new rows of more bytes than that, the keys that failed, and those that gave no row. Delete
      none by yourself.
 
@@ -1040,9 +1054,11 @@ mistake.
 
    Where you have no backup, the database of step 1 is the result, and the owner is told the same of it.
 3. **Look at the result**: `PRAGMA integrity_check` says `ok`, and with a second copy of the backup attached as `"old"`,
-   `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2. Then give
-   `PRAGMA journal_mode = DELETE`, which answers `delete` when all is in the one file, end `sqlite3`, and go back to the step
-   that sent you, with that file.
+   `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2. Where you joined two databases, see
+   also that each row of the other one is there, under its own key or under the new one of your list: count them, and
+   compare the other columns. Compare the result with the backups of the owner in the same way, and tell them of each row
+   that it lacks. Then give `PRAGMA journal_mode = DELETE`, which answers `delete` when all is in the one file, end
+   `sqlite3`, and go back to the step that sent you, with that file.
 
 ## Ask a statement's plan
 
