@@ -239,8 +239,8 @@ public final class SQLiteDatabase: Sendable {
   /// copy can then lack rows, or hold wrong ones or a long value of zeros:
   /// - the file, or the log, was written over in its place by something else than SQLite, or the log was cut: `cp` over a file
   ///   does both;
-  /// - the file was emptied, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log
-  ///   into it, so that it has its length again;
+  /// - the file was emptied or cut short, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has
+  ///   copied the log into it, so that it has its length again;
   /// - the open met the log or the `-shm` file of another database beside the file;
   /// - the log or the `-shm` file was deleted while the database was open here, which `lostFiles()` tells, and another program
   ///   has opened the path since: what it wrote may be missing, and each of the two may have written over the other's.
@@ -270,8 +270,8 @@ public final class SQLiteDatabase: Sendable {
   /// `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
   /// are not told:
   /// - a file, or a log, that was written over in its place, as by `cp`, or that was cut and has bytes left;
-  /// - a file that was emptied, where a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log into it
-  ///   since: it has bytes again, and pages may be missing;
+  /// - a file that was emptied or cut short, where a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the
+  ///   log into it since: it has bytes again, or its length, and pages may be missing;
   /// - a log that was cut to no bytes by something else than SQLite, as `emptyWriteAheadLog()` leaves one so too;
   /// - a log or a `-shm` file that was put in the other's place in the moment between SQLite's open of it and the look at its
   ///   number, both while the database was opened: it is taken for its own. The database's file has no such moment;
