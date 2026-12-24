@@ -344,6 +344,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.
   @Test(arguments: [
     SQLiteError.logWithoutDatabase(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),
+    .noFile(path: "P"),
   ])
   func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
     try expectALinkToSteps(in: error.description)

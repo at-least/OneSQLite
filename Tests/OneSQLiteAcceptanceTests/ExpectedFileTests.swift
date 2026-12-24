@@ -19,10 +19,33 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
+          == "no file is at `\(path)`, which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too. If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \"\(path)\", file: .mustBeNew), which takes the path of the target where this one is a link"
       )
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
       #expect(left == [])
+    }
+  }
+
+  /// The words of the one open named the other, and those of the other the first. Each now says what holds of a link.
+  @Test func theWordsAtALinkToNothingLeadToItsTargetWhereADatabaseIsMade() async throws {
+    try await withScratch { folder in
+      let link = folder.appending(path: "link.db").path
+      let target = folder.appending(path: "target.db").path
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
+      let missing = #expect(throws: SQLiteError.noFile(path: link)) {
+        _ = try SQLiteDatabase(path: link, file: .mustExist)
+      }
+      #expect(
+        missing?.description.contains("If the path is a link, no file is at the link's target")
+          == true)
+      let there = #expect(throws: SQLiteError.fileExists(path: link)) {
+        _ = try SQLiteDatabase(path: link, file: .mustBeNew)
+      }
+      #expect(
+        there?.description.hasSuffix(
+          "where no file is at its target, give the path of the target") == true)
+      await (try SQLiteDatabase(path: target, file: .mustBeNew)).close()
+      await (try SQLiteDatabase(path: link, file: .mustExist)).close()
     }
   }
 
@@ -140,7 +163,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "something is at `\(path)` already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \"\(path)\", file: .mustExist)"
+          == "something is at `\(path)` already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \"\(path)\", file: .mustExist); a link counts as something, and where no file is at its target, give the path of the target"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == bytes)
     }

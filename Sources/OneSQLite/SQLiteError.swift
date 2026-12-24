@@ -244,6 +244,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `sql` is nil when the body returned and there was nothing left to commit.
   case rolledBack(sql: String?)
   case foreignKeyViolations([SQLiteForeignKeyViolation])
+  /// No file is at `path`, opened as `.mustExist`, or `path` is a link whose target is missing. A database that was there may
+  /// be open in a program still: a program that catches this stops and tells its user, and makes a new one by itself only
+  /// where it is sure that no database it needs was at that path. The steps stand in README alone, under "An empty file without
+  /// a log", which the error's words link to.
   case noFile(path: String)
   /// A file with no bytes, opened as `.mustExist`, or with the one byte `S`, which SQLite writes into an empty file on a FAT
   /// or exFAT volume on an Apple system, and takes for none; as `.mustBeNew`, a file of that byte is `fileExists`, beside a
@@ -464,7 +468,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path):
-      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at; to make one, in a folder that is there, call SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
+      "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too. If the path is wrong, give the path the database is at. If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was there yet, make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link"
     case .emptyFile(let path, let log):
       // as for the next: what is safe at once whatever happened, and the steps in README alone
       "an empty file is at \(quoted(path)), which was opened as .mustExist. Nothing tells whether another program is making its database in it now, no database was there yet, or one was and its file was emptied. If the path is wrong, give the path the database is at. If no database was there yet, make one with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call L is \(quoted(log))"
@@ -472,7 +476,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       // what is safe at once whatever happened, and no step more: the steps stand in README alone
       "no database is at \(quoted(path)): the file is missing or empty, and its log at \(quoted(log)) may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy \(quoted(log)) to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order"
     case .fileExists(let path):
-      "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
+      "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist); a link counts as something, and where no file is at its target, give the path of the target"
     case .cannotOpen(let path, _, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"

@@ -56,17 +56,18 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the database that is there, and makes one
   where no file is or an empty one. An empty file is a database whose file was emptied, a file that a program made and
   stopped before it wrote a database into it, or one in which another process is making a database now, and nothing tells
-  the three apart. The words of `.emptyFile` say what to do at once, and "An empty file without a log" below has the steps.
-  So a program that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by
-  itself only where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it,
-  0644 less the process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database
-  is made there, and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
-  `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile,
-  moves or deletes the one that is there, points a link in the path elsewhere, or deletes or replaces the log or the `-shm`
-  file: the writer and the readers open these one after the other, and would have two. The words say which of these it was,
-  the end of the refused open leaves the log at the path as it is, and "A file that was replaced during the open" below has
-  the steps. Where another program takes the file out of WAL meanwhile, the words say that, and the file can be opened again
-  once it leaves it alone. So a program that puts a database in another's place has every program close that one first.
+  the three apart. The words of `.emptyFile` and of `.noFile` say what to do at once, and "An empty file without a log"
+  below has the steps. So a program that catches it stops and tells its user: it does not delete the file, and opens it as
+  `.madeIfMissing` by itself only where it is sure that no database it needs was at that path. A new file has the
+  permissions SQLite gives it, 0644 less the process's umask. A journal (`-journal`) left beside a missing or an empty file
+  is deleted where a database is made there, and otherwise left as it is, but for that of a first start that was cut short,
+  as the documentation of `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file
+  at the path meanwhile, moves or deletes the one that is there, points a link in the path elsewhere, or deletes or replaces
+  the log or the `-shm` file: the writer and the readers open these one after the other, and would have two. The words say
+  which of these it was, the end of the refused open leaves the log at the path as it is, and "A file that was replaced
+  during the open" below has the steps. Where another program takes the file out of WAL meanwhile, the words say that, and
+  the file can be opened again once it leaves it alone. So a program that puts a database in another's place has every
+  program close that one first.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
@@ -501,7 +502,8 @@ it, and then delete the log.
 The steps name two paths by a letter:
 
 - `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase` and of `emptyFile` name it, and a
-  program reads it as their `log`, whether or not a log is there. Where the name is not UTF-8, take it from the folder.
+  program reads it as their `log`, whether or not a log is there. Those of `noFile` name the path that was opened: that is
+  `F`, or a link to it. Where the name is not UTF-8, take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F`
   is the target of the link.
 
@@ -688,10 +690,11 @@ for it:
 
 ## An empty file without a log
 
-An open as `.mustExist` throws `SQLiteError.emptyFile` where the file is empty and no log with bytes is beside it. Nothing in
-the folder tells which of these is so: another program is making its database in the file now; no database was there yet; or
-one was there, and its file was emptied, or was renamed or deleted and an empty one made in its place. A step that is taken
-wrong, or before its turn, can lose rows.
+An open as `.mustExist` throws `SQLiteError.emptyFile` where the file is empty and no log with bytes is beside it, and
+`SQLiteError.noFile` where no file is there and no such log. The steps are for both. Nothing in the folder tells which of
+these is so: another program is making its database in the empty file now; no database was there yet; or one was there, and
+its file was emptied, or was renamed or deleted, with an empty one made in its place or none. A step that is taken wrong, or
+before its turn, can lose rows.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
