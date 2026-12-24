@@ -1078,7 +1078,7 @@ struct ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if a database was at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call L is `\(ownLog)`, and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
+        "file is not a database: if no database was ever at this path, give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call L is `\(ownLog)`, and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }

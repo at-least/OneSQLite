@@ -772,15 +772,15 @@ here sends you to a step of that section, take it as it stands there, with what 
 
 ## A file that is no database
 
-An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and
-does not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over
-the database or its beginning. Or the path is wrong: then give the right one, and leave the file as it is. Where the owner
-of the data says that no database was ever at the path, and no log with bytes is beside the file, move the file to a new
-folder, with an empty log and a journal where one is there, and make a new, empty database, as "A log without its database"
-says above its steps. A log with bytes is of some database all the same, and the start that makes a database is refused
-beside it: tell the owner of it, and take these steps, which move it away too, have its rows read out for the owner to see,
-and end in a new, empty database where they want none of them. In every other case take these steps. One that is taken
-wrong, or before its turn, can lose rows.
+An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and does
+not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over the
+database or its beginning. Or the database was never at this path, but at another: then give that one, and leave the file as
+it is. Where the owner of the data says that no database was ever at the path, and no log with bytes is beside the file, move
+the file to a new folder, with an empty log and a journal where one is there, and make a new, empty database, as "A log
+without its database" says above its steps. A log with bytes is of some database all the same, and the start that makes a
+database is refused beside it: tell the owner of it, and take these steps, which move it away too, have its rows read out for
+the owner to see, and end in a new, empty database where they want none of them. In every other case take these steps. One
+that is taken wrong, or before its turn, can lose rows.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above.
 
