@@ -116,7 +116,7 @@ import Testing
     }
   }
 
-  /// README has every program that still has the old file open ended while the new one is at the path already.
+  /// A program that has the old file open can end by itself while the new one is at the path already.
   @Test func theEndOfAProgramWithTheOldFileOpenChangesNeitherTheNewFileNorItsLog() async throws {
     try await withScratch { folder in
       let new = try await killed("new.db", holding: 2, in: folder)
@@ -183,12 +183,13 @@ import Testing
   }
 
   /// Away as each connection is asked for its file, and back before the words are chosen: it is no other file.
-  @Test func aFileThatIsBackBeforeTheRefusalIsNotCalledAnotherAndKeepsItsRows() async throws {
+  @Test func aFileThatIsBackBeforeTheRefusalIsNotCalledAnotherAndKeepsItsLog() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = try await killed(
         VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       let acts = Counter()
       VFSByFileName.once(in: folder) {
         acts.add()
@@ -197,10 +198,46 @@ import Testing
       }
       #expect(refusal(of: path, readers: 1) == words(Self.isBack))
       #expect(acts.now == 2)
-      #expect(
-        !FileManager.default.fileExists(atPath: path + "-wal"),
-        "README says that the end of the refused open writes the log into a file that is back")
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
       #expect(try await rows(at: path) == [1])
+    }
+  }
+
+  /// SQLite deletes the log by its path as the last connection to a file closes, whoever's is there by then: here that of the
+  /// file that was at the path for a time, with the only copy of its last writes.
+  @Test func theOtherFilesLogIsAtThePathStillWhenTheRefusedOpenHasClosed() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let other = try await killed("other.db", holding: 2, in: folder)
+      let path = try await killed(
+        VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      let log = try Data(contentsOf: URL(filePath: other + "-wal"))
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        let areMoved =
+          unsafe acts.now == 1
+          ? rename(path, away) == 0
+          : rename(other + "-wal", path + "-wal") == 0 && rename(away, path) == 0
+        return areMoved ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(refusal(of: path, readers: 1) == words(Self.isBack))
+      #expect(acts.now == 2)
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
+    }
+  }
+
+  /// A reader finds no file where the file is away at its open, and not at the look at the files: the refusal has other words.
+  @Test func anOpenThatIsRefusedForAReaderLeavesTheLogAsItWas() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.refusedFromItsFourthOpen, holding: 1, in: folder)
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      #expect(refusal(of: path) == "unable to open database file")
+      #expect(VFSByFileName.opensOfTheRefused(in: folder) == 4)
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
     }
   }
 

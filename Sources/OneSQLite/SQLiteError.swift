@@ -295,7 +295,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
   /// path elsewhere: the words say which it was, and what is done then README says under "A file that was replaced during the
-  /// open".
+  /// open". For both, the close of the refused open copies no log into a file and deletes none.
   ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where

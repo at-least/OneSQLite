@@ -1007,7 +1007,7 @@ final class ReadLimit: Sendable {
 
   /// Whether SQLite, as the last connection closes, copies the log into the file and deletes it: it does so also where
   /// its first statement found that the file is no database.
-  private func setCopiesLogOnClose(_ copies: Bool) {
+  func setCopiesLogOnClose(_ copies: Bool) {
     let code = unsafe csqlite_set_checkpoint_on_close(handle, copies ? 1 : 0)
     guard code == SQLITE_OK else {
       fatalError(

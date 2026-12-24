@@ -62,10 +62,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
-  says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile, moves or deletes the one that
-  is there, or points a link in the path elsewhere: the writer and the readers open the file one after the other, and would
-  have two. The words say which of these it was, and "A file that was replaced during the open" below has the steps. So a
-  program that puts a database in another's place has every program close that one first.
+  says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile, moves or deletes the one
+  that is there, or points a link in the path elsewhere: the writer and the readers open the file one after the other, and
+  would have two. The words say which of these it was, the end of the refused open leaves the log at the path as it is, and
+  "A file that was replaced during the open" below has the steps. So a program that puts a database in another's place has
+  every program close that one first.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
@@ -492,7 +493,7 @@ there now:
   that has the first file open still, as `sudo lsof -p <pid>` shows, by its own way: the rows that it wrote stay in that file
   and its log. Then open the database again.
 - *A file is there, and the error says that the one from before is there again.* Leave its log and its journal, and open the
-  database again. Where the log is gone, the end of the refused open wrote it into the file, and no row is lost.
+  database again.
 - *Any other file is there, or you are not sure.* Take these steps. Nobody has to know whose the log is.
 
 1. **Keep every program out.** Let none open the database before step 6 says so, by this path or by another that leads there,
