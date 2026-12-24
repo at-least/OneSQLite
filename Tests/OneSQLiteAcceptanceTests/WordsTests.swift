@@ -67,6 +67,10 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     "`S` returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
   ),
   (
+    .noValue(column: "c", sql: "S", wanted: "Int64"),
+    "column `c` of `S` is NULL, where tx.oneValue reads a value: where a NULL may come, as max() and sum() give over no rows, read it with tx.value as Int64?, which is nil then, or give the SQL what stands for it (COALESCE(sum(…), 0))"
+  ),
+  (
     .notOneColumn(sql: "S", columns: ["a", "b"]),
     "`S` returns 2 columns (`a`, `b`) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
   ),
@@ -108,7 +112,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int64", found: .null),
-    "column `c` of `S` is NULL: read it as Int64? (one value with tx.value, as tx.oneValue gives no nil)"
+    "column `c` of `S` is NULL: read it as Int64?"
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int64", found: .text("x")),

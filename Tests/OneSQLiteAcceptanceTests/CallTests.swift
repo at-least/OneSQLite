@@ -146,10 +146,14 @@ extension StatementTests {
         #expect(throws: SQLiteError.notOneColumn(sql: wide.text, columns: ["x", "next"])) {
           try tx.oneValue(wide) as Int64
         }
+        #expect(throws: SQLiteError.noValue(column: "m", sql: null.text, wanted: "Int64")) {
+          try tx.oneValue(null) as Int64
+        }
+        let text: SQL = "SELECT 'a' AS \"w\""
         #expect(
           throws: SQLiteError.mismatch(
-            column: "m", sql: null.text, wanted: "Int64", found: .null)
-        ) { try tx.oneValue(null) as Int64 }
+            column: "w", sql: text.text, wanted: "Int64", found: .text("a"))
+        ) { try tx.oneValue(text) as Int64 }
         return [
           try tx.oneValue("SELECT count(*) FROM \"t\""), try tx.oneValue("PRAGMA user_version"),
         ]

@@ -100,7 +100,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `value`, `oneValue` and `values` one of a single column.
 - `value` is nil for no row and for NULL, which `row` tells apart. `oneValue` is for a statement that always gives one row,
   a count, a `PRAGMA user_version` or a RETURNING of one row, and is no Optional: no row is `SQLiteError.noRow`, and a NULL
-  is refused as a value of another type is.
+  is `SQLiteError.noValue`. `max()`, `min()`, `avg()` and `sum()` over no rows give one row with a NULL: they are read by
+  `value`.
 - `tx.forEachRow("SELECT …") { row in … }` is taken instead of `rows` and `values` where nothing bounds how many rows come:
   a whole table, a log, an export. Those two hold every row in memory at once, and this one gives the closure one row after
   the other and keeps none. It is in a read and in a write alike, and takes a RETURNING too. The closure may run other

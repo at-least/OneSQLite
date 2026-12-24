@@ -353,8 +353,8 @@ public class SQLiteReadTx: ~Sendable {
   public func value(_ sql: SQL) throws(SQLiteError) -> Date? { try one(sql) }
 
   /// The value of a statement that always gives one row, as `SELECT count(*)`, `PRAGMA user_version` and the RETURNING of an
-  /// INSERT of one row do: no row is `SQLiteError.noRow`, and a NULL is `SQLiteError.mismatch`. Where either may come, `value`
-  /// gives nil for it. A second row and a second column are refused as `value` refuses them.
+  /// INSERT of one row do: no row is `SQLiteError.noRow`, and a NULL is `SQLiteError.noValue`. Where either may come, `value`
+  /// gives nil for it: `max()`, `min()`, `avg()` and `sum()` give their one row over no rows too, with a NULL. A second row and a second column are refused as `value` refuses them.
   public func oneValue(_ sql: SQL) throws(SQLiteError) -> Int64 { try certain(sql) }
   public func oneValue(_ sql: SQL) throws(SQLiteError) -> Int { try certain(sql) }
   public func oneValue(_ sql: SQL) throws(SQLiteError) -> Double { try certain(sql) }
@@ -415,6 +415,9 @@ public class SQLiteReadTx: ~Sendable {
   private func certain<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T {
     guard let row = try rows(sql, atMostOne: true, oneColumn: true).first else {
       throw .noRow(sql: sql.text)
+    }
+    guard row.values[0] != .null else {
+      throw .noValue(column: row.columns.names[0], sql: sql.text, wanted: T.sqliteTypeName)
     }
     return try row.onlyValue()
   }

@@ -204,6 +204,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case severalRows(sql: String)
   /// From `tx.oneValue` alone: `tx.value` gives nil there.
   case noRow(sql: String)
+  /// A NULL in the one row, as `max()` and `sum()` give over no rows. From `tx.oneValue` alone: `tx.value` gives nil there.
+  case noValue(column: String, sql: String, wanted: String)
   /// A write inside the closure of `tx.forEachRow` to a table that the closure's rows come from, by the statement itself, a
   /// trigger or a foreign key's action. Also an ALTER TABLE of it, and the DROP of a view among them. Nothing of it ran.
   case writeOfWhatIsRead(sql: String, table: String, readBy: String)
@@ -366,6 +368,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + ofRowsWritten(by: sql)
     case .noRow(let sql):
       "\(quoted(sql)) returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
+    case .noValue(let column, let sql, let wanted):
+      "column \(quoted(column)) of \(quoted(sql)) is NULL, where tx.oneValue reads a value: where a NULL may come, as max() and sum() give over no rows, read it with tx.value as \(wanted)?, which is nil then, or give the SQL what stands for it (COALESCE(sum(…), 0))"
     case .notOneColumn(let sql, let columns):
       "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
@@ -395,7 +399,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "column \(quoted(column)) appears more than once in the rows of \(quoted(sql)): give each its own name with AS"
     case .mismatch(let column, let sql, let wanted, let found):
       found == .null
-        ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)? (one value with tx.value, as tx.oneValue gives no nil)"
+        ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.kind), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
     case .dateOutOfRange(let date, let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
@@ -611,7 +615,7 @@ enum ForeignKeysUnread: Hashable {
     case .noStatement, .severalStatements, .transactionControl, .connectionSetting, .nulInSQL,
       .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing,
       .listTakenForOneValue, .wrongCall, .writeInRead, .writeOfWhatIsRead, .severalRows, .noRow,
-      .notOneColumn, .nothingInserted, .notAnInsert,
+      .noValue, .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
       .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen:
