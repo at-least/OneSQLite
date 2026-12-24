@@ -1161,10 +1161,11 @@ row after the last one that you have can be missing.
        place in a copy of `rows.sql`.
      - Give the changed copy to the second and the third command, with new names for `rows.db` and `check.db`, until each
        line that is left is one of which you told the owner. Keep `rows.sql`: a row that is not in `rows.db` is there still.
-   - `PRAGMA user_version` is 0 in `rows.db` where the first 100 bytes of the file were lost and the log has no first page,
-     and a program that goes by it would change the tables again. Give `rows.db` the number that the backup has, or that the
-     owner of the data or whoever wrote the program knows, by `PRAGMA user_version = <number>`. Where nobody knows it, tell
-     the owner that it is 0.
+   - `PRAGMA user_version` and `PRAGMA application_id` are 0 in `rows.db` where the first 100 bytes of the file were lost and
+     the log has no first page, and a program that goes by the first would change the tables again. Give `rows.db` the numbers
+     that the backup has, or that the owner of the data or whoever wrote the program knows, by
+     `PRAGMA user_version = <number>` and `PRAGMA application_id = <number>`. Where nobody knows one of them, tell the owner
+     that it is 0.
    - A table `lost_and_found` in `rows.db` has rows of which nothing tells the table. Show them to the owner, and write one
      into its table only where they say so.
      - **Where the first page was lost, the definitions of the tables were, and every row can be in there**, with no table
