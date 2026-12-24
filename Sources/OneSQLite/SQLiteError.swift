@@ -342,9 +342,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// into a file of zeros with no log beside it, and deletes the journal, also where the open is then refused.
   ///
   /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
-  /// README's steps call `L`. It does not say that a log is there. Nil where SQLite makes the name of no file of `path`: an
-  /// empty path, `:memory:`, a path that holds a NUL or is too long, a link that leads back to itself, and a path of which the
-  /// system refuses to look at a part, as it leads through a file or through a folder that this process may not search.
+  /// README's steps call `L`. It does not say that a log is there. It is never nil where the failure's `isNotADatabase` or
+  /// `isCorrupt` is true, as SQLite had a file open then. Nil where SQLite makes the name of no file of `path`: an empty
+  /// path, `:memory:`, a path that holds a NUL or is too long, a link that leads back to itself, and a path of which the system
+  /// refuses to look at a part, as it leads through a file or through a folder that this process may not search.
   case cannotOpen(path: String, log: String?, SQLiteFailure)
 
   /// `db.writeCopy(to:)` wrote no copy that a program may count on, and the database goes on as before. What was at the path

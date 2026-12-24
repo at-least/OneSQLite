@@ -420,13 +420,57 @@ private func notADatabase(_ file: String) -> String {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, let log, _) = refused else {
+      guard case .cannotOpen(path, let log, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         return
       }
       #expect(log == (name == "missing/new.db" ? path + "-wal" : nil))
+      #expect(!failure.isNotADatabase, "the code is \(failure.code)")
+      #expect(!failure.isCorrupt, "the code is \(failure.code)")
+    }
+  }
+
+  private enum NoSoundDatabase: String, CaseIterable, CustomTestStringConvertible {
+    case text = "a text"
+    case zeros = "a page of zeros"
+    case cutShort = "the first 511 bytes of a database"
+    var testDescription: String { rawValue }
+  }
+
+  /// A program that tells a person of such a file names the log without a case for none.
+  @Test(arguments: NoSoundDatabase.allCases, [SQLiteFile.mustExist, .madeIfMissing])
+  private func aRefusalForWhatTheFileHoldsSaysAlwaysWhereItsLogWouldStand(
+    _ held: NoSoundDatabase, _ file: SQLiteFile
+  ) async throws {
+    try await withScratch { folder in
+      await (try freshDatabase(folder)).close()
+      let url = folder.appending(path: "test.db")
+      let holding =
+        switch held {
+        case .text: Data("no database".utf8)
+        case .zeros: Data(count: 4096)
+        case .cutShort: try Data(contentsOf: url).prefix(511)
+        }
+      try holding.write(to: url)
+      let link = folder.appending(path: "link.db").path
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "test.db")
+      let itsLog = try logPath(besideFileAt: url.path)
+      for path in [url.path, link, url.path + "/"] {
+        let refused = #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: file)
+        }
+        guard case .cannotOpen(path, let log, let failure) = refused else {
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: \(file)) of \(held.rawValue) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+          )
+          continue
+        }
+        #expect(failure.isNotADatabase == (held != .cutShort), "the code is \(failure.code)")
+        #expect(failure.isCorrupt == (held == .cutShort), "the code is \(failure.code)")
+        #expect(log == itsLog, "opened by \(path)")
+      }
     }
   }
 
