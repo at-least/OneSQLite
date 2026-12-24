@@ -1417,10 +1417,11 @@ files. The one whose rows keep their keys is called A here, as the owner says wh
 folder, never at `F`, with `sqlite3`. While you keep both files and their logs, you can begin again after a mistake.
 
 1. **Write each of the two into one file.** Copy each file with its own log to a new folder, the log under the name of that
-   copy and `-wal` after it. Where no program was shown to have the two open together, take "See whose a log is" above
-   first. SQLite finds a log by this name alone, and opens the file without the rows of the log, and without a word, where
-   one of the two was renamed. Open each copy, give it `PRAGMA journal_mode = DELETE`, which writes the log into the file
-   and answers `delete`, and end `sqlite3`.
+   copy and `-wal` after it. Where no program was shown to have the two open together, and no step of "See whose a log is"
+   above has said that the log is the file's own, take that section first, and come back here. SQLite finds a log by this
+   name alone, and opens the file without the rows of the log, and without a word, where one of the two was renamed. Open
+   each copy, give it `PRAGMA journal_mode = DELETE`, which writes the log into the file and answers `delete`, and end
+   `sqlite3`.
 2. **Ask the owner whether the two come from one database**, as a backup that was put back and the file from which it was
    made do, or two copies of one file. Look yourself too: where many rows are the same in both, they do.
    - *They do not.* What a backup of one of them has says nothing of the other then. Go on to step 3, whose last point has
@@ -1428,8 +1429,12 @@ folder, never at `F`, with `sqlite3`. While you keep both files and their logs, 
    - *They do.* A row that both had before they parted is one row, also where the two differ in it now: one side changed it,
      or both did. It is there once, under its key, with the values that the owner says hold. Where one side lacks such a
      row, it was deleted there, and the owner says whether it stays deleted.
-     - Which rows these are, a backup from before they parted shows: those whose key is in it. Without such a backup the
-       owner says it of each.
+     - Which rows these are, a backup from before they parted shows: those whose key is in it. Where the two are one file
+       with two logs, that is the file alone, without a log, unless it has rows that a program wrote since. Without such a
+       backup the owner says it of each.
+     - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
+       which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. Where there is no
+       such backup, and one side lost a log, tell the owner so with each row that this side lacks.
      - After they parted, both can have given one key to a row of their own. Those are two rows.
 3. **List the keys that both gave to rows of their own, before you write a row.** Open a copy of the A that step 1 made, and
    `ATTACH` the B of step 1 as `"read"`. For a table `"t"` with the key `"id"` this gives each row of B whose key has
