@@ -119,7 +119,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return whole
   }
 
-  /// The first value that is a list in parentheses right after a comparison, or after the `=` of a SET. SQLite takes the
+  /// The first value that is a list in parentheses right after an operator that `takesOneValueNext` knows, as the `=` of a SET. SQLite takes the
   /// `SELECT` that a list is written as for one value there, that of its first row.
   static func numberOfAListTakenForOneValue<Tokens: RandomAccessCollection<Token>>(
     in tokens: Tokens
@@ -132,13 +132,17 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       let list = i - openingOfAList.count...i + 1
       // more beside it in the parentheses is a subquery that the caller wrote, as one with a LIMIT
       let whole = inParentheses(list, of: tokens)
-      if whole != list, endsInAComparison(tokens[..<whole.lowerBound]) { return number }
+      if whole != list, takesOneValueNext(after: tokens[..<whole.lowerBound]) { return number }
     }
     return nil
   }
   private static let openingOfAList = tokens(of: [listOpening])
 
-  private static func endsInAComparison(_ tokens: some BidirectionalCollection<Token>) -> Bool {
+  /// Whether the last token ends a comparison, a LIKE, a GLOB or a MATCH, or is the BETWEEN or the AND before a bound. Which
+  /// AND is a BETWEEN's is not told: SQLite takes one value after any other too, and asks whether that is 0.
+  private static func takesOneValueNext(
+    after tokens: some BidirectionalCollection<Token>
+  ) -> Bool {
     let before = tokens.dropLast().last
     switch tokens.last {
     case .mark(UInt8(ascii: "=")): return true
@@ -147,7 +151,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     // and not `>>`, `->` or `->>`
     case .mark(UInt8(ascii: ">")):
       return before != .mark(UInt8(ascii: ">")) && before != .mark(UInt8(ascii: "-"))
-    case let word?: return word.isWord("IS") || word.isWord("NOT") && before?.isWord("IS") == true
+    case let word?:
+      return word.isWord(among: ["IS", "LIKE", "GLOB", "MATCH", "BETWEEN", "AND"])
+        || word.isWord("NOT") && before?.isWord("IS") == true
+        // of IS DISTINCT FROM and IS NOT DISTINCT FROM: in a SELECT DISTINCT a column stands between the two
+        || word.isWord("FROM") && before?.isWord("DISTINCT") == true
     case nil: return false
     }
   }

@@ -412,7 +412,7 @@ extension SQLTests {
   }
 
   /// SQLite takes the first element: the DELETE would take one row of the two, and one of an empty list none.
-  @Test func aListAfterAnEqualsSignIsRefusedBeforeARowIsReadOrWritten() async throws {
+  @Test func aListWhereSQLiteTakesOneValueIsRefusedBeforeARowIsReadOrWritten() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let none: [Int64] = []
@@ -421,6 +421,11 @@ extension SQLTests {
         "DELETE FROM \"t\" WHERE \"x\" = (\([2, 3]))",
         "DELETE FROM \"t\" WHERE \"x\" <> (\([2, 3]))",
         "DELETE FROM \"t\" WHERE \"x\" = (\(none))",
+        "DELETE FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM (\([2, 3]))",
+        "DELETE FROM \"t\" WHERE \"x\" IS DISTINCT FROM (\([2, 3]))",
+        "DELETE FROM \"t\" WHERE \"x\" LIKE (\(["2", "3"]))",
+        "DELETE FROM \"t\" WHERE \"x\" BETWEEN (\([2, 3])) AND 3",
+        "DELETE FROM \"t\" WHERE \"x\" BETWEEN 1 AND (\([2, 3]))",
       ]
       try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")

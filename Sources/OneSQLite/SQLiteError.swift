@@ -228,8 +228,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case handParameter(sql: String)
   case valueNotAParameter(sql: String, valueNumber: Int)
   case valueOrdersNothing(sql: String, valueNumber: Int)
-  /// A list in parentheses right after `=`, `<>`, `<`, `IS` or another comparison, where SQLite would use its first element
-  /// alone and an empty list as NULL. Also the SELECT that a list is written as, where the caller wrote it by hand:
+  /// A list in parentheses right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`,
+  /// `IS NOT DISTINCT FROM`, `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, where SQLite would use its first element alone and an
+  /// empty list as NULL. After no other operator (`+`, `||`, `OR`, `->`), nor before one, is a list refused. Also the SELECT that a list is written as, where the caller wrote it by hand:
   /// `= (SELECT "value" FROM json_each(\(json)))`. One that means the first element ends it with `LIMIT 1`, which is taken.
   case listTakenForOneValue(sql: String, valueNumber: Int)
   case wrongCall(sql: String, returnsRows: Bool)
@@ -429,7 +430,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .valueOrdersNothing(let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) stands where ORDER BY, GROUP BY or PARTITION BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
     case .listTakenForOneValue(let sql, let valueNumber):
-      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is a list, or the JSON of one, right after =, <>, <, IS or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is a list, or the JSON of one, right after =, <>, <, IS, LIKE, BETWEEN, AND or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values, tx.value or tx.oneValue), not tx.execute"

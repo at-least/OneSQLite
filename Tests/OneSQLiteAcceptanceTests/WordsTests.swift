@@ -39,7 +39,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .listTakenForOneValue(sql: "S", valueNumber: 2),
-    "interpolated value 2 (shown as :value2) of `S` is a list, or the JSON of one, right after =, <>, <, IS or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
+    "interpolated value 2 (shown as :value2) of `S` is a list, or the JSON of one, right after =, <>, <, IS, LIKE, BETWEEN, AND or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
   ),
   (
     .wrongCall(sql: "S", returnsRows: true),

@@ -312,6 +312,16 @@ import Testing
       "SELECT 1 FROM \"t\" WHERE \"x\" = ( \(ids) )",
       "SELECT 1 FROM \"t\" WHERE \"x\" = /* any of them */ (\(ids) -- all\n)",
       "SELECT 1 FROM \"t\" WHERE \"x\" IS -- not\r\n NOT (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" IS DISTINCT FROM (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" is not distinct from ((\(ids)))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" LIKE (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" NOT LIKE (\(ids)) ESCAPE '!'",
+      "SELECT 1 FROM \"t\" WHERE \"x\" GLOB (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"t\" MATCH (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" BETWEEN (\(ids)) AND 9",
+      "SELECT 1 FROM \"t\" WHERE \"x\" NOT BETWEEN 1 AND (\(ids))",
+      // no comparison, and not told from the AND of a BETWEEN: SQLite asks whether the first element is 0
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids))",
       "DELETE FROM \"t\" WHERE \"x\" = (\([String]()))", "UPDATE \"t\" SET \"x\" = (\(ids))",
     ] as [SQL])
   func aListThatSQLiteWouldTakeForOneValueIsNamed(_ sql: SQL) {
@@ -328,6 +338,10 @@ import Testing
       "WITH \"ids\" AS (\(ids)) SELECT 1 FROM \"ids\"",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(1))",
       "SELECT 1 FROM \"t\" WHERE \"x\" = '=' AND 1 IN (\(ids))",
+      "SELECT DISTINCT \"value\" FROM (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" BETWEEN 1 AND 2 AND \"x\" IN (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND EXISTS (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" LIKE (\(ids) LIMIT 1)",
       // the caller's own subquery, of the largest
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids) ORDER BY 1 DESC LIMIT 1)",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (SELECT max(\"value\") FROM (\(ids)))",
