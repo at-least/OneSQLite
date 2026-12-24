@@ -6,12 +6,12 @@ public struct SQLiteLostFile: Hashable, Sendable, CustomStringConvertible {
     /// The file was deleted or moved, and something else is at the path.
     case replaced
     /// The file is at the path, and holds nothing. Of the database's file alone: a log of no bytes is one that was emptied
-    /// into the file, as `emptyWriteAheadLog()` leaves it.
+    /// into the file, as `emptyWriteAheadLog()` leaves it, and a `-shm` file is not looked at for its size.
     case emptied
   }
 
-  /// The whole path as SQLite opened it, each link in the caller's path followed: that of the database's file, or of its log,
-  /// which ends in `-wal`. Where it is not UTF-8 it cannot name the file, as a String cannot.
+  /// The whole path as SQLite opened it, each link in the caller's path followed: that of the database's file, of its log,
+  /// which ends in `-wal`, or of its `-shm` file. Where it is not UTF-8 it cannot name the file, as a String cannot.
   public let path: String
   public let loss: Loss
 
@@ -29,6 +29,6 @@ public struct SQLiteLostFile: Hashable, Sendable, CustomStringConvertible {
       case .emptied: "the file at `\(path)` was emptied"
       }
     return
-      "\(met), which this program has open as a part of its database: what it writes can be gone with its end"
+      "\(met), which this program has open as a part of its database: what it writes can be gone, with its end or before"
   }
 }

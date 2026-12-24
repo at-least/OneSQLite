@@ -43,6 +43,8 @@ import Testing
     case fileDeleted = "the file was deleted"
     case logDeleted = "the log was deleted"
     case allDeleted = "the file, the log and the -shm file were deleted"
+    case sharedMemoryDeleted = "the -shm file was deleted"
+    case sharedMemoryReplaced = "another file was put in the -shm file's place"
     case renamed = "the file was renamed"
     case fileReplaced = "another file was put in the file's place"
     case logReplaced = "another file was put in the log's place"
@@ -68,7 +70,14 @@ import Testing
         for end in ["", "-wal", "-shm"] { try files.removeItem(atPath: path + end) }
         return [
           SQLiteLostFile(path: path, loss: .missing), SQLiteLostFile(path: log, loss: .missing),
+          SQLiteLostFile(path: path + "-shm", loss: .missing),
         ]
+      case .sharedMemoryDeleted:
+        try files.removeItem(atPath: path + "-shm")
+        return [SQLiteLostFile(path: path + "-shm", loss: .missing)]
+      case .sharedMemoryReplaced:
+        try replace(path + "-shm")
+        return [SQLiteLostFile(path: path + "-shm", loss: .replaced)]
       case .renamed:
         try files.moveItem(atPath: path, toPath: path + ".renamed")
         return [SQLiteLostFile(path: path, loss: .missing)]
@@ -187,7 +196,7 @@ import Testing
   func aLostFileSaysWhatWasMetAndWhatComesOfIt(_ loss: SQLiteLostFile.Loss, _ met: String) {
     #expect(
       SQLiteLostFile(path: "/p", loss: loss).description
-        == "\(met), which this program has open as a part of its database: what it writes can be gone with its end"
+        == "\(met), which this program has open as a part of its database: what it writes can be gone, with its end or before"
     )
   }
 }

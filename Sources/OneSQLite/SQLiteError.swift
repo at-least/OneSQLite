@@ -309,7 +309,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Two causes are not in the file, and the failure's step is `openCheck` for both. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
-  /// path elsewhere, or deleted the log or put another in its place: the words say which it was, and what is done then README
+  /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For both, the close of the refused open copies no log into a file
   /// and deletes none. Where the log alone was lost, the open has copied the writes of the one from before into the file, as
   /// they may be in no other place any more, and the words say so, also where a read of another connection held some back.

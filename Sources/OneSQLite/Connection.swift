@@ -820,10 +820,13 @@ final class ReadLimit: Sendable {
         "a fault of OneSQLite: SQLite did not say whether the file it has open is still at its path (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_HAS_MOVED"
       )
     }
+    return ItsFile(path: pathOfItsFile, isStillThere: hasMoved == 0)
+  }
+
+  /// Its bytes and the 0 that ends them, as in the two after it.
+  private var pathOfItsFile: [CChar] {
     let path: UnsafePointer<CChar> = unsafe sqlite3_db_filename(handle, "main")
-    return ItsFile(
-      path: unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0],
-      isStillThere: hasMoved == 0)
+    return unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0]
   }
 
   /// SQLite opens the log (`-wal`) by its path, and does so at a connection's first read: one that had read nothing when the
@@ -831,14 +834,17 @@ final class ReadLimit: Sendable {
   func openLog() throws(SQLiteError) {
     _ = try pragma("PRAGMA schema_version", during: .open)
     itsLog = FileIdentity(at: pathOfItsLog)
+    itsSharedMemory = FileIdentity(at: pathOfItsSharedMemory)
   }
 
-  /// Its bytes and the 0 that ends them.
   private var pathOfItsLog: [CChar] {
     let path: UnsafePointer<CChar> = unsafe sqlite3_filename_wal(
       sqlite3_db_filename(handle, "main"))
     return unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0]
   }
+
+  /// The `-shm` file, by which the programs that have the database open share what is in the log.
+  private var pathOfItsSharedMemory: [CChar] { pathOfItsFile.dropLast() + "-shm".utf8CString }
 
   /// The log at its path right after this connection opened it: SQLite does not tell which file it has open as its log. Nil
   /// where none was there any more. Another put there between the two is taken for its own.
@@ -846,7 +852,13 @@ final class ReadLimit: Sendable {
 
   var itsLogIsStillThere: Bool { itsLog != nil && itsLog == FileIdentity(at: pathOfItsLog) }
 
-  /// Asks the system alone, and takes no lock. The database's file first.
+  /// As `itsLog`. SQLite deletes the file as the last connection of all closes, and so none that this one has open.
+  private(set) var itsSharedMemory: FileIdentity?
+
+  /// What of the files beside the database's own is not one for all connections of an open.
+  enum LostBeside { case log, sharedMemory }
+
+  /// Asks the system alone, and takes no lock. The database's file first, then its log.
   func lostFiles() throws(SQLiteError) -> [SQLiteLostFile] {
     var lost: [SQLiteLostFile] = []
     let its = itsFile
@@ -858,17 +870,20 @@ final class ReadLimit: Sendable {
     } else if try sizeOfItsFile() == 0 {
       lost.append(SQLiteLostFile(path: Self.said(its.path), loss: .emptied))
     }
-    let log = FileIdentity(at: pathOfItsLog)
-    if log == nil || log != itsLog {
-      lost.append(
-        SQLiteLostFile(path: Self.said(pathOfItsLog), loss: log == nil ? .missing : .replaced))
+    for (path, opened) in [(pathOfItsLog, itsLog), (pathOfItsSharedMemory, itsSharedMemory)] {
+      let found = FileIdentity(at: path)
+      if found == nil || found != opened {
+        lost.append(
+          SQLiteLostFile(path: Self.said(path), loss: found == nil ? .missing : .replaced))
+      }
     }
     return lost
   }
 
-  /// For the writer of an open whose connections do not all have the file at `path`, or one log. The words say what was met,
-  /// by one more look at the path, and what is safe whatever that was; the steps are README's alone.
-  func refusalAsItsFileWasReplaced(_ path: String, haveOneLog: Bool) -> SQLiteError {
+  /// For the writer of an open whose connections do not all have the file at `path`, or have it and not all one `lost`. The
+  /// words say what was met, by one more look at the path, and what is safe whatever that was; the steps are README's alone.
+  func refusalAsItsFileWasReplaced(_ path: String, orWhatIsBeside lost: LostBeside?) -> SQLiteError
+  {
     let resolved = FileLayer.resolved(path)
     var found = stat()
     let isAFileThere = unsafe stat(path, &found) == 0
@@ -879,8 +894,10 @@ final class ReadLimit: Sendable {
         "the file was moved or deleted, and none is at the path"
       } else if resolved != its.path {
         "a link in the path was pointed to another file"
-      } else if its.isStillThere, !haveOneLog {
+      } else if its.isStillThere, lost == .log {
         "the log beside the file was deleted, or another was put in its place, \(whatBecameOfItsLog())"
+      } else if its.isStillThere, lost == .sharedMemory {
+        "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
       } else if its.isStillThere {
         "another file or none was at the path for a time, and the one from before is there again"
       } else {

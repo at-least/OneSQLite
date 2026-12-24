@@ -315,6 +315,31 @@ import Testing
   private static let logIsLost =
     "the log beside the file was deleted, or another was put in its place, "
 
+  /// The log is at its path still, with its rows, and no other program knows of an open that has the old `-shm` file.
+  @Test(arguments: [false, true])
+  func anOpenWhoseSharedMemoryIsLostBeforeItsReadersOpenItIsRefused(_ isReplaced: Bool) async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      VFSByFileName.once(in: folder) {
+        guard unsafe unlink(path + "-shm") == 0 else { return SQLITE_IOERR }
+        let isThere =
+          !isReplaced || FileManager.default.createFile(atPath: path + "-shm", contents: nil)
+        return isThere ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(
+        refusal(of: path)
+          == words(
+            "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
+          ))
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log, "the log is as it was")
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
   /// SQLite answers SQLITE_OK to that copy. The words would send a person to end the program that has the row alone.
   @Test func anOpenWhoseLogWasDeletedSaysThatAReadElsewhereHeldItsLastWritesBack() async throws {
     try await withScratch { folder in

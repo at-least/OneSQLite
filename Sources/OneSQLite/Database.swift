@@ -68,13 +68,13 @@ public final class SQLiteDatabase: Sendable {
       let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
       let haveOneFile = files.allSatisfy { $0.isStillThere && $0.path == files[0].path }
       // no reader reads before that: beside another file SQLite could write a journal into it, or its log
-      let haveOneLog =
+      let lost =
         haveOneFile
-        ? try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path) : true
-      if !haveOneFile || !haveOneLog {
+        ? try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path) : nil
+      if !haveOneFile || lost != nil {
         guard
           let refusal = writerConnection.look({
-            $0.refusalAsItsFileWasReplaced(path, haveOneLog: haveOneLog)
+            $0.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost)
           })
         else {
           fatalError(
@@ -106,10 +106,10 @@ public final class SQLiteDatabase: Sendable {
     (writer, readers) = (lanes[0], lanes[1])
   }
 
-  /// Has each reader read once. False where the log at the path is another than the writer's, or none is there.
+  /// Has each reader read once. Nil where all have the writer's log and its `-shm` file.
   private static func openTheLog(
     of readers: [Handover<Connection>], beside writer: Handover<Connection>, path: String
-  ) throws(SQLiteError) -> Bool {
+  ) throws(SQLiteError) -> Connection.LostBeside? {
     for reader in readers {
       let refused = reader.look { reader -> SQLiteError? in
         do throws(SQLiteError) { try reader.openLog() } catch {
@@ -120,11 +120,13 @@ public final class SQLiteDatabase: Sendable {
       guard let refusal = refused ?? nil else { continue }
       // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows that
       // its close would lose, and the refusal for a log that was lost saves them
-      if writer.look({ $0.itsLogIsStillThere }) == false { return false }
+      if writer.look({ $0.itsLogIsStillThere }) == false { return .log }
       throw refusal
     }
     let logs = ([writer] + readers).compactMap { $0.look { $0.itsLog } }
-    return logs.allSatisfy { $0 == logs[0] }
+    guard logs.allSatisfy({ $0 == logs[0] }) else { return .log }
+    let sharedMemories = ([writer] + readers).compactMap { $0.look { $0.itsSharedMemory } }
+    return sharedMemories.allSatisfy { $0 == sharedMemories[0] } ? nil : .sharedMemory
   }
 
   var readerCount: Int { readers.threadCount }
@@ -240,8 +242,8 @@ public final class SQLiteDatabase: Sendable {
   /// - the file was emptied, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log
   ///   into it, so that it has its length again;
   /// - the open met the log or the `-shm` file of another database beside the file;
-  /// - the log or the `-shm` file was deleted while the database was open here, and another program has opened the path since:
-  ///   what it wrote may be missing, and each of the two may have written over the other's.
+  /// - the log or the `-shm` file was deleted while the database was open here, which `lostFiles()` tells, and another program
+  ///   has opened the path since: what it wrote may be missing, and each of the two may have written over the other's.
   ///
   /// Cancelled before a reader is free for it, it throws `CancellationError` and makes nothing. After that it runs to its end,
   /// and its caller waits for that: the copy is then there.
@@ -249,8 +251,11 @@ public final class SQLiteDatabase: Sendable {
     try await readers.perform { connection in try connection.writeCopy(to: path) }
   }
 
-  /// Whether the files at the path are still those that are open here: each of the database's file and its log (`-wal`) that
-  /// is not, the file first, and none where all is well.
+  /// Whether the files at the path are still those that are open here: each of the database's file, its log (`-wal`) and its
+  /// `-shm` file that is not, in this order, and none where all is well.
+  ///
+  /// The `-shm` file holds no row, and is named as two programs with a different one each do not know of each other: a program
+  /// that opens the path after it was deleted makes another, and each of the two can write over the other's commits.
   ///
   /// It is for a program that watches its own database, as another program can delete, move, replace or empty the files at any
   /// time, and this one's reads and writes go on without an error; of an emptied file they can fail with `isCorrupt`. A
@@ -261,16 +266,15 @@ public final class SQLiteDatabase: Sendable {
   /// It asks the system about the files, reads no row and waits for no write and no lock, so it can be called each second. It
   /// waits where all four readers have a read under way. Nothing is looked at by itself, between two calls or before the first.
   ///
-  /// The files are told by their numbers, so one that was moved and put back is not lost. The log cannot be missing by a close
-  /// of another program, which leaves it while this one has the database open. These are not told:
+  /// The files are told by their numbers, so one that was moved and put back is not lost. The log and the
+  /// `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
+  /// are not told:
   /// - a file, or a log, that was written over in its place, as by `cp`, or that was cut and has bytes left;
   /// - a file that was emptied, where a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log into it
   ///   since: it has bytes again, and pages may be missing;
   /// - a log that was cut to no bytes by something else than SQLite, as `emptyWriteAheadLog()` leaves one so too;
-  /// - a log that was put in the other's place in the moment between SQLite's open of it and the look at its number, both
-  ///   while the database was opened: it is taken for its own. The database's file has no such moment;
-  /// - the `-shm` file, which holds no row. Where it was deleted while the database is open, a program that opens the path
-  ///   makes another and does not know of this one, and each of the two can write over the other's commits;
+  /// - a log or a `-shm` file that was put in the other's place in the moment between SQLite's open of it and the look at its
+  ///   number, both while the database was opened: it is taken for its own. The database's file has no such moment;
   /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves;
   /// - a file with the same number on another volume that was mounted there.
   ///

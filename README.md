@@ -131,8 +131,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   open already, so a program can save its database with it when the file at the path was deleted, moved, replaced or emptied.
   It never writes over anything: a path where something is, an empty file too, is refused. It returns once the copy is synced,
   and until then the file at the path is no copy to use. Only its owner may read the file.
-- `db.lostFiles()` says which of the database's file and its log the path no longer leads to, and how each was lost: nothing
-  is at its path any more, another file is there, or it was emptied. It is empty where all is well. Reads and writes go on
+- `db.lostFiles()` says which of the database's file, its log and its `-shm` file the path no longer leads to, and how each was
+  lost: nothing is at its path any more, another file is there, or it was emptied. It is empty where all is well. Reads and writes go on
   without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It reads no
   row and waits for no write, and looks only when it is called.
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
@@ -317,7 +317,9 @@ of some only the end, until it is told not to, as said above.
 
 Another program, a script or a person can delete, move, replace or empty the files of a database while a program has it open.
 That program's reads and writes go on without an error, but for some of an emptied file. Who opens the path then does not get this database, and what is
-written can be gone with the end of the last program that has the lost file or log open. So a program that runs for long asks
+written can be gone with the end of the last program that has the lost file or log open. The `-shm` file counts as well: it
+holds no rows, but by it alone the programs that have the database open know of each other. Where it is lost, one that opens
+the path makes another, and the two write over each other's rows in the one log. So a program that runs for long asks
 `db.lostFiles()`, each second for one, and saves its rows while it still has them:
 
 ```swift
@@ -566,8 +568,8 @@ section, take it as it stands there, with what is said here for it.
 
 ## A file that was replaced during the open
 
-An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, or its log,
-was not the same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first
+An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, its log or
+its `-shm` file was not the same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first
 what put, moved or deleted the file, or changed the link, and see that it does not do so again. Then look with `ls -l 'F'`
 what is there now:
 
