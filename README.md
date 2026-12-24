@@ -1116,8 +1116,13 @@ row after the last one that you have can be missing.
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
-   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. Then go on
-   as is said above these steps.
+   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
+   ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut. Where the
+   open of step 1 gives rows, this names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the
+   whole text in `hex`: `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On
+   a damaged table it ends with an error at the first damaged page: ask for a range of keys at a time then, by
+   `AND "id" BETWEEN 1 AND 1000`, and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that
+   hex. Then go on as is said above these steps.
 
 ## Write copied rows into a backup
 

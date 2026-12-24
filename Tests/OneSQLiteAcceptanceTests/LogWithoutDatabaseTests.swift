@@ -714,6 +714,36 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  @Test func aTextWithAByteOfZeroIsCutByRecoverAndTheStatementOfREADMENamesItWhole() async throws {
+    let recover = try commandOfREADME(Self.takeTheRowsOut)
+    let write = try commandOfREADME(Self.writeTheRows)
+    let name = try commandOfREADME(
+      "SELECT \"id\", hex(\"x\") FROM \"t\" WHERE typeof(\"x\") = 'text' AND instr(CAST(\"x\" AS BLOB), x'00');"
+    )
+    let whole = try commandOfREADME("CAST(x'0A6C007A' AS TEXT)")
+    try await withScratch { folder in
+      try FileManager.default.createDirectory(
+        at: folder.appending(path: "copy"), withIntermediateDirectories: false)
+      func ask(_ database: String, _ statements: String) async throws -> String {
+        try Data(statements.utf8).write(to: folder.appending(path: "ask.sql"))
+        return try await shell("sqlite3 \(database) < ask.sql", in: folder)
+      }
+      let made = try await ask(
+        "copy/app.db",
+        "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY, \"x\" ANY) STRICT; INSERT INTO \"t\" VALUES (1, \(whole)), (2, 'a'), (3, x'00');"
+      )
+      #expect(made == "")
+      #expect(try await ask("copy/app.db", name) == "1|0A6C007A\n")
+      _ = try await shell(recover, in: folder)
+      _ = try await shell(write, in: folder)
+      let hex = "SELECT hex(\"x\") FROM \"t\" WHERE \"id\" = 1;"
+      #expect(try await ask("rows.db", hex) == "0A6C\n")
+      #expect(
+        try await ask("rows.db", "UPDATE \"t\" SET \"x\" = \(whole) WHERE \"id\" = 1; \(hex)")
+          == "0A6C007A\n")
+    }
+  }
+
   private static let takeTheRowsOut = "sqlite3 copy/app.db .recover > rows.sql"
   private static let writeTheRows = "sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" rows.db < rows.sql"
   private static let nameWhatIsLeftOut =
