@@ -980,15 +980,17 @@ final class ReadLimit: Sendable {
     return unsafe stat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_size > 0
   }
 
-  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
-  /// permissions SQLite gives a file it makes.
+  /// Those SQLite gives a file it makes, of which the process's umask takes away.
+  static let permissionsOfANewFile: mode_t = 0o644
+
+  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there.
   ///
   /// The close can cost another connection of this process its locks, where it opened the new file in the microseconds since
   /// the open here: a process gives up every lock it holds on a file as it closes any descriptor of it
   /// (https://sqlite.org/howtocorrupt.html, 2.2), and another process may then write beside that connection. SQLite's own
   /// layer would keep them, but gives no reason of the system's where it cannot make the file.
   private static func makeFile(at path: String, busyTimeout: Duration) throws(SQLiteError) {
-    let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
+    let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, permissionsOfANewFile)
     let reason = errno
     guard made >= 0 else {
       if reason == EEXIST { throw .fileExists(path: path) }

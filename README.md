@@ -11,7 +11,9 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 
 ```swift
 .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.21.1")   // .product(name: "OneSQLite", package: "one-sqlite")
+```
 
+```swift
 import OneSQLite
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db", file: .mustExist)
@@ -304,6 +306,7 @@ the test target alone:
 
 ```swift
 import OneSQLiteTesting
+import Testing
 
 // a file as another SQLite leaves it, the text of the deleted note in its free space
 try executeWithoutSecureDelete("DELETE FROM \"notes\" WHERE \"id\" = \(id)", onDatabaseAt: path)
@@ -1089,7 +1092,7 @@ row after the last one that you have can be missing.
 2. **Take the rows out by `.recover`**, in another new copy, as the open of step 1 can have deleted the log in the first. It
    reads the log beside the file too, and does not say so:
 
-   ```
+   ```sh
    sqlite3 copy/app.db .recover > rows.sql
    sqlite3 -cmd "PRAGMA foreign_keys = OFF" rows.db < rows.sql
    sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd "PRAGMA foreign_keys = OFF" check.db
@@ -1104,7 +1107,7 @@ row after the last one that you have can be missing.
      Beside an empty file, or none, `sqlite3` takes the path for a new database, and deletes the log. The last line but one
      has the path of the log that you keep:
 
-     ```
+     ```sh
      sqlite3 copy/app.db "PRAGMA page_size = 4096; PRAGMA user_version = 0"
      dd if=/dev/zero of=copy/app.db bs=1 count=1 seek=1073741823 conv=notrunc
      dd if=/dev/zero of=copy/app.db bs=1 count=4 seek=92 conv=notrunc
@@ -1139,7 +1142,7 @@ row after the last one that you have can be missing.
      For `UTF-16le` give this line in a new copy, after the zeros where you write them, or after the third line of those that
      make a file out of a log, and then the commands that follow:
 
-     ```
+     ```sh
      printf '\002' | dd of=copy/app.db bs=1 seek=59 conv=notrunc
      ```
 
@@ -1329,7 +1332,7 @@ system's `sqlite3` may show another plan than the program gets, and a plan seen 
 again here. The package carries SQLite's own command-line program, built from the same files with the same options, and one
 more, by which it has the `.recover` of "Read the rows out of a damaged file" above (some systems' `sqlite3` has none):
 
-```
+```sh
 swift run -c release --package-path .build/checkouts/one-sqlite sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
 ```
 

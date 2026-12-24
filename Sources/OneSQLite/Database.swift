@@ -43,8 +43,11 @@ public final class SQLiteDatabase: Sendable {
   public convenience init(
     path: String, file: SQLiteFile, busyTimeout: Duration = SQLiteDatabase.busyTimeoutLeftOut
   ) throws(SQLiteError) {
-    try self.init(path: path, file: file, readers: 4, busyTimeout: busyTimeout)
+    try self.init(
+      path: path, file: file, readers: Self.readersOfEachOpen, busyTimeout: busyTimeout)
   }
+
+  static let readersOfEachOpen = 4
 
   /// The wait of an open that names none, and of the package's own connections.
   @usableFromInline static let busyTimeoutLeftOut: Duration = .seconds(10)

@@ -40,38 +40,53 @@ private final class Anchor {}
   private let compilersPatience = DispatchTimeInterval.seconds(180)
 
   func compile(_ body: String, in folder: URL) async throws -> Compiled {
+    try await compile(
+      files: [
+        "plant.swift": """
+        import OneSQLite
+        import OneSQLiteTesting
+
+        func plant(_ db: SQLiteDatabase) async throws {
+        \(body)
+        }
+        """
+      ], in: folder)
+  }
+
+  /// The files as one module, by their names: the statements of a `main.swift` stand in no function.
+  func compile(files: [String: String], flags: [String] = [], in folder: URL) async throws
+    -> Compiled
+  {
     try await onAThreadOfItsOwn {
       guard compilers.wait(timeout: .now() + compilersPatience) == .success else {
         throw NeverHappened("the end of another swiftc, to start one", waited: compilersPatience)
       }
       defer { compilers.signal() }
-      return try compiled(body, in: folder)
+      return try compiled(files, flags: flags, in: folder)
     }
   }
 
   /// Holds its thread until the compiler has ended.
-  private func compiled(_ body: String, in folder: URL) throws -> Compiled {
-    let source = """
-      import OneSQLite
-      import OneSQLiteTesting
-
-      func plant(_ db: SQLiteDatabase) async throws {
-      \(body)
-      }
-      """
-    let file = folder.appending(path: "plant-\(UUID().uuidString).swift")
-    try Data(source.utf8).write(to: file)
+  private func compiled(_ files: [String: String], flags: [String], in folder: URL) throws
+    -> Compiled
+  {
+    let module = folder.appending(path: "module-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: module, withIntermediateDirectories: false)
+    let paths = try files.sorted { $0.key < $1.key }.map { name, source in
+      let file = module.appending(path: name)
+      try Data(source.utf8).write(to: file)
+      return file.path
+    }
     let swiftc = try Child(
       "/usr/bin/env",
       arguments: [
-        "swiftc", "-emit-sil", "-o", "/dev/null", "-swift-version", "6", "-I",
+        "swiftc", "-emit-sil", "-wmo", "-o", "/dev/null", "-swift-version", "6", "-I",
         try productsFolder().path,
         "-Xcc",
         "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSQLite/include/module.modulemap").path)",
-        file.path,
-      ], joiningErrors: true)
+      ] + flags + paths, joiningErrors: true)
     let ended = try swiftc.toItsEnd(
-      within: compilersPatience, awaiting: "the end of swiftc on the source\n\(source)\n")
+      within: compilersPatience, awaiting: "the end of swiftc on the sources\n\(files)\n")
     return Compiled(exit: ended.status, diagnostics: ended.printed)
   }
 
