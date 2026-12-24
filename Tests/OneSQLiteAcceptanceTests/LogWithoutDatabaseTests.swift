@@ -1094,17 +1094,22 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
-  /// is in the log alone. The close copies the log into the emptied file and deletes the log, but not where the database is
-  /// more than 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.
+  /// is in the log alone, and those of "Write copied rows into a backup" with that copy and the rows that the program gave. The
+  /// close copies the log into the emptied file and deletes the log, but not where the database is more than 64 KiB larger than
+  /// the two: SQLite then takes the log for damaged and leaves both.
   @Test(arguments: [false, true])
   func aFileEmptiedWhileAProgramHasItOpenLosesNoRowWhereTheStepsAreFollowed(
     _ closeLeavesTheLog: Bool
   ) async throws {
+    let ofOtherValues = try commandOfREADME(
+      "SELECT * FROM \"read\".\"t\" EXCEPT SELECT * FROM \"main\".\"t\"")
+    let lackedByTheResult = try commandOfREADME(
+      "SELECT * FROM \"old\".\"t\" EXCEPT SELECT * FROM \"main\".\"t\"")
     try await withScratch { folder in
       let path = try newPath(folder)
       let making = try SQLiteDatabase(path: path, file: .mustBeNew)
       try await making.write { tx in
-        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER PRIMARY KEY) STRICT")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         try tx.execute("CREATE TABLE \"b\" (\"bytes\" BLOB NOT NULL) STRICT")
         if closeLeavesTheLog {
@@ -1139,14 +1144,30 @@ private let refusedForTheLog = everyKind.flatMap { file in
           toPath: moved.appending(path: name).path)
       }
 
-      try copy.write(to: URL(filePath: path))
+      let work = folder.appending(path: "work")
+      try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+      for name in ["backup.db", "result.db"] { try copy.write(to: work.appending(path: name)) }
+      let values = copiedOut.map { "(\($0))" }.joined(separator: ", ")
+      let made = try await shell(
+        "sqlite3 read.db 'CREATE TABLE \"t\" (\"x\" INTEGER PRIMARY KEY) STRICT; INSERT INTO \"t\" (\"x\") VALUES \(values)'",
+        in: work)
+      #expect(made == "")
+      let written = try await shell(
+        """
+        sqlite3 result.db 'ATTACH "read.db" AS "read"; ATTACH "backup.db" AS "old";
+        INSERT INTO "main"."t" SELECT * FROM "read"."t" WHERE "x" NOT IN (SELECT "x" FROM "main"."t");
+        \(ofOtherValues); \(lackedByTheResult);
+        PRAGMA integrity_check; PRAGMA journal_mode = DELETE'
+        """, in: work)
+      #expect(written == "ok\ndelete\n")
+      try FileManager.default.copyItem(atPath: work.appending(path: "result.db").path, toPath: path)
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       let integrity: [String] = try await db.write { tx in
         try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
       }
       #expect(integrity == ["ok"])
       await db.close()
-      #expect(try await rows(ofDatabaseAt: path) == [1])
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2])
     }
   }
 
