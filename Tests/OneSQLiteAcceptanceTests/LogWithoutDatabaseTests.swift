@@ -373,6 +373,54 @@ private let refusedForTheLog = everyKind.flatMap { file in
     )
   }
 
+  /// By the very statement of README, under "Have a running program give its rows", and through the `sqlite3` program both
+  /// ways. That program takes a carriage return before a line's end away as it reads, and prints a control character as two
+  /// others.
+  @Test(arguments: [
+    "'it''s | a \"name\"; -- \\'", "'two' || char(10) || 'lines'",
+    "'two' || char(13, 10) || 'lines'",
+    "'an end' || char(13)", "char(13, 10, 13, 10)", "'before' || char(0) || 'after'",
+    "char(9, 27) || '[0m' || char(1, 127)", "'é, e' || char(769, 65279) || ' and 𝄞'", "''", "NULL",
+    "-7",
+    "0.1", "x'000D0A00'", "x''",
+  ])
+  func theStatementOfREADMEWritesARowAgainAsItWas(_ value: String) async throws {
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    let statement = try #require(
+      readme.firstMatch(of: /SELECT 'INSERT OR REPLACE INTO "t"[^`]*? WHERE "id" = 1000;/),
+      "README has no statement that reads the row 1000 of \"t\" as one that writes it again: correct it, or what this test looks for"
+    ).output
+    try await withScratch { folder in
+      let sqlite3 = try productsFolder().appending(path: "sqlite3").path
+      func answer(of name: String, _ lines: String) async throws -> String {
+        let child = try Child(
+          sqlite3, arguments: [folder.appending(path: name).path, lines], joiningErrors: true)
+        return try await onAThreadOfItsOwn {
+          try child.toItsEnd(within: patience, awaiting: "the end of sqlite3")
+        }.printed
+      }
+      let table = "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY, \"name\")"
+      let made = try await answer(
+        of: "program.db", "\(table); INSERT INTO \"t\" VALUES (999, 'another'), (1000, \(value))")
+      try #require(made == "")
+      let copied = try await answer(of: "program.db", String(statement))
+      #expect(copied.utf8.count { $0 == UInt8(ascii: "\n") } == 1, "the answer is one line")
+
+      let answers = folder.appending(path: "rows.sql")
+      try Data(copied.utf8).write(to: answers)
+      let other = try await answer(
+        of: "backup.db", "\(table); INSERT INTO \"t\" VALUES (1000, 'an older one')")
+      try #require(other == "")
+      let read = try await answer(of: "backup.db", ".read '\(answers.path)'")
+      #expect(read == "")
+      let rows = "SELECT \"id\", typeof(\"name\"), hex(\"name\") FROM \"t\" WHERE \"id\" = 1000"
+      let (got, want) = try await (
+        answer(of: "backup.db", rows), answer(of: "program.db", rows)
+      )
+      #expect(got == want, "of \(value), written again by \(copied)")
+    }
+  }
+
   /// In lower case, with a hyphen for each space, and without what is no letter, digit, hyphen or underscore.
   private func linkOnGitHub(ofHeading heading: Substring) -> String {
     heading.lowercased().replacing(" ", with: "-").filter {
@@ -822,7 +870,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       return try Data(contentsOf: URL(filePath: "/proc/self/fd/" + open))
     }
 
-    /// README says how, under "A log without its database", for a program that cannot copy its rows out: from another
+    /// README says how, under "Take a deleted file out of a program on Linux": from another
     /// process, which stops the program first and kills it after. This one writes nothing in between.
     @Test func aDeletedFileTakenFromTheProgramThatHasItOpenIsTheVeryFile() async throws {
       try await withScratch { folder in
