@@ -557,27 +557,29 @@ extension SQLiteFailure {
     // SQLITE_CORRUPT_VTAB: an index out of step with its table or with its own tables gives it, and so does one whose file is
     // damaged, into which a rebuild would write over other tables' pages. The check asks each FTS5 index too, by the words here
     case SQLITE_CORRUPT where extendedCode == SQLITE_CORRUPT | 1 << 8:
-      "a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Take out what can be read with .recover of the sqlite3 program, and make the index again in the new file, or restore a copy, which lacks each write since"
-    case SQLITE_CORRUPT:
-      "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
-    case SQLITE_NOTADB:
-      "something wrote over the file since it was opened: restore it from a copy"
+      "a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, or fails, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Then, if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, take out what can be read with .recover of the sqlite3 program, and make the index again in the new file, or restore a copy, which lacks each write since"
+    // the last alone with the code SQLITE_IOERR_SHORT_READ: of a log that was cut
+    case SQLITE_CORRUPT, SQLITE_NOTADB,
+      SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8) && step != .vacuumCheckpoint:
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
     case SQLITE_PROTOCOL:
       "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
-      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
+      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
     default: nil
     }
   }
 
   fileprivate var adviceOnOpening: String {
-    if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_CORRUPT, SQLITE_PROTOCOL].contains(code),
+    if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_PROTOCOL].contains(code),
       let way = wayOutsideTheStatement
     {
       return way
     }
     return switch code {
+    case SQLITE_CORRUPT:
+      "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_IOERR:
       "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
     default:

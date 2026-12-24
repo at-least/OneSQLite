@@ -16,16 +16,19 @@ import Testing
     (8, "make the file and its folder writable for this process"),
     (
       11,
-      "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     ),
-    (26, "something wrote over the file since it was opened: restore it from a copy"),
+    (
+      26,
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+    ),
     (
       15,
       "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     ),
     (
       10,
-      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
+      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
     ),
   ])
   func aFailureOfTheFileOrTheMemoryIsToldWhatToDoThere(_ code: Int32, _ way: String) {
@@ -34,6 +37,17 @@ import Testing
       busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description == "SQLite failed (\(code)): M, for `S`; \(way)")
+  }
+
+  /// SQLITE_IOERR_SHORT_READ: a log that was cut under the program gives it, and not a disk that fails.
+  @Test func aReadOfALogThatWasCutIsToldWhatADamagedFileIs() {
+    let failure = SQLiteFailure(
+      code: 10, extendedCode: 522, message: "M", sql: "S", step: .statement,
+      busyTimeout: .seconds(10))
+    #expect(
+      SQLiteError.failed(failure).description
+        == "SQLite failed (522): M, for `S`; if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+    )
   }
 
   @Test(arguments: [
@@ -107,7 +121,7 @@ import Testing
       busyTimeout: .seconds(10))
     #expect(
       SQLiteError.failed(failure).description
-        == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
+        == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
     )
   }
 
@@ -116,7 +130,7 @@ import Testing
       code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (11): M; the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     )
   }
 
