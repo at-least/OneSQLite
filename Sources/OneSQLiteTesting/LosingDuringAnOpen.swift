@@ -11,21 +11,21 @@ public enum SQLiteFileBeside: Hashable, Sendable {
   case sharedMemory
 }
 
-/// For a test: runs `body`, and deletes the log or the `-shm` file of the database at `path` in the middle of the first
+/// For a test: runs `body`, and deletes the log or the `-shm` file of the database at `path` in the middle of a
 /// `SQLiteDatabase` that `body` opens there, as another program can at that moment. That open is then refused with
 /// `SQLiteError.cannotOpen`, always, and for the log its failure has a `lostLog`: so a test sees what a program makes of it.
 ///
 ///     let shown = try await losing(.log, duringTheOpenOf: path) { await program.start() }
 ///
-/// The file is deleted once the open's writer has it open and before its first reader opens the database. A second open in
-/// `body` loses nothing. The first thing that `body` opens at `path` is that `SQLiteDatabase`, and no other connection has the
-/// database open, in this process or in another, as it would lose the file too.
+/// The file is deleted once the open's writer has it open and before its first reader opens the database, in the first
+/// open that comes so far: one refused before, as where no file or no database is at `path`, loses nothing, and neither does any
+/// after it. No other connection has the database open meanwhile, in this process or in another, as it would lose the file too.
 ///
 /// Returns or throws what `body` does. Where `body` opened no database at `path` it throws `SQLiteTestingError`, as it does where
 /// another call of this for the same path is under way.
 ///
 /// From its first call on, SQLite opens each file of this process through a layer of OneSQLiteTesting's, which hands every
-/// other call on as it is.
+/// call on as it is.
 nonisolated(nonsending) public func losing<T>(
   _ lost: SQLiteFileBeside, duringTheOpenOf path: String,
   _ body: nonisolated(nonsending) () async throws -> T
@@ -45,8 +45,8 @@ nonisolated(nonsending) public func losing<T>(
     )
   }
   let isFirst = plans.withLock { plans in
-    guard plans[file] == nil else { return false }
-    plans[file] = Plan(lost: lost)
+    guard plans.byPath[file] == nil else { return false }
+    plans.byPath[file] = Plan(lost: lost)
     return true
   }
   guard isFirst else {
@@ -57,13 +57,13 @@ nonisolated(nonsending) public func losing<T>(
   }
   let result: Result<T, any Error>
   do { result = .success(try await body()) } catch { result = .failure(error) }
-  let outcome = plans.withLock { $0.removeValue(forKey: file)?.outcome }
+  let outcome = plans.withLock { $0.byPath.removeValue(forKey: file)?.outcome }
   switch outcome {
   case .deleted: return try result.get()
   case .refused(let reason):
     throw SQLiteTestingError(
       description:
-        "losing(_:duringTheOpenOf:) could not delete the file beside `\(path)`: \(unsafe String(cString: strerror(reason))): the database must be opened by a SQLiteDatabase first, and this process be allowed to delete in its folder"
+        "losing(_:duringTheOpenOf:) could not delete the file beside `\(path)`: \(unsafe String(cString: strerror(reason))): let this process delete in that folder, and nothing else delete the file while the body runs"
     )
   case nil:
     let end =
@@ -86,26 +86,70 @@ private struct Plan {
   }
 
   let lost: SQLiteFileBeside
-  /// The writer of an open is the first to open the database's file, and its readers come after it.
-  var isOpenedOnce = false
+  /// The database's files that SQLite has open since, by the address of each. The writer of an open has its file open still,
+  /// and the log, as its first reader comes; one that is refused closes it, so that the next writer finds none here.
+  var openFiles: Set<UInt> = []
   var outcome: Outcome?
 }
 
-/// By the path of the database's file as SQLite opens it, and the 0 that ends it.
-// one-owner: synchronous-caller: SQLite calls xOpen of its VFS from the thread that opens a database, gives it no context of the caller's, and waits for its answer
-private let plans = Mutex<[[CChar]: Plan]>([:])
-
-private func actBeforeAnOpen(ofTheDatabaseAt file: [CChar]) {
-  plans.withLock { plans in
-    guard var plan = plans[file], plan.outcome == nil else { return }
-    if plan.isOpenedOnce {
-      let end = plan.lost == .log ? "-wal" : "-shm"
-      let code = unsafe unlink(file.dropLast() + Array(end.utf8CString))
-      plan.outcome = code == 0 ? .deleted : .refused(errno)
-    }
-    plan.isOpenedOnce = true
-    plans[file] = plan
+private struct Plans {
+  /// Of a database's file opened under a plan: it can be closed when the plan is long gone.
+  @safe struct OpenFile: Sendable {
+    let path: [CChar]
+    nonisolated(unsafe) let methods: UnsafePointer<sqlite3_io_methods>
   }
+
+  /// By the path of the database's file as SQLite opens it, and the 0 that ends it.
+  var byPath: [[CChar]: Plan] = [:]
+  var openFiles: [UInt: OpenFile] = [:]
+}
+
+// one-owner: synchronous-caller: SQLite calls xOpen of its VFS from the thread that opens a database, gives it no context of the caller's, and waits for its answer
+private let plans = Mutex(Plans())
+
+private func actBeforeAnOpen(ofTheDatabaseAt path: [CChar]) {
+  plans.withLock { plans in
+    guard let plan = plans.byPath[path], plan.outcome == nil, !plan.openFiles.isEmpty else {
+      return
+    }
+    let end = plan.lost == .log ? "-wal" : "-shm"
+    let code = unsafe unlink(path.dropLast() + Array(end.utf8CString))
+    plans.byPath[path]?.outcome = code == 0 ? .deleted : .refused(errno)
+  }
+}
+
+/// Has `file`, just opened, tell of its close, where a plan is for its path.
+private func noteTheOpen(
+  of file: UnsafeMutablePointer<sqlite3_file>, ofTheDatabaseAt path: [CChar]
+) {
+  guard let methods = unsafe file.pointee.pMethods else { return }
+  let address = UInt(bitPattern: file)
+  let isPlanned = plans.withLock { plans in
+    guard plans.byPath[path]?.openFiles.insert(address) != nil else { return false }
+    plans.openFiles[address] = unsafe Plans.OpenFile(path: path, methods: methods)
+    return true
+  }
+  guard isPlanned else { return }
+  let telling = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe telling.initialize(to: methods.pointee)
+  unsafe telling.pointee.xClose = { file in
+    let address = UInt(bitPattern: file)
+    let closed = plans.withLock { plans in
+      let closed = plans.openFiles.removeValue(forKey: address)
+      if let closed { plans.byPath[closed.path]?.openFiles.remove(address) }
+      return closed
+    }
+    guard let file = unsafe file, let closed else {
+      fatalError(
+        "a fault of OneSQLiteTesting: SQLite closed a file by the methods of losing(_:duringTheOpenOf:) that it had not noted; look at noteTheOpen(of:ofTheDatabaseAt:), which gives a file these methods and notes it"
+      )
+    }
+    let telling = unsafe file.pointee.pMethods
+    unsafe file.pointee.pMethods = unsafe closed.methods
+    unsafe telling?.deallocate()
+    return unsafe closed.methods.pointee.xClose(file)
+  }
+  unsafe file.pointee.pMethods = unsafe UnsafePointer(telling)
 }
 
 private let layersName = "onesqlite-testing-losing"
@@ -126,11 +170,16 @@ private let isInstalledByFirstRead: Bool = {
     guard let standard = unsafe layerBefore, let open = unsafe standard.pointee.xOpen else {
       return SQLITE_CANTOPEN
     }
-    if flags & SQLITE_OPEN_MAIN_DB != 0, let name = unsafe name {
-      unsafe actBeforeAnOpen(
-        ofTheDatabaseAt: Array(UnsafeBufferPointer(start: name, count: strlen(name) + 1)))
+    guard flags & SQLITE_OPEN_MAIN_DB != 0, let name = unsafe name else {
+      return unsafe open(standard, name, file, flags, flagsOpened)
     }
-    return unsafe open(standard, name, file, flags, flagsOpened)
+    let path = unsafe Array(UnsafeBufferPointer(start: name, count: strlen(name) + 1))
+    actBeforeAnOpen(ofTheDatabaseAt: path)
+    let code = unsafe open(standard, name, file, flags, flagsOpened)
+    if code == SQLITE_OK, let file = unsafe file {
+      unsafe noteTheOpen(of: file, ofTheDatabaseAt: path)
+    }
+    return code
   }
   return unsafe sqlite3_vfs_register(layer, 1) == SQLITE_OK
 }()
