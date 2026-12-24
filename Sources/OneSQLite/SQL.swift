@@ -119,8 +119,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return whole
   }
 
-  /// The first value that is a list in parentheses right after an operator that `takesOneValueNext` knows, as the `=` of a SET. SQLite takes the
-  /// `SELECT` that a list is written as for one value there, that of its first row.
+  /// The first value that is a list in parentheses right after an operator that `takesOneValueNext` knows, as the `=` of a
+  /// SET. SQLite takes the `SELECT` that a list is written as for one value there, that of its first row.
   static func numberOfAListTakenForOneValue<Tokens: RandomAccessCollection<Token>>(
     in tokens: Tokens
   ) -> Int? where Tokens.Index == Int {
