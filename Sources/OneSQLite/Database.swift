@@ -63,6 +63,14 @@ public final class SQLiteDatabase: Sendable {
         readerConnections.append(
           Handover(try Connection(reading: path, busyTimeout: self.busyTimeout)))
       }
+      // each opened the file by the path, one after the other. Asked of all once the last has: a file put there meanwhile, and
+      // one that was there for a time only, is then another than some connection's
+      let paths = (readerConnections + [writerConnection]).map {
+        $0.look { $0.pathOfItsFileIfStillThere } ?? nil
+      }
+      guard paths.allSatisfy({ $0 != nil && $0 == paths[0] }) else {
+        throw Connection.refusedAsItsFileWasReplaced(path, busyTimeout: self.busyTimeout)
+      }
       do throws(ThreadRefused) {
         lanes.append(try Lane([writerConnection], name: "sqlite writer"))
         lanes.append(try Lane(readerConnections, name: "sqlite reader"))

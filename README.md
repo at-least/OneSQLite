@@ -58,7 +58,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
-  says.
+  says. An open during which another program puts another file at the path, or points a link in it elsewhere, throws
+  `.cannotOpen`: the writer and the readers open the file one after the other, and would have two. A log (`-wal`) or a journal
+  of the old file that is still beside the new one is moved to another folder before the next open, as SQLite would write
+  it into the new file. So a program that puts a database in another's place has every program close that one first.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's

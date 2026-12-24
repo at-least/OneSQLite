@@ -11,6 +11,11 @@ final class Handover<Value>: Sendable {
 
   init(_ value: sending Value) { held = Mutex(value) }
 
+  /// What `look` says of the value while it is still held; nil once it was taken.
+  func look<Seen: Sendable>(_ look: @Sendable (Value) -> Seen) -> Seen? {
+    held.withLock { value in value.map { look($0) } }
+  }
+
   func take() -> sending Value? {
     held.withLock { value in
       let taken = value

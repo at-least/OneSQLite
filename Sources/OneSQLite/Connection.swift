@@ -773,6 +773,30 @@ final class ReadLimit: Sendable {
     String(decoding: path.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
   }
 
+  /// The path of the file that SQLite opened, every link in the caller's followed, or nil where that file is there no more: it
+  /// was moved or deleted, or another put in its place. SQLite asks the system once, by the path, and compares the inode.
+  var pathOfItsFileIfStillThere: [CChar]? {
+    var hasMoved: Int32 = 0
+    let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &hasMoved)
+    guard code == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite did not say whether the file it has open is still at its path (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_HAS_MOVED"
+      )
+    }
+    guard hasMoved == 0 else { return nil }
+    let path: UnsafePointer<CChar> = unsafe sqlite3_db_filename(handle, "main")
+    return unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path)))
+  }
+
+  static func refusedAsItsFileWasReplaced(_ path: String, busyTimeout: Duration) -> SQLiteError {
+    let log = log(ofDatabaseAt: path)
+    return refusedToOpen(
+      path, log: log,
+      saying:
+        "while this open was under way another file was put at the path, or the file was moved or deleted, so that not all of its connections would have the file at the path: let the program that does so end, and before you open the path again look for a log (\(log ?? "-wal")) or a journal (-journal) beside it: one that the program did not put there with the new file is the old one's, and SQLite would write it into the new file, whose rows are lost by that: move it to another folder first",
+      busyTimeout: busyTimeout)
+  }
+
   /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.
   private static func log(ofDatabaseAt path: String) -> String? {
     FileLayer.resolved(path).map { said(log(beside: $0)) }

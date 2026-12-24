@@ -76,6 +76,15 @@ enum VFSByFileName {
   static let actedOnBeforeTheFirstLookAtTheFile = "acted-on-before-the-first-look-at-the-file.db"
   static let actedOnAfterTheFirstLookAtTheFile = "acted-on-after-the-first-look-at-the-file.db"
 
+  /// On a file opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right before SQLite
+  /// opens a file by this name there for the second time, which `SQLiteDatabase` does for its first reader.
+  static let actedOnBeforeItsSecondOpen = "acted-on-before-its-second-open.db"
+  private static let foldersOpenedOnce = Mutex<Set<String>>([])
+
+  private static func isSecondOpen(of path: String) -> Bool {
+    foldersOpenedOnce.withLock { !$0.insert(folderName(path)).inserted }
+  }
+
   fileprivate static func takeAct(for path: String) -> Act? {
     acts.withLock { $0.removeValue(forKey: folderName(path)) }
   }
@@ -160,6 +169,15 @@ enum VFSByFileName {
         // as where the process may open no more files: the package tells a missing file by this number
         errno = EMFILE
         return SQLITE_CANTOPEN
+      }
+      if path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpen),
+        VFSByFileName.isSecondOpen(of: path), let act = VFSByFileName.takeAct(for: path)
+      {
+        let answer = act()
+        guard answer == SQLITE_OK else {
+          unsafe file?.pointee.pMethods = nil
+          return answer
+        }
       }
       let isWithoutSharedMemory = path.hasSuffix(VFSByFileName.withoutSharedMemory)
       guard let vfs = unsafe isWithoutSharedMemory ? dotfile : posix,
