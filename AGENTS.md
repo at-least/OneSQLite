@@ -24,17 +24,18 @@
 - `SQLiteFailure.foreignKeys` promises the short list that the schema tells, and its documentation says that a key can be
   missing. A key found missing is an ordinary bug, mended with a case of ForeignKeyTests. It holds up no landing, and a
   review looks at the change before it, not for a further schema that lacks a key.
-- The steps after `SQLiteError.logWithoutDatabase`, after `SQLiteError.emptyFile` and after the `SQLiteError.cannotOpen` of a
-  file that was replaced during the open stand in README alone, under "A log without its database", "An empty file without a
-  log" and "A file that was replaced during the open", of which the later ones send their reader to an earlier one for each
-  step that they share, and in the sections below them that the three send to. The steps of the third infer nothing about
-  whose a log is, and end no program whose file, log or journal is not the one at the path before the owner of the data has
-  said that no row is missing or the program has given its rows: each way to infer it, and each earlier end, lost rows in
-  some order in which the programs, the files and the logs can come. The errors' words say what is safe at once and link
-  there, and no text beside them says a step again. The steps do not fit the one line of an error: they were put there in 130
-  words and in 600, and each time a reader who followed them to the letter lost rows. A change of a step is tried so before
-  it lands, by somebody who has the README's words alone and takes them bullet by bullet. So are the steps under "Watch the
-  files of an open database", for a program whose files are lost while it runs.
+- The steps after `SQLiteError.logWithoutDatabase`, after `SQLiteError.emptyFile` and `SQLiteError.noFile`, and after the
+  `SQLiteError.cannotOpen` of a file that is no database and of one that was replaced during the open stand in README alone,
+  under "A log without its database", "An empty file without a log", "A file that is no database" and "A file that was
+  replaced during the open", of which the later ones send their reader to an earlier one for each step that they share, and
+  in the sections below them that the four send to. The steps of the last infer nothing about whose a log is, and end no
+  program whose file, log or journal is not the one at the path before the owner of the data has said that no row is missing
+  or the program has given its rows: each way to infer it, and each earlier end, lost rows in some order in which the
+  programs, the files and the logs can come. The errors' words say what is safe at once and link there, and no text beside
+  them says a step again. The steps do not fit the one line of an error: they were put there in 130 words and in 600, and
+  each time a reader who followed them to the letter lost rows. A change of a step is tried so before it lands, by somebody
+  who has the README's words alone and takes them bullet by bullet. So are the steps under "Watch the files of an open
+  database", for a program whose files are lost while it runs.
 - Those steps say how to save what is gone once a program ends or a file is written over. To write saved rows into a backup
   can be done again as often as it fails, so README gives for it the facts that decide, a place to do it that is not the
   database's own, and the comparison that shows a mistake, and no recipe for each kind of table.
