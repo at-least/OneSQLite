@@ -195,6 +195,16 @@ private final class Anchor {}
         "SQL is a string literal at the call, each value written in it as \\(value)"
       ),
       (
+        "a String given to forEachRow",
+        "let sql = \"SELECT 1 AS x\" + String(1)\n_ = try await db.read { tx in try tx.forEachRow(sql) { _ in } }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "an await in the closure of forEachRow",
+        "_ = try await db.read { tx in try tx.forEachRow(\"SELECT 1 AS x\") { _ in await Task.yield() } }",
+        "to parameter expecting synchronous function type"
+      ),
+      (
         "a String given to value",
         "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in let n: Int64? = try tx.value(sql); return n }",
         "SQL is a string literal at the call, each value written in it as \\(value)"
@@ -269,6 +279,11 @@ private final class Anchor {}
           let ids: [Int64] = try await db.write { tx in
             let id = try tx.insert("INSERT INTO t (x) VALUES (1)")
             try tx.prepare("SELECT x FROM t WHERE x = \\(id)")
+            var sum: Int64 = 0
+            try tx.forEachRow("SELECT x FROM t WHERE x > \\(id)") { row in sum += try row["x"] }
+            try tx.forEachRow("SELECT x FROM t") { row in
+              try tx.execute("UPDATE u SET x = \\(try row["x"] as Int64)")
+            }
             let n: Int? = try tx.value("SELECT count(*) FROM t")
             let found: [Int64?] = try tx.values("SELECT x FROM t LIMIT \\(literal: n ?? 0)")
             return found.compactMap { $0 }

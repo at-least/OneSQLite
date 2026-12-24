@@ -433,7 +433,7 @@ private struct Parsed {
     guard let firstWrite, !analyzes else { return false }
     return !Self.tablesOfTheSchema.contains(firstWrite.table)
   }
-  private static let tablesOfTheSchema = [
+  fileprivate static let tablesOfTheSchema = [
     Array("sqlite_master".utf8), Array("sqlite_temp_master".utf8),
   ]
 
@@ -445,7 +445,9 @@ private struct Parsed {
 private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
-  var altersTable = false
+  /// The bytes of the name of the table that an ALTER TABLE changes. Its first write is of sqlite_schema too, and a statement that
+  /// reads the table may have another meaning after it, or none.
+  var alteredTable: [UInt8]?
   var analyzes = false
   /// The statement's own.
   var firstWrite: AuthorizedWrite?
@@ -453,6 +455,8 @@ private struct ParseReport {
   var droppedTable: [UInt8]?
   /// With those of its triggers and of the foreign keys' actions, where the parse was to keep them.
   var writes: Set<AuthorizedWrite> = []
+  /// The tables, and the views, that it reads anything of, by itself or through a view: where the parse was to keep them.
+  var tablesRead: Set<FoldedName> = []
 
   mutating func note(_ verdict: Verdict) {
     switch verdict {
@@ -470,9 +474,15 @@ final class Authorizer {
   /// schema change, the PRAGMA behind `pragma_table_info`); `steppingOwn` sets `.own` inside the package's own.
   fileprivate var mode = ParseMode.body
   fileprivate var report = ParseReport()
-  /// Only for the parse of a statement that a foreign key refused: a statement's first parse asks for each of its writes,
-  /// and needs the first alone.
-  fileprivate var keepsEveryWrite = false
+  /// Only for the parse of a statement that a foreign key refused, and of those of a `forEachRow`: a statement's first parse
+  /// asks for each of its writes and of the columns that it reads, and needs the first write alone.
+  fileprivate var keepsWritesAndReads = false
+  /// SQLite names the table of the schema by its former name for a write, and for a read that uses none of its columns by the
+  /// name that the statement has.
+  fileprivate static let namesAsWritten = [
+    FoldedName("sqlite_schema".utf8): FoldedName("sqlite_master".utf8),
+    FoldedName("sqlite_temp_schema".utf8): FoldedName("sqlite_temp_master".utf8),
+  ]
 
   private static let temporarySchemaActions: Set<Int32> = [
     SQLITE_CREATE_TEMP_INDEX, SQLITE_CREATE_TEMP_TABLE, SQLITE_CREATE_TEMP_TRIGGER,
@@ -540,13 +550,15 @@ private let authorize:
       schema: unsafe isPragma ? schema.map { unsafe String(cString: $0) } : nil,
       mode: authorizer.mode)
     authorizer.report.note(verdict)
-    if action == SQLITE_ALTER_TABLE { authorizer.report.altersTable = true }
+    if action == SQLITE_ALTER_TABLE {
+      authorizer.report.alteredTable = unsafe argument.map { unsafe bytes(of: $0) } ?? []
+    }
     if action == SQLITE_ANALYZE { authorizer.report.analyzes = true }
     if action == SQLITE_DROP_TABLE {
       authorizer.report.droppedTable = unsafe name.map { unsafe bytes(of: $0) }
     }
     let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
-    if writes, authorizer.keepsEveryWrite || authorizer.report.firstWrite == nil {
+    if writes, authorizer.keepsWritesAndReads || authorizer.report.firstWrite == nil {
       let table = unsafe name.map { unsafe bytes(of: $0) } ?? []
       let first = authorizer.report.firstWrite
       // the statement's own go unnamed as a foreign key's action does: those of the first's kind, an upsert's UPDATE, and the
@@ -563,7 +575,11 @@ private let authorize:
         writer: trigger.map { unsafe .trigger(bytes(of: $0)) }
           ?? (isLikeTheStatements ? .statement : .action))
       if first == nil { authorizer.report.firstWrite = write }
-      if authorizer.keepsEveryWrite { authorizer.report.writes.insert(write) }
+      if authorizer.keepsWritesAndReads { authorizer.report.writes.insert(write) }
+    }
+    if action == SQLITE_READ, authorizer.keepsWritesAndReads, let name = unsafe name {
+      let table = FoldedName(unsafe bytes(of: name))
+      authorizer.report.tablesRead.insert(Authorizer.namesAsWritten[table] ?? table)
     }
     if case .deny = verdict { return SQLITE_DENY }
     return SQLITE_OK
@@ -1058,10 +1074,13 @@ final class ReadLimit: Sendable {
     return value
   }
 
-  /// SQLite forgets an interrupt between two statements: a body of many short ones is stopped here.
-  func refusePastLimit(_ sql: String) throws(SQLiteError) {
+  /// Before each statement of a body, and before each further row that `forEachRow` gives it. SQLite forgets an interrupt
+  /// between two statements, so a body of many short ones is stopped here; and by itself it goes on giving rows after it rolled
+  /// the transaction back.
+  func refuseAfterTheLimitOrARollback(_ sql: String) throws(SQLiteError) {
     if let timedOutError { throw timedOutError }
     if let limit, limit.hasPassed { throw stop(limit, at: sql) }
+    guard isInTransaction else { throw .rolledBack(sql: sql) }
   }
 
   private func stop(_ limit: ReadLimit, at sql: String) -> SQLiteError {
@@ -1078,6 +1097,11 @@ final class ReadLimit: Sendable {
       return found.parsed
     }
     let parsed = try makeStatement(sql, pieces: pieces)
+    keep(parsed, for: exact)
+    return parsed
+  }
+
+  private func keep(_ parsed: Parsed, for exact: ExactText) {
     if kept.count >= Self.keptLimit,
       let oldest = kept.min(by: { $0.value.lastUse < $1.value.lastUse })
     {
@@ -1085,7 +1109,6 @@ final class ReadLimit: Sendable {
       kept[oldest.key] = nil
     }
     kept[exact] = (parsed, useCount)
-    return parsed
   }
 
   /// `found`, a kept statement, for a call that reads one column, refused where it has another count. SQLite counts the
@@ -1516,6 +1539,7 @@ final class ReadLimit: Sendable {
     guard !parsed.returnsRows else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
+    try refuseAWriteOfWhatIsRead(by: parsed, of: sql, named: sql)
     try bind(binds, to: statement, sql: sql)
     let code = statement.step()
     guard code == SQLITE_DONE else { throw failureReadingForeignKeys(code, for: sql) }
@@ -1539,62 +1563,165 @@ final class ReadLimit: Sendable {
     atMostOne: Bool,
     oneColumn: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
-    var parsed: Parsed
+    var parsed = try statementOfRows(sql, pieces: pieces, named: named ?? sql, readOnly: readOnly)
+    if oneColumn { parsed = try ofOneColumn(parsed, sql: sql, pieces: pieces) }
+    let statement = parsed.statement
+    defer { statement.resetAndClearBindings() }
+    try bind(binds, to: statement, sql: named ?? sql)
+    return try rowsLeft(
+      in: statement, sql: named ?? sql, atMostOne: atMostOne, oneColumn: oneColumn)
+  }
+
+  /// Gives `body` one row after the other and keeps none. `body` may run other statements on this connection meanwhile.
+  func forEachRow(
+    _ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String], readOnly: Bool,
+    _ body: (SQLiteRow) throws -> Void
+  ) throws {
+    let parsed = try statementOfRows(sql, pieces: pieces, named: sql, readOnly: readOnly)
+    let statement = parsed.statement
+    // no longer among the kept ones while it gives rows: a call of the same text in `body` prepares one of its own, and none
+    // that `body` runs drops this one as the one used longest ago
+    let exact = ExactText(sql)
+    kept[exact] = nil
+    defer {
+      statement.resetAndClearBindings()
+      if kept[exact] == nil { keep(parsed, for: exact) } else { unsafe statement.finalize() }
+    }
+    try bind(binds, to: statement, sql: sql)
+    // SQLite has made every change of a statement that writes before it gives the first row, and keeps the rows apart
+    let readsAsItGoes = !statement.writes
+    if readsAsItGoes { readsUnderWay.append(ReadUnderWay(sql: sql)) }
+    defer { if readsAsItGoes { readsUnderWay.removeLast() } }
+    var giving = GivingRows(statement: statement, sql: sql, atMostOne: false, oneColumn: false)
+    while let row = try nextRow(&giving) {
+      try body(row)
+      try refuseAfterTheLimitOrARollback(sql)
+    }
+  }
+
+  /// A `forEachRow` whose statement reads the tables as it gives their rows.
+  private struct ReadUnderWay {
+    let sql: String
+    /// Nil until its closure writes, and again once it changed the schema.
+    var tables: Set<FoldedName>?
+    /// The writes of its closure that were found to change none of `tables`, so that one in a loop is parsed for it once.
+    var writesElsewhere: Set<ExactText> = []
+  }
+  private var readsUnderWay: [ReadUnderWay] = []
+
+  /// Whether SQLite gives a row that was written to a table while it reads the table is undefined (https://sqlite.org/isolation.html),
+  /// and rows inserted at its end can come for ever. By the tables alone, the writes of triggers and of foreign keys' actions
+  /// included.
+  private func refuseAWriteOfWhatIsRead(by parsed: Parsed, of sql: String, named: String)
+    throws(SQLiteError)
+  {
+    guard !readsUnderWay.isEmpty, let firstWrite = parsed.firstWrite, !parsed.statement.isExplain
+    else { return }
+    let exact = ExactText(sql)
+    for n in readsUnderWay.indices where !readsUnderWay[n].writesElsewhere.contains(exact) {
+      let reading = readsUnderWay[n]
+      let tables: Set<FoldedName>
+      if let known = reading.tables {
+        tables = known
+      } else {
+        tables = try touched(by: reading.sql).tablesRead
+      }
+      let report = try touched(by: sql)
+      let changed = report.writes.map(\.table) + (report.alteredTable.map { [$0] } ?? [])
+      if let table = changed.first(where: { tables.contains(FoldedName($0)) }) {
+        throw .writeOfWhatIsRead(
+          sql: named, table: String(decoding: table, as: UTF8.self), readBy: reading.sql)
+      }
+      readsUnderWay[n].tables = tables
+      if readsUnderWay[n].writesElsewhere.count >= Self.keptLimit {
+        readsUnderWay[n].writesElsewhere = []
+      }
+      readsUnderWay[n].writesElsewhere.insert(exact)
+    }
+    guard Parsed.tablesOfTheSchema.contains(firstWrite.table) else { return }
+    // it may give a view other tables, or a table a trigger
+    for n in readsUnderWay.indices {
+      readsUnderWay[n].tables = nil
+      readsUnderWay[n].writesElsewhere = []
+    }
+  }
+
+  private func touched(by sql: String) throws(SQLiteError) -> ParseReport {
+    let (code, parsed, _, report) = sql.withCString {
+      unsafe parse($0, as: .body, keepingWritesAndReads: true)
+    }
+    guard code == SQLITE_OK else { throw failure(code, for: sql) }
+    unsafe parsed?.finalize()
+    return report
+  }
+
+  /// The kept statement of a call that reads rows, with each refusal of one that comes before its values are bound.
+  private func statementOfRows(
+    _ sql: String, pieces: [String], named: String, readOnly: Bool
+  ) throws(SQLiteError) -> Parsed {
+    let parsed: Parsed
     do throws(SQLiteError) {
       parsed = try keptStatement(for: sql, pieces: pieces)
     } catch {
-      throw Self.naming(.statement, sql: named ?? sql, in: error)
+      throw Self.naming(.statement, sql: named, in: error)
     }
-    let ran = sql
-    let sql = named ?? sql
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
     if readOnly && parsed.statement.writes && !parsed.statement.isExplain {
-      throw .writeInRead(sql: sql)
+      throw .writeInRead(sql: named)
     }
     guard parsed.returnsRows else {
-      throw .wrongCall(sql: sql, returnsRows: false)
+      throw .wrongCall(sql: named, returnsRows: false)
     }
-    if oneColumn { parsed = try ofOneColumn(parsed, sql: ran, pieces: pieces) }
-    let statement = parsed.statement
-    defer { statement.resetAndClearBindings() }
-    try bind(binds, to: statement, sql: sql)
-    return try rowsLeft(in: statement, sql: sql, atMostOne: atMostOne, oneColumn: oneColumn)
+    try refuseAWriteOfWhatIsRead(by: parsed, of: sql, named: named)
+    return parsed
   }
 
   private func rowsLeft(
     in statement: Statement, sql: String, atMostOne: Bool, oneColumn: Bool = false
   ) throws(SQLiteError) -> [SQLiteRow] {
-    var columns: Columns?
+    var giving = GivingRows(
+      statement: statement, sql: sql, atMostOne: atMostOne, oneColumn: oneColumn)
     var rows: [SQLiteRow] = []
-    while true {
-      let code = statement.step()
-      // with no row too: the step has prepared a kept statement again where the schema changed since
-      if oneColumn, rows.isEmpty, code == SQLITE_DONE || code == SQLITE_ROW,
-        statement.columnCount != 1
-      {
-        throw .notOneColumn(sql: sql, columns: statement.columnNames)
-      }
-      if code == SQLITE_DONE { return rows }
-      guard code == SQLITE_ROW else { throw failureReadingForeignKeys(code, for: sql) }
-      if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
-      // read once the statement has run: SQLite prepares a kept statement again when the schema changed since, and
-      // a `SELECT *` then has the table's columns of now
-      let shared =
-        columns
-        ?? Columns(
-          sql: sql,
-          names: statement.columnNames)
-      columns = shared
-      var values: [SQLiteValue] = []
-      for (i, name) in shared.names.enumerated() {
-        switch statement.value(at: Int32(i)) {
-        case .value(let value): values.append(value)
-        case .notUTF8: throw .notUTF8(column: name, sql: sql)
-        case .outOfMemory: throw failure(SQLITE_NOMEM, for: sql)
-        }
-      }
-      rows.append(SQLiteRow(columns: shared, values: values))
+    while let row = try nextRow(&giving) { rows.append(row) }
+    return rows
+  }
+
+  /// A statement whose values are bound, and what its call wants of its rows.
+  private struct GivingRows {
+    let statement: Statement
+    let sql: String
+    let atMostOne: Bool
+    let oneColumn: Bool
+    /// Nil until the first row came.
+    var columns: Columns?
+  }
+
+  /// The next row, or nil after the last: every call that reads rows takes them here.
+  private func nextRow(_ giving: inout GivingRows) throws(SQLiteError) -> SQLiteRow? {
+    let (statement, sql) = (giving.statement, giving.sql)
+    let code = statement.step()
+    // with no row too: the step has prepared a kept statement again where the schema changed since
+    if giving.oneColumn, giving.columns == nil, code == SQLITE_DONE || code == SQLITE_ROW,
+      statement.columnCount != 1
+    {
+      throw .notOneColumn(sql: sql, columns: statement.columnNames)
     }
+    if code == SQLITE_DONE { return nil }
+    guard code == SQLITE_ROW else { throw failureReadingForeignKeys(code, for: sql) }
+    if giving.atMostOne && giving.columns != nil { throw .severalRows(sql: sql) }
+    // read once the statement has run: SQLite prepares a kept statement again when the schema changed since, and
+    // a `SELECT *` then has the table's columns of now
+    let columns = giving.columns ?? Columns(sql: sql, names: statement.columnNames)
+    giving.columns = columns
+    var values: [SQLiteValue] = []
+    for (i, name) in columns.names.enumerated() {
+      switch statement.value(at: Int32(i)) {
+      case .value(let value): values.append(value)
+      case .notUTF8: throw .notUTF8(column: name, sql: sql)
+      case .outOfMemory: throw failure(SQLITE_NOMEM, for: sql)
+      }
+    }
+    return SQLiteRow(columns: columns, values: values)
   }
 
   private func prepare(_ sql: String, as mode: ParseMode) throws(SQLiteError) -> Parsed {
@@ -1622,7 +1749,8 @@ final class ReadLimit: Sendable {
         }
         return .success(
           Parsed(
-            statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
+            statement: statement, makesSchema: report.makesSchema,
+            altersTable: report.alteredTable != nil,
             analyzes: report.analyzes, firstWrite: report.firstWrite, length: length,
             // the text is looked through only where the statement returns columns: a long INSERT returns none. Not only where it
             // returns one: a statement of two can come down to one, and gain one again
@@ -1633,14 +1761,14 @@ final class ReadLimit: Sendable {
   }
 
   private func parse(
-    _ text: UnsafePointer<CChar>, as mode: ParseMode, keepingEveryWrite: Bool = false
+    _ text: UnsafePointer<CChar>, as mode: ParseMode, keepingWritesAndReads: Bool = false
   ) -> (code: Int32, statement: Statement?, tail: UnsafePointer<CChar>?, report: ParseReport) {
     authorizer.mode = mode
     authorizer.report = ParseReport()
-    authorizer.keepsEveryWrite = keepingEveryWrite
+    authorizer.keepsWritesAndReads = keepingWritesAndReads
     defer {
       authorizer.mode = .body
-      authorizer.keepsEveryWrite = false
+      authorizer.keepsWritesAndReads = false
     }
     var statement: OpaquePointer?
     var tail: UnsafePointer<CChar>?
@@ -1698,7 +1826,7 @@ final class ReadLimit: Sendable {
     // parsed again: a kept statement's writes are of the schema and the foreign_keys it was first parsed with, and SQLite
     // prepares it again by itself
     let (parsing, parsed, _, report) = sql.withCString {
-      unsafe parse($0, as: .body, keepingEveryWrite: true)
+      unsafe parse($0, as: .body, keepingWritesAndReads: true)
     }
     guard parsing == SQLITE_OK else {
       return .constraint(

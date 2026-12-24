@@ -61,6 +61,8 @@ let package = Package(
     .executableTarget(
       name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),
     .executableTarget(name: "OneSQLiteLockAsker", swiftSettings: strict),
+    .executableTarget(
+      name: "OneSQLiteMemoryChild", dependencies: ["OneSQLite"], swiftSettings: strict),
     .target(
       name: "TestSupport", dependencies: ["OneSQLite"], path: "Tests/TestSupport",
       resources: [.copy("Goldens")],

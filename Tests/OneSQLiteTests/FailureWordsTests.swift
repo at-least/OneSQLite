@@ -5,7 +5,10 @@ import Testing
 @Suite struct FailureWordsTests {
   /// Failures no test can make SQLite give: what each says is told by its code.
   @Test(arguments: [
-    (Int32(7), "read fewer or smaller rows at a time, or give this process more memory"),
+    (
+      Int32(7),
+      "read many rows with tx.forEachRow, which keeps none, in place of tx.rows or tx.values, or read fewer or smaller ones at a time, or give this process more memory"
+    ),
     (
       13,
       "free space on the disk the file is on, and on that of the temporary folder, where a VACUUM or the sort of a large result writes"

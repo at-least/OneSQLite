@@ -294,13 +294,32 @@ public class SQLiteReadTx: ~Sendable {
 
   fileprivate func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
-    try connection.refusePastLimit(sql)
-    guard connection.isInTransaction else { throw .rolledBack(sql: sql) }
+    try connection.refuseAfterTheLimitOrARollback(sql)
     return connection
   }
 
+  /// Every row at once, in memory: where nothing bounds their count, `forEachRow` keeps none.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
     try rows(sql, atMostOne: false, oneColumn: false)
+  }
+
+  /// Gives `body` each row in turn and keeps none, so that memory does not grow with their count. The rows of a RETURNING too:
+  /// SQLite has then made every change before the first row comes, and keeps the rows in a temporary file where they are many.
+  ///
+  /// What `body` throws leaves the call, and no further row is read; the transaction goes on where that error is caught.
+  /// `body` may call the transaction: another statement, the same one again, and a `forEachRow` inside. It may write to any
+  /// table but one that this statement reads (`SQLiteError.writeOfWhatIsRead`), itself or by a trigger or a foreign key's
+  /// action, as SQLite does not say whether a row so written comes. An ALTER TABLE of it is refused too, and so is a write
+  /// through a view that this statement reads, whatever table its trigger writes to. While tables are read SQLite itself
+  /// refuses to drop any table, index or column, as locked. What a virtual table reads of its own is not known: a write to the
+  /// `content=` table of an FTS5 index that is read, or to a table that the index keeps for itself, is not refused, and rows
+  /// so inserted may come, without an end where each brings one more. A statement that writes and returns rows has read all it
+  /// reads by then, so `body` may write to every table.
+  ///
+  /// Where the limit of `read(within:)` passes between two rows, no further one comes: `SQLiteError.timedOut`.
+  public func forEachRow(_ sql: SQL, _ body: (SQLiteRow) throws -> Void) throws {
+    try connection(for: sql.text).forEachRow(
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: isReadOnly, body)
   }
 
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
@@ -384,6 +403,15 @@ public class SQLiteReadTx: ~Sendable {
       "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
   )
   public func rows(_ sql: String) throws(SQLiteError) -> [SQLiteRow] { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  public func forEachRow(_ sql: String, _ body: (SQLiteRow) throws -> Void) throws {
+    fatalError("unavailable")
+  }
 
   @available(
     *, unavailable,

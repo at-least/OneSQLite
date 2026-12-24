@@ -51,6 +51,10 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (.writeInRead(sql: "S"), "`S` writes: run it inside db.write, not db.read"),
   (
+    .writeOfWhatIsRead(sql: "S", table: "t", readBy: "R"),
+    "`S` changes `t`, itself or by a trigger or a foreign key, while tx.forEachRow reads it for `R`, where SQLite does not say whether a row so written comes too: write once tx.forEachRow has returned, or read the rows in parts by a key with tx.rows (WHERE \"id\" > \\(last) ORDER BY \"id\" LIMIT 1000) and write between two parts"
+  ),
+  (
     .notUTF8(column: "c", sql: "S"),
     "column `c` of `S` holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
   ),
@@ -141,7 +145,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .rolledBack(sql: "S"),
-    "SQLite rolled this transaction back after an earlier error, so `S` was not run: do not catch that error inside the body, or throw it again"
+    "SQLite rolled this transaction back after an earlier error, so `S` was not run, or not to its end: do not catch that error inside the body, or throw it again"
   ),
   (
     .rolledBack(sql: nil),

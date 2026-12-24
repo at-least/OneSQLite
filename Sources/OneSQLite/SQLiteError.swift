@@ -201,6 +201,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case wrongCall(sql: String, returnsRows: Bool)
   case writeInRead(sql: String)
   case severalRows(sql: String)
+  /// A write inside the closure of `tx.forEachRow` to a table that the closure's rows come from, by the statement itself, a
+  /// trigger or a foreign key's action. Also an ALTER TABLE of it, and the DROP of a view among them. Nothing of it ran.
+  case writeOfWhatIsRead(sql: String, table: String, readBy: String)
   case notOneColumn(sql: String, columns: [String])
   case nothingInserted(sql: String)
   case notAnInsert(sql: String)
@@ -344,6 +347,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
         : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not tx.rows or tx.row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
+    case .writeOfWhatIsRead(let sql, let table, let reading):
+      "\(quoted(sql)) changes \(quoted(table)), itself or by a trigger or a foreign key, while tx.forEachRow reads it for \(quoted(reading)), where SQLite does not say whether a row so written comes too: write once tx.forEachRow has returned, or read the rows in parts by a key with tx.rows (WHERE \"id\" > \\(last) ORDER BY \"id\" LIMIT 1000) and write between two parts"
     case .notUTF8(let column, let sql):
       "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
         + ofRowsWritten(by: sql)
@@ -396,7 +401,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
       sql.map {
-        "SQLite rolled this transaction back after an earlier error, so \(quoted($0)) was not run: do not catch that error inside the body, or throw it again"
+        "SQLite rolled this transaction back after an earlier error, so \(quoted($0)) was not run, or not to its end: do not catch that error inside the body, or throw it again"
       }
         ?? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: do not catch that error inside the body, or throw it again"
     case .foreignKeyViolations(let violations):
@@ -486,7 +491,10 @@ extension SQLiteFailure {
   /// For a result that comes from the file, its disk or the memory, whatever the statement.
   private var wayOutsideTheStatement: String? {
     switch code {
-    case SQLITE_NOMEM: "read fewer or smaller rows at a time, or give this process more memory"
+    case SQLITE_NOMEM:
+      "read many rows with tx.forEachRow, which keeps none, in place of tx.rows or tx.values, or read fewer or smaller ones at a time, or give this process more memory"
+    case SQLITE_LOCKED:
+      "a tx.forEachRow of this transaction still reads: run this statement once it has returned"
     case SQLITE_FULL:
       "free space on the disk the file is on, and on that of the temporary folder, where a VACUUM or the sort of a large result writes"
     case SQLITE_READONLY: "make the file and its folder writable for this process"
@@ -587,8 +595,8 @@ enum ForeignKeysUnread: Hashable {
     case .mismatch(let column, _, _, let found): self = .schemaHolds(found, inColumn: column)
     case .noStatement, .severalStatements, .transactionControl, .connectionSetting, .nulInSQL,
       .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing,
-      .listTakenForOneValue, .wrongCall, .writeInRead, .severalRows, .notOneColumn,
-      .nothingInserted, .notAnInsert,
+      .listTakenForOneValue, .wrongCall, .writeInRead, .writeOfWhatIsRead, .severalRows,
+      .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
       .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen:

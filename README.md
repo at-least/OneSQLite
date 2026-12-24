@@ -94,6 +94,17 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   nil for no row and for NULL, which `row` tells apart), and `prepare`, which checks a statement against the schema,
   runs nothing and returns the names of the result's columns: what a test that prepares every statement of a program
   calls, and how it holds that `execute` is given one that returns none and `value` and `values` one of a single column.
+- `tx.forEachRow("SELECT …") { row in … }` is taken instead of `rows` and `values` where nothing bounds how many rows come:
+  a whole table, a log, an export. Those two hold every row in memory at once, and this one gives the closure one row after
+  the other and keeps none. It is in a read and in a write alike, and takes a RETURNING too. The closure may run other
+  statements of the transaction, also the same one, and an error that it throws leaves the call. Inside a write it may write
+  to every table but those that the statement reads, for which it is refused by `SQLiteError.writeOfWhatIsRead`: SQLite does
+  not say whether a row so written comes again. So is an `ALTER TABLE` of one of them, and SQLite itself refuses the DROP of
+  any table, index or column meanwhile. Not known is what a virtual table reads of its own: a write to the `content=` table
+  of an FTS5 index that is read is not refused, so a closure may mark there what a search found, and one that inserts rows
+  there may be given them without an end. To change the rows of the table that is read, read it in parts by its key
+  with `rows` (`WHERE "id" > \(last) ORDER BY "id" LIMIT 1000`) and write between two parts. Whichever call
+  reads the rows, a long write holds back every other write, and a long read keeps the log from being emptied.
 - The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
@@ -610,6 +621,7 @@ At run time, before SQLite runs anything, a call is refused when
 - it would begin or end a transaction, change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view or
   trigger), or copy the log (`PRAGMA wal_checkpoint`);
 - a read's statement would write;
+- a statement in the closure of `forEachRow` would change a table that the closure's rows are read from;
 - `execute` is given a statement that returns rows, or `rows` one that can return none (no SELECT and no RETURNING: a
   `DELETE … RETURNING` that deletes nothing gives an empty list);
 - a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
