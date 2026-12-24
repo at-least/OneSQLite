@@ -432,9 +432,7 @@ below.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` to a new folder too, as the end of a
        program writes into it, and write down its owner and its permissions. Then take "Have a running program give its
        rows" below with each program that has the database open, which also ends it, and then steps 3 and 5 of "A log
-       without its database", in place of steps 3 to 5 here. Before the database is opened again, tell the owner of the data
-       which rows are missing in the result, and have them say whether it is opened so: new rows take the keys of those that
-       are missing.
+       without its database", in place of steps 3 to 5 here.
      - Where that log is not at `L`, go on with the last case.
    - *One copy has everything.* It has where all of this is so:
      - a program wrote one, and can be told to write another;
@@ -532,8 +530,18 @@ Two things hold for every step of this section, and for those of the other secti
   does that, and sends here. A program that has another file open than the wrong one has the lost database, and its file was
   deleted or renamed.
 
-Where a step says to open the database again, start a program that uses it, which opens it as `.mustExist` where a step names
-no other way. From then on, and not before, you may also look at it with `sqlite3`.
+**Where a step says to open the database again, tell the owner of the data first**, as new rows take the keys of those that are
+missing from the moment on that it is open:
+
+- what took the file or the log, or that nobody found it, as it can come back then;
+- which rows are missing in what is at `F` now. To see where its rows end, copy it with the log and the
+  journal that are beside it now to a new folder, and open the copy there with `sqlite3`. What the last key was, only the
+  programs that ran and the people who use them may know;
+- which files and logs you keep. Each may hold rows that are not in the database, also a log or a file of another database
+  that was at the path, and no step here takes them out.
+
+Where rows are missing, or can be, have them say whether it is opened so. Then start a program that uses it, which opens it as
+`.mustExist` where a step names no other way. From then on, and not before, you may also look at it at `F` with `sqlite3`.
 
 **Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way that
 it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do three things
@@ -643,7 +651,8 @@ for it:
       or there is none of the three, go on to step 5 with this file: without its log it opens as a sound database that lacks
       the last writes. Do all this before the file is at `F`: an old log that is put under a database in use damages it.
    2. Copy the file to `F`. Where one is there by now, such as an empty one, move that to a new folder first.
-   3. Open the database again. The open reads the file and the log. You are done, and do not take step 5.
+   3. Open the database again, once the owner of the data was told, as is said above these steps. The open reads the file and
+      the log. You are done, and do not take step 5.
 
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, any copy that does not count in
    step 4, or the very file where its own log is gone. The log would damage it.
@@ -656,12 +665,10 @@ for it:
      of a program, is newer than every backup. Where a log and a journal were kept together with it, copy them before it, to
      `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this order an open between
      the two is refused. In the other it would find a sound database that lacks the last writes.
-   - Open the database again. Where nobody found what took the file or the log, tell the owner of the data so first. Where
-     you have neither rows nor a file, make a new, empty database, as it is said above these steps.
-   - What was written after your file was made, or was written over, and that no program gave, is missing from the database
-     now. The log of step
-     1, or one that you took out of a program, may hold it, and so may a file that you moved away from `F`, but no step here
-     takes it out of them. Keep them, and tell the owner of the data.
+   - What was written after your file was made, or was written over, and that no program gave, is missing now. The log of step 1,
+     or one that you took out of a program, may hold it, and so may a file that you moved away from `F`. Keep them.
+   - Open the database again. Where you have neither rows nor a file, tell the owner of the data the same, and make a new, empty
+     database, as is said above these steps.
 
 ## An empty file without a log
 
