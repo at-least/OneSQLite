@@ -545,11 +545,11 @@ of "A log without its database" below.
 
 ## Before you open a database that was moved
 
-SQLite finds the log of a database by the name of its file alone: it is the path of the file with `-wal` after it. The log can
-hold the last writes, which are in no other file, where a program that had the database open was killed or runs still. A file
-that was moved or renamed without its log opens without a word and without them. And a write that is made so can never be
-joined with that log again: put beside the file after it, the log damages the database. So take these steps before a program
-is given the new path. Nothing is wrong yet, and where the two were moved together you are soon done.
+SQLite finds the log of a database by the name of its file alone: it is the path of the file with `-wal` after it. The log
+can hold the last writes, which are in no other file, where a program that had the database open was killed or runs still. A
+file that was moved or renamed without its log opens without a word and without them. And after a write that is made so, that
+log must not stand beside the file again: it damages the database then. So take these steps before a program is given the new
+path. Nothing is wrong yet, and where the two were moved together you are soon done.
 
 `F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where a link stands at the new path, `F` is the
 target of the link. The old path is the one by which programs had the database open last. Where a step here sends you to
@@ -557,14 +557,16 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
 
 1. **End each program that has had the database open since before the move, and start none before step 5.**
    - Run `sudo lsof 'F'`, with the path in single quotes. It names each program that has the file open, by whatever path it
-     opened it. Run `sudo lsof +L1` too, which lists the open files of every program that were deleted: the old path is in it
-     where a move to another volume deleted the file or the log under a program. Of the old path itself `lsof` says that
-     there is no such file, which is as it should be. Where a file is there again, a program made it since, as a new
-     database: end that program too. No other program need be looked for, as one that has the file not open has no row of it.
-     But see that none is started with the old path, by itself or by a supervisor: it could make a new database there.
+     opened it, and without root it leaves out those of other users and does not say so. Where there is none it prints
+     nothing but warnings of other file systems, and ends with the exit status 1. Run `sudo lsof +L1` too, which lists the
+     open files of every program that were deleted: the old path is in it where a move to another volume deleted the file or
+     the log under a program. Look at the old path itself with `ls -l`: that there is no such file is as it should be. Where
+     a file is there again, a program made it since, as a new database: `sudo lsof` with that path names that program, and it
+     is ended too. No other program need be looked for, as one that has the file not open has no row of it. But see that none
+     is started with the old path, by itself or by a supervisor: it could make a new database there.
    - Ask who moved the file, and who runs the programs, whether one was started with `F` as its path since the move, as steps
-     3 and 4 go by that. One that was may run on, but where step 3 ends it. The next two points are for each other one that
-     was named.
+     3 and 4 go by that. One that was may run on, but where step 3 ends it. Where the two commands named no other program, go
+     on to step 2. For each other one that they named, take the one of the next two points that is so.
    - *`sudo lsof +L1` names neither the file nor the log of the program, and nobody emptied one of the two or wrote over it.*
      End the program by its own way or by `sudo kill <pid>`, and where a supervisor starts it again, through the supervisor.
      See that `sudo lsof 'F'` names it no more, and only then go on. While it runs, move no log: it writes into it still.
@@ -586,14 +588,14 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
      4.
    - *One is at `L` itself, and who moved the file says that this log stood beside the file and was moved there with it.* It
      is the file's own. Leave any other where it is, tell the owner of the data of it, and go on to step 4.
-   - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is there.* It is of that program,
-     and the file's own. Go on to step 4.
+   - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is in the two folders.* It is
+     of that program, and the file's own. Go on to step 4.
    - *One has the old name of the file with `-wal` after it, in the old folder or in the new one, and is the only one with
-     bytes; nothing is at the old path; and no program was started with `F` since the move.* It is the file's own, and was
-     left behind, or was moved and not renamed with the file. Put it at `L`, before any program opens the file there. Where a
-     log of 0 bytes is at `L`, move that to a new folder first. For a file that was moved from `old/app.db` to `new/main.db`
-     it is this, with `new/app.db-wal` as the first path where the log is in the new folder, and with `sudo` before it where
-     the files are another user's:
+     bytes; no file is at the old path itself; and no program was started with `F` since the move.* It is the file's own, and
+     was left behind, or was moved and not renamed with the file. Put it at `L`, before any program opens the file there.
+     Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was moved from `old/app.db` to
+     `new/main.db` it is this where the log is in the old folder, and `mv 'new/app.db-wal' 'new/main.db-wal'` where it is in
+     the new one, with `sudo` before it where the files are another user's:
 
      ```sh
      mv 'old/app.db-wal' 'new/main.db-wal'
@@ -626,8 +628,10 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
    - Where nobody knows whose it is, copy the file with the journal under that name to one new folder, and the file alone to
      another. Open each copy with `sqlite3`, and give it `PRAGMA integrity_check`. Where one alone says `ok`, do as in that
      one. Where both do, show the owner of the data the rows of the two, and do as they say.
-5. **Give the program `F`, and start it**, with an open as `.mustExist`, and with it each program that you ended. It has to
-   be allowed to write the file, the log and the folder.
+5. **Give the program `F` as its path, and start it**, and each program that you ended too. It has to be allowed to write the
+   file, the log and the folder. In code that uses this package it opens the file as `.mustExist`, which makes no new
+   database where the path is wrong. Have the owner of the data see that the last rows are there, and keep every copy until
+   then.
 
 ## A log without its database
 

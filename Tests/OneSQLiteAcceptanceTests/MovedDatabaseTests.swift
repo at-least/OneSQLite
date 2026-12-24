@@ -60,7 +60,8 @@ import Testing
       case .withItsLog, .afterTheProgramClosedIt: break
       case .withoutItsLog: #expect(try await shell(command, in: folder) == "")
       case .andItsLogUnderItsOldName:
-        #expect(try await shell(command.replacing("'old/", with: "'new/"), in: folder) == "")
+        let inTheNewFolder = try commandOfREADME("mv 'new/app.db-wal' 'new/main.db-wal'")
+        #expect(try await shell(inTheNewFolder, in: folder) == "")
       }
       #expect(try await rows(in: folder) == [1, 2])
     }
