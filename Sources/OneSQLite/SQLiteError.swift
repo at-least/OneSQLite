@@ -267,8 +267,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// where it is sure that no database it needs was at that path. The steps stand in README alone, under "An empty file without
   /// a log", which the error's words link to.
   ///
-  /// A database that was renamed or moved is opened at its new path only once its log is there under the new name too: without
-  /// it the open says nothing, and the last writes are missing (README, under "Use").
+  /// A database that was renamed or moved is opened at its new path only once the log that it had is there too, under the new
+  /// name: without it the open says nothing, and the last writes are missing (README, under "Use").
   ///
   /// `log` is where the log of the database would stand, worked out as that of `logWithoutDatabase`: beside the target where
   /// `path` is a link. It is what README's steps call `L`, and without its `-wal` it is the path that they call `F`. The open

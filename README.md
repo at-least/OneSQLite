@@ -766,7 +766,8 @@ deleted, with an empty one made in its place or none. A step that is taken wrong
 itself, and an open that goes through then is no sign that the rows are safe. It is so where a program still has the database
 open whose file was emptied. Its next write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`. Once
 SQLite has copied that log into the file, an open can go through, and finds what was written since. The rest may be in the
-memory of that program alone: a read of it fails as "malformed", at the first such row and not before.
+memory of the program that ran before alone, which is not ended for that: the one that came in reads "malformed" at the first
+such row, and not before.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
