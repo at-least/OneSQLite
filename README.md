@@ -14,6 +14,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ```
 
 ```swift
+import Foundation
 import OneSQLite
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db", file: .mustExist)
@@ -338,6 +339,9 @@ lost, one that opens the path makes another, and the two write over each other's
 for long asks `db.lostFiles()`, each second for one, and saves its rows while it still has them:
 
 ```swift
+import Foundation
+import OneSQLite
+
 /// Called until it returns true, each time a second after the last call has returned, and never twice at once: a file is
 /// lost then, and a person was told.
 func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throws -> Bool {
@@ -380,6 +384,10 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   rows, which reads alone still give. Without a way, what only the program has is gone with its end.
 
   ```swift
+  import Dispatch
+  import OneSQLite
+  import Synchronization
+
   /// What the readers of `db` give for one statement, and a line that begins with `--` for each that failed, and where not all
   /// were asked. A row that one of them alone has in its memory is among it where no such line says that not all were asked.
   func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
@@ -414,13 +422,13 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   }
   ```
 
-  It needs `import Synchronization`, and `import Dispatch` where Foundation is not imported.
-
 A program that confirms its writes to others, as a server does, looks in each write too, so that it confirms none into a file
 that is gone. It asks `tx.lostFiles()`, which waits for no reader, as the last thing in the body, and a body that throws
 writes nothing:
 
 ```swift
+import OneSQLite
+
 struct FilesAreLost: Error { let files: [SQLiteLostFile] }
 
 try await db.write { tx in

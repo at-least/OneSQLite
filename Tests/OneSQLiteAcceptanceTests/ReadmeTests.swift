@@ -11,8 +11,6 @@ import Testing
     let line: Int
     /// Without the margin that a block in a list has.
     let code: String
-    /// The first paragraph after the block.
-    let textAfter: String
   }
 
   private func blocks() throws -> [Block] {
@@ -30,9 +28,7 @@ import Testing
         Block(
           language: String(lines[start].dropFirst(margin.count + 3)), line: start + 2,
           code: lines[(start + 1)..<end].map { $0.dropFirst(margin.count) }
-            .joined(separator: "\n"),
-          textAfter: lines[(end + 1)...].drop { $0.isEmpty }.prefix { !$0.isEmpty }
-            .joined(separator: " ")))
+            .joined(separator: "\n")))
       next = end + 1
     }
     return blocks
@@ -83,9 +79,11 @@ import Testing
       return ended.printed
     }
 
-    /// Each as it stands: with `import Foundation` and `import OneSQLite` before it, the imports that the text right after it
-    /// says it needs, and the names above. The line for a Package.swift is told by its first word, and is compiled as a manifest
-    /// is. swiftc names README's own lines.
+    /// Each as it is copied, in a file that has nothing else: an import that it lacks is refused. The names above stand in
+    /// another file. The line for a Package.swift is told by its first word, and is compiled as a manifest is. swiftc names
+    /// README's own lines.
+    ///
+    /// None is run, so what a statement of SQL in one says is not looked at: a misspelt word of it passes.
     @Test func eachBlockOfSwiftInREADMECompiles() async throws {
       let blocks = try blocks().filter { $0.language == "swift" }
       try #require(!blocks.isEmpty, "README has no block of Swift, wanted those of \"Use\"")
@@ -121,20 +119,15 @@ import Testing
                     "-I", resources + "/pm/ManifestAPI", "-package-description-version", "6.4",
                   ], in: folder)
               } else {
-                let needed = block.textAfter.matches(of: /`import (\w+)`/).map {
-                  "import \($0.1)\n"
-                }
                 var files = [
-                  "main.swift": "import Foundation\nimport OneSQLite\n" + needed.joined()
-                    + atItsLine("", block.line),
-                  "names.swift": Self.names,
+                  "main.swift": atItsLine("", block.line), "names.swift": Self.names,
                 ]
                 if !block.code.contains("let db = ") { files["database.swift"] = Self.database }
                 compiled = try await compile(files: files, flags: testing, in: folder)
               }
               #expect(
                 compiled.exit == 0,
-                "README's Swift at line \(block.line) does not compile: mend it there, or give the names that it leaves to the reader's program in ReadmeTests.names. swiftc says: \(compiled.diagnostics)"
+                "README's Swift at line \(block.line) does not compile: mend it there, with each import that it needs in the block itself, or give the names that it leaves to the reader's program in ReadmeTests.names. swiftc says: \(compiled.diagnostics)"
               )
             }
           }
