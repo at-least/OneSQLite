@@ -49,6 +49,30 @@ import Testing
     }
   }
 
+  @Test func anIndexThatNamesARowThatIsGoneIsNoDamagedFileAndTheWordsMendIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabaseWithNotesIndex(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale'), ('A blue boat')")
+        try tx.execute("DROP TRIGGER \"notes_gone\"")
+        try tx.execute("DELETE FROM \"notes\" WHERE \"id\" = 1")
+      }
+      let search: SQL = "SELECT \"title\" FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in try tx.rows(search) }
+      }
+      #expect(
+        refused?.description.hasSuffix(
+          "; a virtual table is damaged, or does not fit the table that its texts are in, and the other tables may be whole: write an FTS5 index anew inside db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places, and see that triggers write to it whatever its content= table is given; another kind is dropped and made again"
+        ) == true, "\(refused.map { "\($0)" } ?? "nothing")")
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('rebuild')")
+      }
+      let titles: [String] = try await db.read { tx in try tx.values(search) }
+      #expect(titles == ["A blue boat"])
+    }
+  }
+
   @Test func totalChangesCountsTheRowsOfTheIndexsOwnTables() async throws {
     try await withScratch { folder in
       let db = try await freshDatabaseWithNotesIndex(folder)

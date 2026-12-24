@@ -141,7 +141,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// False also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21.
   public var isNotADatabase: Bool { code == SQLITE_NOTADB }
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
-  /// statement that reads them, so inside `cannotOpen` or `failed`.
+  /// statement that reads them, so inside `cannotOpen` or `failed`. True also where a full-text index does not fit the table
+  /// that has its texts, with the `extendedCode` 267: the file may be whole then.
   public var isCorrupt: Bool { code == SQLITE_CORRUPT }
   /// A foreign key refused a statement, or a commit: that of a key that is deferred, whose failure has the step `commit`. It
   /// is inside `SQLiteError.constraint`. The code does not say so in every case: where a key with RESTRICT refuses the change
@@ -502,6 +503,9 @@ extension SQLiteFailure {
     case SQLITE_FULL:
       "free space on the disk the file is on, and on that of the temporary folder, where a VACUUM or the sort of a large result writes"
     case SQLITE_READONLY: "make the file and its folder writable for this process"
+    // SQLITE_CORRUPT_VTAB: found by the index itself, with every page of the file read as it should be
+    case SQLITE_CORRUPT where extendedCode == SQLITE_CORRUPT | 1 << 8:
+      "a virtual table is damaged, or does not fit the table that its texts are in, and the other tables may be whole: write an FTS5 index anew inside db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places, and see that triggers write to it whatever its content= table is given; another kind is dropped and made again"
     case SQLITE_CORRUPT:
       "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_NOTADB:
