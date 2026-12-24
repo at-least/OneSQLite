@@ -484,10 +484,10 @@ of "A log without its database" below.
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
      meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
      - Where it told of a whole copy, and `F` is still empty, go on with the next case.
-     - Otherwise, and where the log that it has open is at `L`, copy what is at `F` to a new folder too, as the end of a
-       program writes into it, and write down its owner and its permissions. Then take "Have a running program give its
-       rows" below with each program that has the database open, which also ends it, and then steps 3 and 5 of "A log
-       without its database", in place of steps 3 to 5 here.
+     - Otherwise, and where the log that it has open is at `L`, copy what is at `F` and at `L` together to a new folder too,
+       as the end of a program writes into the file, and write down its owner and its permissions. Then take "Have a running
+       program give its rows" below with each program that has the database open, which also ends it, and then steps 3 and 5
+       of "A log without its database", in place of steps 3 to 5 here.
      - Where that log is not at `L`, go on with the last case.
    - *One copy has everything.* It has where all of this is so:
      - a program wrote one, and can be told to write another;
@@ -1123,17 +1123,21 @@ without one. Then ask it for its rows as any other.
      answers in a file of their own, as a statement replaces the row that has its key.
 7. **Read each key of step 5 that is still missing, or has such zeros still, once more, when all else of this program is
    read.** A long value that is in its memory alone is read from there only once the transaction has changed something.
-   - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, then `PRAGMA user_version = 0`, and then the
-     reads. Give no `ROLLBACK`: after it the program can answer "file is not a database" to everything.
+   - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, and that does no harm, then
+     `PRAGMA user_version = 0`, and then the reads. Give no `ROLLBACK`: after it the program can answer "file is not a
+     database" to everything.
    - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
      each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
-8. **Look that each answer that does not begin with `--` is one line that ends in `);`, and ask the owner of the data
-   which rows are missing in all that the program gave**, by a database of the rows alone as step 1 of "Write copied rows
-   into a backup" below makes it. Do not ask for those that the backup has. What the program still has can be asked for
-   now alone. Where its file was emptied, cut or written over, have it write its copy now. Where that fails, or gives
-   without an error no more than the backup has, the rows that you read are all that it gives. **Then end the program**:
-   what it writes after your reads is lost. Where you took a deleted log out of it before, do not end it yet: take that log
-   out once more, in the same way and to another new folder, as the program may have written since, and then run
+8. **Put the answers together, those of step 7 last.** The last statement for a key is the one whose row stays: run before
+   the others, a good answer of step 7 is replaced by the one with zeros, without a word. Take each line out that neither
+   begins with `--` nor is one that begins with `INSERT` and ends in `);`, as an error that the program printed: `sqlite3`
+   takes such a line and the next one for one statement, and writes neither. **Then ask the owner of the data which rows are
+   missing in all that the program gave, or have zeros still**, by a database of the rows alone as step 1 of "Write copied
+   rows into a backup" below makes it. Do not ask for those that the backup has. What the program still has can be asked for
+   now alone. Where its file was emptied, cut or written over, have it write its copy now. Where it has no way to, or that
+   fails, or gives without an error no more than the backup has, the rows that you read are all that it gives. **Then end the
+   program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not end it yet: take
+   that log out once more, in the same way and to another new folder, as the program may have written since, and then run
    `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
 
 ## See whose a log is
@@ -1421,7 +1425,8 @@ each have rows" below.
      that was not saved: delete nothing for it, and tell the owner.
    - Where the backup's tables have other definitions than those that were copied out, make that change first.
 
-   Where you have no backup, the database of step 1 is the result, and the owner is told the same of it.
+   Where you have no backup, the database of step 1 is the result. Name to the owner the same rows and keys of it as in the
+   third point above, those with zeros first, and in step 3 leave out what is compared with a backup.
 3. **Look at the result**: `PRAGMA integrity_check` says `ok`, and with a second copy of the backup attached as `"old"`,
    `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2, but those that the owner had changed
    or deleted there. Compare the result with the other backups of the owner in the same way, and tell them of each row that
