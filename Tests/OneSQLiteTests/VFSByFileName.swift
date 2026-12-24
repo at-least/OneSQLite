@@ -79,6 +79,8 @@ enum VFSByFileName {
   /// On a file opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right before SQLite
   /// opens a file by this name there for the second time, which `SQLiteDatabase` does for its first reader.
   static let actedOnBeforeItsSecondOpen = "acted-on-before-its-second-open.db"
+  /// The same, but run twice: right before that second open, and right after it.
+  static let actedOnAroundItsSecondOpen = "acted-on-around-its-second-open.db"
   private static let foldersOpenedOnce = Mutex<Set<String>>([])
 
   private static func isSecondOpen(of path: String) -> Bool {
@@ -170,9 +172,12 @@ enum VFSByFileName {
         errno = EMFILE
         return SQLITE_CANTOPEN
       }
-      if path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpen),
+      let isActedOnAfterItToo = path.hasSuffix(VFSByFileName.actedOnAroundItsSecondOpen)
+      var actAfterTheOpen: Act?
+      if isActedOnAfterItToo || path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpen),
         VFSByFileName.isSecondOpen(of: path), let act = VFSByFileName.takeAct(for: path)
       {
+        if isActedOnAfterItToo { actAfterTheOpen = act }
         let answer = act()
         guard answer == SQLITE_OK else {
           unsafe file?.pointee.pMethods = nil
@@ -184,6 +189,10 @@ enum VFSByFileName {
         let open = unsafe vfs.pointee.xOpen
       else { return SQLITE_CANTOPEN }
       let code = unsafe open(vfs, name, file, flags, flagsOpened)
+      if code == SQLITE_OK, let act = actAfterTheOpen {
+        let answer = act()
+        guard answer == SQLITE_OK else { return answer }
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.onFAT), let file = unsafe file,
         let methods = unsafe file.pointee.pMethods
       {

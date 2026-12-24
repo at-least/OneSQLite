@@ -62,10 +62,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
-  says. An open during which another program puts another file at the path, or points a link in it elsewhere, throws
-  `.cannotOpen`: the writer and the readers open the file one after the other, and would have two. A log (`-wal`) or a journal
-  of the old file that is still beside the new one is moved to another folder before the next open, as SQLite would write
-  it into the new file. So a program that puts a database in another's place has every program close that one first.
+  says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile, moves or deletes the one that
+  is there, or points a link in the path elsewhere: the writer and the readers open the file one after the other, and would
+  have two. The words say which of these it was, and "A file that was replaced during the open" below has the steps. So a
+  program that puts a database in another's place has every program close that one first.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
@@ -467,6 +467,73 @@ section, take it as it stands there, with what is said here for it.
    - Where you took a log out together with that file in step 4, or found it beside the file in step 3, copy that log back
      too: first the log to `L`, then the file to `F`. Without it the last writes are missing. The log that would damage the
      file is one of another moment, and this one is of the same.
+
+## A file that was replaced during the open
+
+An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path was not the
+same for all of its connections. It wrote nothing to either file, and left the log as it was. The log is moved away only where
+another file was put there and brought no log of its own. Everywhere else the log stays, as moving it away loses rows.
+
+`L`, `F` and the three rules are those of "A log without its database" above: the error carries `L` as its `log`. A file at `F`
+with `-shm` after its name holds no rows: leave it where it is.
+
+In each case, find first what put, moved or deleted the file, or pointed the link elsewhere, such as a script that runs each
+night. See that it does not do so again while a program opens the database or has it open.
+
+What is at `F` can have changed since the error was printed. So look next, with `ls -l 'F'`: where no file is there, take the
+case of no file, whatever the words said. Where one is there though the words said that none was, ask who put it there: it is
+another file, or the one from before that was moved back, which is the last case.
+
+*Another file was put at `F`.* Do this in this order:
+
+1. Let no program open the database before step 5, by this path or by another path or link that leads there, and see that
+   nothing starts one by itself.
+2. Find the programs that still have the old file open: run `sudo lsof -p <pid>` for each running program that uses this
+   database. The old file has `(deleted)` after its name there, or a new name. Where such a program has a log open too, note
+   whether that has `(deleted)` after its name.
+3. Find out whose the log at `L` is, where one with bytes is there.
+   - `sudo lsof 'L'` names a program that has the old file open: the log is the old file's.
+   - Such a program has a log open that is `(deleted)`: the one at `L` took its place, and is the new file's.
+   - No program has the old file open: ask who runs the program that put the new file there, or read what that program does.
+     Where it put a log there together with the new file, the log is the new file's, and otherwise it is the old file's.
+   - You cannot find it out: copy the file and the log together into one new folder, and the file alone into another, and
+     open the database in each of the two folders with a program, and not the one at `F`. Ask the owner of the data which of
+     the two has the right rows. Where it is the one with the log, the log is the new file's, and otherwise the old file's.
+4. Save what is still needed of the old file, end the programs, and then move its log away.
+   - A deleted file is gone with the last program that has it open. Where the owner of the data still needs its rows, or you
+     cannot ask, take it out first, with its log, as "Take a deleted file out of a program on Linux" below says. The
+     file and its log stay together in one folder, under their names. To see their rows open a copy of the two, as an open
+     changes them. Tell the owner where they are.
+   - End each program that has the old file open, by `sudo kill -KILL <pid>` where you stopped it to take the file out, and
+     otherwise by its own way or by `sudo kill <pid>`. Its end changes neither the new file nor a log that came with it.
+   - Leave the log at `L` where it is the new file's: it may hold that file's last writes.
+   - Move it to a new folder where it is the old file's, and keep it, as it may hold the old file's last writes. SQLite would
+     write it into the new file, whose rows are then lost.
+   - Do the same with a journal, the file at `F` with `-journal` after its name: it is the new file's only where it was put
+     there together with it.
+5. Open the database again.
+
+*No file is at `F`.* End no program that has the database open, and leave the log where it is. Open the database again as
+`.mustExist`, and as nothing else:
+
+- It throws `SQLiteError.logWithoutDatabase` where the log has bytes. Take the steps of "A log without its database" from its
+  first on.
+- It throws `SQLiteError.noFile` where no log with bytes is there. Make no new database, though the words of that error say
+  how. Where the file was moved, ask the owner of the data first which file it is now: an older copy opens too, and lacks
+  the last writes. Keep a copy of it, move it back, first the log where one is beside it and then the file, and open the
+  database again. Where the file was deleted, `sudo lsof +L1` names a program that still has it open, and "Take a deleted
+  file out of a program on Linux" below takes it out.
+
+*A link in the path was pointed to another file.* `F` is the file that the path leads to now, as `readlink -f` shows. That
+file is a database of its own, and a log or a journal beside it is its own: leave both there. Ask the owner of
+the data whether it is the right one. A program that has the file from before open, as `sudo lsof -p <pid>` shows, still
+writes to that one: end it before you open the database again. Keep the file from before with its log, and tell the owner, as
+what was written there since the link was changed is in it alone.
+
+*Another file was at `F` for a time, and the one from before is there again.* A log or a journal beside it is its own: leave
+both there, and open the database again.
+
+An open that goes well writes the log into the file sooner or later, so that a log which you left may be gone afterwards.
 
 ## Take a deleted file out of a program on Linux
 

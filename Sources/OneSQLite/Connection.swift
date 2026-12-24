@@ -789,9 +789,16 @@ final class ReadLimit: Sendable {
     String(decoding: path.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
   }
 
-  /// The path of the file that SQLite opened, every link in the caller's followed, or nil where that file is there no more: it
-  /// was moved or deleted, or another put in its place. SQLite asks the system once, by the path, and compares the inode.
-  var pathOfItsFileIfStillThere: [CChar]? {
+  /// The file that a connection has open.
+  struct ItsFile: Sendable {
+    /// As SQLite opened it, every link in the caller's path followed: its bytes and the 0 that ends them.
+    let path: [CChar]
+    /// False where it was moved or deleted since, or another file put in its place.
+    let isStillThere: Bool
+  }
+
+  /// SQLite asks the system once, by the path, and compares the inode.
+  var itsFile: ItsFile {
     var hasMoved: Int32 = 0
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &hasMoved)
     guard code == SQLITE_OK else {
@@ -799,17 +806,35 @@ final class ReadLimit: Sendable {
         "a fault of OneSQLite: SQLite did not say whether the file it has open is still at its path (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_HAS_MOVED"
       )
     }
-    guard hasMoved == 0 else { return nil }
     let path: UnsafePointer<CChar> = unsafe sqlite3_db_filename(handle, "main")
-    return unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path)))
+    return ItsFile(
+      path: unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0],
+      isStillThere: hasMoved == 0)
   }
 
-  static func refusedAsItsFileWasReplaced(_ path: String, busyTimeout: Duration) -> SQLiteError {
-    let log = log(ofDatabaseAt: path)
+  /// The words say which case was met, by one more look at the path, as the log is moved away in one of them alone. What a
+  /// program puts there after that look they cannot know: so the words of a path with no file have the reader look again.
+  static func refusedAsItsFileWasReplaced(
+    _ path: String, ofTheWriter writers: ItsFile, busyTimeout: Duration
+  ) -> SQLiteError {
+    let resolved = FileLayer.resolved(path)
+    let log = resolved.map { said(Self.log(beside: $0)) }
+    let namedLog = log.map { "`\($0)`" } ?? "-wal"
+    var found = stat()
+    let words =
+      if unsafe stat(path, &found) != 0 {
+        "the file was moved or deleted, and none was at the path as the open was refused. A wrong step now loses rows. End no program that has the file open, and leave the log (\(namedLog)) where it is, as it may hold the last writes. Look whether a file is at the path by now. Where none is, open again as .mustExist: where the log has bytes, SQLiteError.logWithoutDatabase then says what to do. Where one is, it is another file or the one from before, and the steps tell what to do with the log for each"
+      } else if resolved != writers.path {
+        "a link in the path was pointed to another file. A log or a journal beside that file is its own: leave both there, and open again"
+      } else if writers.isStillThere {
+        "another file was at the path for a time, and the one from before is there again. A log or a journal beside it is its own: leave both there, see that no program puts files at the path, and open again"
+      } else {
+        "another file was put at the path. A wrong step now loses rows. Let no program open the path. Look for a log (\(namedLog)) and a journal (-journal) beside the new file. One that was put there together with the new file belongs to it and stays. Any other is the old file's, and SQLite would write it into the new file. Where you do not know whose it is, move nothing and end nothing, and go by the steps, which tell how to find out by the programs that still have the old file open. Then take what you still need out of the old file, end every program that has it open, and move a log or a journal of the old file to a new folder, where you keep it, as it may hold the last writes. Then open again"
+      }
     return refusedToOpen(
       path, log: log,
-      saying:
-        "while this open was under way another file was put at the path, or the file was moved or deleted, so that not all of its connections would have the file at the path: let the program that does so end, and before you open the path again look for a log (\(log ?? "-wal")) or a journal (-journal) beside it: one that the program did not put there with the new file is the old one's, and SQLite would write it into the new file, whose rows are lost by that: move it to another folder first",
+      saying: "while this open was under way " + words
+        + ". The steps for each case are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open",
       busyTimeout: busyTimeout)
   }
 
