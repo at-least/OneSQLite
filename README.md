@@ -1569,7 +1569,9 @@ mistake.
      row to which one refers, there is nothing to join in B: compare the columns that refer then, which are to have the
      same key in the result as in B. The row of A that has this key is the one that B means where it was there before they
      parted: the backup from then shows it, and without one ask the owner of the rows of A to which rows of B refer so,
-     shown as one list.
+     shown as one list. Where it was not there then, the row that B means is lost, and the one of A is another. Ask the owner
+     to which row it is to refer. Where they do not know, give the column a key that no row has, and tell them the row and the
+     key that it had: `PRAGMA foreign_key_check` names it then, as it does in B.
    - Compare the result with the owner's backups too, and tell them of each row that it lacks.
 
    Give the owner the list of the old keys and the new ones. Then give `PRAGMA journal_mode = DELETE`, end `sqlite3`, and go
