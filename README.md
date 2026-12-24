@@ -556,17 +556,18 @@ target of the link. The old path is the one by which programs had the database o
 another section, its `F` and its `L` are these two, those of the new path. Delete nothing in these steps.
 
 1. **End each program that has had the database open since before the move, and start none before step 5.**
-   - Run `sudo lsof 'F'`, with the path in single quotes. It names each program that has the file open, by whatever path it
-     opened it, and without root it leaves out those of other users and does not say so. Where there is none it prints
-     nothing but warnings of other file systems, and ends with the exit status 1. Run `sudo lsof +L1` too, which lists the
-     open files of every program that were deleted: the old path is in it where a move to another volume deleted the file or
-     the log under a program. Look at the old path itself with `ls -l`: that there is no such file is as it should be. Where
-     a file is there again, a program made it since, as a new database: `sudo lsof` with that path names that program, and it
-     is ended too. No other program need be looked for, as one that has the file not open has no row of it. But see that none
-     is started with the old path, by itself or by a supervisor: it could make a new database there.
+   - Run `sudo lsof 'F'`, with the quotes and as root, for the reasons in step 1 of "A log without its database" below. It
+     names each program that has the file open, by whatever path it opened it. Where there is none it prints nothing but
+     warnings of other file systems, and ends with the exit status 1. Run `sudo lsof +L1` too, which lists the open files of
+     every program that were deleted: the old path is in it where a move to another volume deleted the file or the log under
+     a program. Look at the old path itself with `ls -l`: that there is no such file is as it should be. Where a file is
+     there again, a program made it since, as a new database: `sudo lsof` with that path names that program, and it is ended
+     too. No other program need be looked for, as one that has the file not open has no row of it. But see that none is
+     started with the old path, by itself or by a supervisor: it could make a new database there.
    - Ask who moved the file, and who runs the programs, whether one was started with `F` as its path since the move, as steps
-     3 and 4 go by that. One that was may run on, but where step 3 ends it. Where the two commands named no other program, go
-     on to step 2. For each other one that they named, take the one of the next two points that is so.
+     3 and 4 go by that. One that was may run on, but where step 3 ends it. Where the two commands named no other program
+     with the file or its log open, go on to step 2. For each other one that has one of these open, take the one of the next
+     two points that is so.
    - *`sudo lsof +L1` names neither the file nor the log of the program, and nobody emptied one of the two or wrote over it.*
      End the program by its own way or by `sudo kill <pid>`, and where a supervisor starts it again, through the supervisor.
      See that `sudo lsof 'F'` names it no more, and only then go on. While it runs, move no log: it writes into it still.
@@ -576,8 +577,8 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
    `-wal` or with `-journal` in its name.
    - One of 0 bytes holds nothing, and counts as none in what follows. One with `-shm` in its name holds no rows. Leave them
      where they are.
-   - **Copy each one with bytes to a new folder of its own, before one is moved or a program opens the file**: what comes
-     next can change it or delete it.
+   - **Copy the file, and each one with bytes, each to a new folder of its own, before one is moved or a program opens the
+     file**: what comes next can change them or delete them.
    - Where the old folder is gone, as it was renamed or moved as a whole, all that was in it is in the new one.
    - Where nobody knows the old path, no log and no journal counts as the file's own by its name.
 3. **See that the file's own log is at `L`, and no other.** Take the first of these points that is so, and no other:
@@ -1460,7 +1461,8 @@ While you keep both files and their logs, you can begin again after a mistake.
        list, and each of the others beside that of the other side.
      - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
        which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. Where there is no
-       such backup, and one side lost a log, tell the owner so with each row that this side lacks.
+       such backup, and one side was written without a log that was lost or left behind, count each row that this side lacks
+       so too, and tell the owner of it.
      - After they parted, both can have given one key to a row of their own. Those are two rows.
 3. **List the keys that both gave to rows of their own, before you write a row.** Open a copy of the A that step 1 made, and
    `ATTACH` the B of step 1 as `"read"`. For a table `"t"` with the key `"id"` this gives each row of B whose key has
