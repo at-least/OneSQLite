@@ -326,7 +326,8 @@ public class SQLiteReadTx: ~Sendable {
     try rows(sql, atMostOne: true, oneColumn: false).first
   }
 
-  /// Nil for no row and for NULL: where the two differ, `row` is nil for no row alone.
+  /// Nil for no row and for NULL: where the two differ, `row` is nil for no row alone, and `oneValue` reads what is always
+  /// there, as a count is, into no Optional.
   public func value(_ sql: SQL) throws(SQLiteError) -> Int64? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Int? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Double? { try one(sql) }
@@ -334,6 +335,17 @@ public class SQLiteReadTx: ~Sendable {
   public func value(_ sql: SQL) throws(SQLiteError) -> String? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Data? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Date? { try one(sql) }
+
+  /// The value of a statement that always gives one row, as `SELECT count(*)`, `PRAGMA user_version` and the RETURNING of an
+  /// INSERT of one row do: no row is `SQLiteError.noRow`, and a NULL is `SQLiteError.mismatch`. Where either may come, `value`
+  /// gives nil for it. A second row and a second column are refused as `value` refuses them.
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Int64 { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Int { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Double { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Bool { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> String { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Data { try certain(sql) }
+  public func oneValue(_ sql: SQL) throws(SQLiteError) -> Date { try certain(sql) }
 
   public func values(_ sql: SQL) throws(SQLiteError) -> [Int64] { try column(sql) }
   public func values(_ sql: SQL) throws(SQLiteError) -> [Int] { try column(sql) }
@@ -360,6 +372,13 @@ public class SQLiteReadTx: ~Sendable {
   @available(
     *, unavailable,
     message:
+      "a value is read as Int64, Int, Double, Bool, String, Data or Date: read it into one of them and convert (an enum's or an id's init(rawValue:)); a column of unknown type is read through tx.row as SQLiteValue"
+  )
+  public func oneValue<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
       "values are read as an array of Int64, Int, Double, Bool, String, Data or Date, or of an Optional of one: read them into one of those and convert (an enum's or an id's init(rawValue:))"
   )
   public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
@@ -377,6 +396,13 @@ public class SQLiteReadTx: ~Sendable {
     try rows(sql, atMostOne: true, oneColumn: true).first?.onlyOptionalValue()
   }
 
+  private func certain<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T {
+    guard let row = try rows(sql, atMostOne: true, oneColumn: true).first else {
+      throw .noRow(sql: sql.text)
+    }
+    return try row.onlyValue()
+  }
+
   private func column<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T] {
     try rows(sql, atMostOne: false, oneColumn: true).map { row throws(SQLiteError) in
       try row.onlyValue()
@@ -391,7 +417,7 @@ public class SQLiteReadTx: ~Sendable {
 
   /// Runs nothing, and makes every refusal a call makes before running but those its values alone show (a NaN, a
   /// Date outside its years) and those of the call (`execute` for rows, a write in a read). The names of the result's
-  /// columns, which it returns, tell the call: none for `execute`, one for `value` and `values`.
+  /// columns, which it returns, tell the call: none for `execute`, one for `value`, `oneValue` and `values`.
   @discardableResult
   public func prepare(_ sql: SQL) throws(SQLiteError) -> [String] {
     try connection(for: sql.text).check(sql.text, pieces: sql.pieces)
@@ -427,6 +453,14 @@ public class SQLiteReadTx: ~Sendable {
   )
   @_disfavoredOverload
   public func value<T>(_ sql: String) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  @_disfavoredOverload
+  public func oneValue<T>(_ sql: String) throws(SQLiteError) -> T { fatalError("unavailable") }
 
   @available(
     *, unavailable,

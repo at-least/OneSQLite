@@ -178,8 +178,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
   private func outcome(ofOpening path: String, _ file: SQLiteFile) async throws -> Outcome {
     let db: SQLiteDatabase
     do { db = try SQLiteDatabase(path: path, file: file) } catch { return .refused(error) }
-    let tables: Int64? = try await db.read { tx in
-      try tx.value("SELECT count(*) FROM sqlite_schema")
+    let tables: Int64 = try await db.read { tx in
+      try tx.oneValue("SELECT count(*) FROM sqlite_schema")
     }
     await db.close()
     return .opened(tables: tables)

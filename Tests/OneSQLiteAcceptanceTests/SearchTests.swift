@@ -53,10 +53,7 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabaseWithNotesIndex(folder)
       func totalChanges() async throws -> Int64 {
-        try await db.write { tx in
-          let total: Int64? = try tx.value("SELECT total_changes()")
-          return try #require(total)
-        }
+        try await db.write { tx in try tx.oneValue("SELECT total_changes()") }
       }
       let before = try await totalChanges()
       try await db.write { tx in

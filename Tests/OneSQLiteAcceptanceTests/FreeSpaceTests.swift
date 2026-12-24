@@ -22,8 +22,7 @@ import Testing
   }
 
   private func freePages(of db: SQLiteDatabase) async throws -> Int {
-    let pages: Int? = try await db.read { tx in try tx.value("PRAGMA freelist_count") }
-    return try #require(pages)
+    try await db.read { tx in try tx.oneValue("PRAGMA freelist_count") }
   }
 
   @Test func aTextAnotherSQLiteRemovedAndLeftInTheFileGoesWithAVacuumAndTheLogEmptied() async throws

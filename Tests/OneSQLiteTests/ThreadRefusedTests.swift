@@ -54,7 +54,7 @@ import Testing
           limit.rlim_cur = limit.rlim_max
           try #require(unsafe setrlimit(addressSpace, &limit) == 0)
           let db = try SQLiteDatabase(path: path, file: .mustExist)
-          let one: Int? = try await db.write { tx in try tx.value("SELECT 1") }
+          let one: Int = try await db.write { tx in try tx.oneValue("SELECT 1") }
           #expect(one == 1)
           // each thread takes its name as it first runs, which the open does not wait for
           let all = (0..<4).map { "sqlite reader \($0)" } + ["sqlite writer 0"]

@@ -57,7 +57,7 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let lengths: [Int64?] = try await db.read { tx in
-        try Self.names.map { try tx.value(SQL(trusted: "SELECT length(CAST('\($0)' AS BLOB))")) }
+        try Self.names.map { try tx.oneValue(SQL(trusted: "SELECT length(CAST('\($0)' AS BLOB))")) }
       }
       #expect(lengths == [5, 6])
     }
@@ -168,7 +168,7 @@ import Testing
       await #expect(throws: SQLiteError.connectionSetting(sql: sql.text)) {
         try await db.write { tx in try tx.execute(sql) }
       }
-      let checked: String? = try await db.read { tx in try tx.value("PRAGMA QUICK_CHECK(1)") }
+      let checked: String = try await db.read { tx in try tx.oneValue("PRAGMA QUICK_CHECK(1)") }
       #expect(checked == "ok")
     }
   }

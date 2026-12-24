@@ -76,7 +76,8 @@ import Testing
           try tx.forEachRow("SELECT \"x\" FROM \"log\"") { _ in throw Enough() }
         }
       }
-      let written: Int64? = try await db.read { tx in try tx.value("SELECT count(*) FROM \"log\"") }
+      let written: Int64 = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"log\"")
+      }
       #expect(written == 0, "the error that left the body rolled it back")
     }
   }
@@ -95,8 +96,8 @@ import Testing
           let taken: [Int64] = try tx.values(from(x))
           var given: [Int64] = []
           try tx.forEachRow(from(x)) { inner in given.append(try inner["x"]) }
-          let largest: Int64? = try tx.value("SELECT max(\"x\") FROM \"t\"")
-          seen.append("\(x): \(taken) \(given) \(largest ?? 0)")
+          let largest: Int64 = try tx.oneValue("SELECT max(\"x\") FROM \"t\"")
+          seen.append("\(x): \(taken) \(given) \(largest)")
         }
         return seen
       }

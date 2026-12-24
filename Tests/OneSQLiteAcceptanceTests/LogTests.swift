@@ -192,7 +192,7 @@ extension FileTests {
       try await db.emptyWriteAheadLog()
       let after = try filesHolding(textToForget, ofDatabaseAt: left.appending(path: "test.db").path)
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
-      let rows: Int? = try await db.read { tx in try tx.value("SELECT count(*) FROM \"notes\"") }
+      let rows: Int = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"notes\"") }
       #expect(rows == 1, "the rows of notes, whose write was in the log alone")
       await db.close()
     }
@@ -260,7 +260,7 @@ extension FileTests {
         switch what {
         case "more statements than a connection keeps":
           for n in 0..<200 {
-            let found: Int? = try tx.value("SELECT \(literal: n)")
+            let found: Int = try tx.oneValue("SELECT \(literal: n)")
             #expect(found == n)
           }
         case "a prepare": try tx.prepare("SELECT \"x\" FROM \"t\" WHERE \"x\" = \(1)")

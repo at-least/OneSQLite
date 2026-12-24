@@ -22,19 +22,8 @@ public func freshDatabase(_ folder: URL) async throws -> SQLiteDatabase {
   return db
 }
 
-public func rowCountOfT(in db: SQLiteDatabase, file: String = #fileID, line: Int = #line)
-  async throws -> Int64
-{
-  let rows: Int64? = try await db.read { tx in
-    try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"]
-  }
-  guard let rows else {
-    throw TestSupportFailure(
-      "rowCountOfT(in:), called at \(file):\(line), got no number from SELECT count(*) AS \"n\" FROM \"t\", wanted the one row SQLite always gives for it: "
-        + "look at how OneSQLite's tx.row reads a row, in Sources/OneSQLite/Database.swift and Sources/OneSQLite/Row.swift"
-    )
-  }
-  return rows
+public func rowCountOfT(in db: SQLiteDatabase) async throws -> Int64 {
+  try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") }
 }
 
 /// A statement that counts to 100,000,000. It runs far past any test's limit, yet ends: a limit that stops nothing

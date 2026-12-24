@@ -633,10 +633,7 @@ import Testing
           )
         }
       }
-      let pageSize = try await db.read { tx in
-        let size: Int? = try tx.value("PRAGMA page_size")
-        return try #require(size)
-      }
+      let pageSize: Int = try await db.read { tx in try tx.oneValue("PRAGMA page_size") }
       try executeWithoutSecureDelete("INSERT INTO \"t\" (\"x\") VALUES (1)", onDatabaseAt: path)
       try await db.emptyWriteAheadLog()
       let file = try FileHandle(forUpdating: URL(filePath: path))

@@ -14,9 +14,9 @@ import Testing
       let read = Task {
         try await db.read { tx in
           let first: Int64? =
-            afterFirstSelect ? try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] : nil
+            afterFirstSelect ? try tx.oneValue("SELECT count(*) FROM \"t\"") : nil
           try latch.hold()
-          let second: Int64? = try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"]
+          let second: Int64 = try tx.oneValue("SELECT count(*) FROM \"t\"")
           return [first, second]
         }
       }
@@ -212,8 +212,8 @@ import Testing
           try tx.execute("DROP TABLE \"owners\"")
           try tx.execute("ALTER TABLE \"owners_new\" RENAME TO \"owners\"")
         }
-        let owned: Int64? = try await db.read { tx in
-          try tx.row("SELECT count(*) AS \"n\" FROM \"owned\"")?["n"]
+        let owned: Int64 = try await db.read { tx in
+          try tx.oneValue("SELECT count(*) FROM \"owned\"")
         }
         #expect(owned == 1)
         let refused = await #expect(throws: SQLiteError.self) {
@@ -262,8 +262,8 @@ import Testing
       }
       #expect(kept == [1, 2, 3])
       try await db.write { tx in try tx.execute("INSERT INTO \"big\" (\"body\") VALUES ('y')") }
-      let after: Int64? = try await db.read { tx in
-        try tx.row("SELECT count(*) AS \"n\" FROM \"big\"")?["n"]
+      let after: Int64 = try await db.read { tx in
+        try tx.oneValue("SELECT count(*) FROM \"big\"")
       }
       #expect(after == 4)
     }

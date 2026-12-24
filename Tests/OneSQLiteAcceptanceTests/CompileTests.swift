@@ -210,6 +210,11 @@ private final class Anchor {}
         "SQL is a string literal at the call, each value written in it as \\(value)"
       ),
       (
+        "a String given to oneValue",
+        "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in let n: Int64 = try tx.oneValue(sql); return n }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
         "a String given to values",
         "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in let ns: [Int64] = try tx.values(sql); return ns }",
         "SQL is a string literal at the call, each value written in it as \\(value)"
@@ -234,6 +239,17 @@ private final class Anchor {}
         }
         """,
         "read it into an Optional of one of them and convert (an enum's or an id's init(rawValue:))"
+      ),
+      (
+        "one value read as a type outside the closed set",
+        """
+        enum Lane: String { case draft }
+        _ = try await db.read { tx in
+          let lane: Lane = try tx.oneValue("SELECT 'draft' AS lane")
+          return lane == .draft
+        }
+        """,
+        "read it into one of them and convert (an enum's or an id's init(rawValue:))"
       ),
       (
         "values read as a type outside the closed set",
@@ -284,9 +300,10 @@ private final class Anchor {}
             try tx.forEachRow("SELECT x FROM t") { row in
               try tx.execute("UPDATE u SET x = \\(try row["x"] as Int64)")
             }
-            let n: Int? = try tx.value("SELECT count(*) FROM t")
-            let found: [Int64?] = try tx.values("SELECT x FROM t LIMIT \\(literal: n ?? 0)")
-            return found.compactMap { $0 }
+            let n: Int = try tx.oneValue("SELECT count(*) FROM t")
+            let first: Int64? = try tx.value("SELECT x FROM t ORDER BY x LIMIT 1")
+            let found: [Int64?] = try tx.values("SELECT x FROM t LIMIT \\(literal: n)")
+            return found.compactMap { $0 ?? first }
           }
           _ = ids
           try await db.emptyWriteAheadLog()

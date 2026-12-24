@@ -1,3 +1,4 @@
+import Foundation
 import OneSQLite
 import TestSupport
 import Testing
@@ -124,6 +125,69 @@ extension StatementTests {
           )
           return
         }
+      }
+    }
+  }
+
+  @Test func oneValueIsNoOptionalInAReadAndAWriteAlikeAndRefusesNoRowASecondOneAndNULL()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let none: SQL = "SELECT \"x\" FROM \"t\" WHERE \"x\" = \(9)"
+      let several: SQL = "SELECT \"x\" FROM \"t\""
+      let wide: SQL = "SELECT \"x\", \"x\" + 1 AS \"next\" FROM \"t\" WHERE \"x\" = 9"
+      let null: SQL = "SELECT max(\"x\") AS \"m\" FROM \"t\" WHERE \"x\" = 9"
+      let reads: @Sendable (SQLiteReadTx) throws -> [Int64] = { tx in
+        #expect(throws: SQLiteError.noRow(sql: none.text)) { try tx.oneValue(none) as Int64 }
+        #expect(throws: SQLiteError.severalRows(sql: several.text)) {
+          try tx.oneValue(several) as Int64
+        }
+        #expect(throws: SQLiteError.notOneColumn(sql: wide.text, columns: ["x", "next"])) {
+          try tx.oneValue(wide) as Int64
+        }
+        #expect(
+          throws: SQLiteError.mismatch(
+            column: "m", sql: null.text, wanted: "Int64", found: .null)
+        ) { try tx.oneValue(null) as Int64 }
+        return [
+          try tx.oneValue("SELECT count(*) FROM \"t\""), try tx.oneValue("PRAGMA user_version"),
+        ]
+      }
+      let ofTheWrite = try await db.write { tx in
+        try tx.execute("PRAGMA user_version = 7")
+        let made: Int64 = try tx.oneValue(
+          "INSERT INTO \"t\" (\"x\") VALUES (4) RETURNING \"x\"")
+        #expect(made == 4)
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (5)")
+        let missed: SQL = "UPDATE \"t\" SET \"x\" = 1 WHERE \"x\" = \(9) RETURNING \"x\""
+        #expect(throws: SQLiteError.noRow(sql: missed.text)) { try tx.oneValue(missed) as Int64 }
+        return try reads(tx)
+      }
+      #expect(ofTheWrite == [2, 7])
+      #expect(try await db.read(reads) == [2, 7])
+    }
+  }
+
+  @Test func oneValueReadsEachTypeThatValueReads() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let date = Date(timeIntervalSinceReferenceDate: 700_000_000.5)
+      try await db.read { tx in
+        let int64: Int64 = try tx.oneValue("SELECT 3")
+        #expect(int64 == 3)
+        let int: Int = try tx.oneValue("SELECT 3")
+        #expect(int == 3)
+        let double: Double = try tx.oneValue("SELECT 2.5")
+        #expect(double == 2.5)
+        let bool: Bool = try tx.oneValue("SELECT 1")
+        #expect(bool)
+        let string: String = try tx.oneValue("SELECT 'a'")
+        #expect(string == "a")
+        let data: Data = try tx.oneValue("SELECT x'0001'")
+        #expect(data == Data([0, 1]))
+        let stored: Date = try tx.oneValue("SELECT \(date)")
+        #expect(stored == date)
       }
     }
   }
@@ -454,8 +518,8 @@ extension TransactionTests {
       #expect(steps > 0, "EXPLAIN of \(writing) gave no step")
       let after: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(after == [1])
-      let tables: Int64? = try await db.read { tx in
-        try tx.value("SELECT count(*) FROM sqlite_schema")
+      let tables: Int64 = try await db.read { tx in
+        try tx.oneValue("SELECT count(*) FROM sqlite_schema")
       }
       #expect(tables == 1)
     }
@@ -550,7 +614,7 @@ extension StatementTests {
         #expect(throws: SQLiteError.insertWithoutRowid(sql: viewed.text, table: .view)) {
           try tx.insert(viewed)
         }
-        let rows: Int64? = try tx.value("SELECT count(*) FROM \"t\"")
+        let rows: Int64 = try tx.oneValue("SELECT count(*) FROM \"t\"")
         #expect(rows == 0)
       }
     }
@@ -702,7 +766,7 @@ extension StatementTests {
         )
         try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
         try tx.insert("INSERT INTO \"t\" (\"x\") VALUES (1)")
-        let earlier: Int64? = try tx.value("SELECT last_insert_rowid()")
+        let earlier: Int64 = try tx.oneValue("SELECT last_insert_rowid()")
 
         // a WITHOUT ROWID table and a view: SELECT last_insert_rowid() still gives the earlier insert's id
         let kinds: [(SQL, SQLiteInsertTarget)] = [
@@ -715,14 +779,14 @@ extension StatementTests {
             try tx.insert(sql)
           }
           try tx.execute(sql)
-          let after: Int64? = try tx.value("SELECT last_insert_rowid()")
+          let after: Int64 = try tx.oneValue("SELECT last_insert_rowid()")
           #expect(
             after == earlier,
             "SELECT last_insert_rowid() after tx.execute(\(sql.text)) gives another id than before it, want the earlier insert's: where it gives the row's own, the words of the refusal may name it as the fix"
           )
           #expect(
             refused?.description.contains("last_insert_rowid") == false,
-            "the words for \(sql.text) name SELECT last_insert_rowid(), which gives \(after.map { "\($0)" } ?? "NULL"), an earlier insert's id"
+            "the words for \(sql.text) name SELECT last_insert_rowid(), which gives \(after), an earlier insert's id"
           )
         }
 
@@ -736,13 +800,13 @@ extension StatementTests {
         let returned = try tx.row(
           "INSERT INTO \"found\" (\"words\") VALUES (\("c d")) RETURNING rowid AS \"id\"")
         let id: Int64? = try returned?["id"]
-        let made: Int64? = try tx.value("SELECT max(rowid) FROM \"found\"")
+        let made: Int64 = try tx.oneValue("SELECT max(rowid) FROM \"found\"")
         #expect(id == -1, "a RETURNING of an FTS5 table's rowid SQLite chose gives -1")
         #expect(made == 1)
         // the words' fix gives the id
         try tx.execute(searched)
-        let afterExecute: Int64? = try tx.value("SELECT last_insert_rowid()")
-        let latest: Int64? = try tx.value("SELECT max(rowid) FROM \"found\"")
+        let afterExecute: Int64 = try tx.oneValue("SELECT last_insert_rowid()")
+        let latest: Int64 = try tx.oneValue("SELECT max(rowid) FROM \"found\"")
         #expect(afterExecute == latest)
         #expect(latest == 2)
         #expect(

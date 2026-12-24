@@ -13,10 +13,7 @@ import Testing
         let size = try FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber
         return try #require(size).int64Value
       }
-      let pageSize = try await db.read { tx in
-        let size: Int64? = try tx.value("PRAGMA page_size")
-        return try #require(size)
-      }
+      let pageSize: Int64 = try await db.read { tx in try tx.oneValue("PRAGMA page_size") }
       let pagesBefore = try await db.pagesWritten()
       let sizeBefore = try logSize()
       try await db.write { tx in
@@ -43,10 +40,7 @@ import Testing
         )
       }
       func totalChanges() async throws -> Int64 {
-        try await db.write { tx in
-          let total: Int64? = try tx.value("SELECT total_changes()")
-          return try #require(total)
-        }
+        try await db.write { tx in try tx.oneValue("SELECT total_changes()") }
       }
       let before = try await totalChanges()
       let pagesBefore = try await db.pagesWritten()
@@ -54,7 +48,7 @@ import Testing
       #expect(try await db.pagesWritten() == pagesBefore, "reading the count wrote pages")
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)") }
       #expect(try await totalChanges() - before == 6)
-      let ofAReader: Int64? = try await db.read { tx in try tx.value("SELECT total_changes()") }
+      let ofAReader: Int64 = try await db.read { tx in try tx.oneValue("SELECT total_changes()") }
       #expect(ofAReader == 0)
     }
   }
@@ -66,8 +60,7 @@ import Testing
       let db = try await freshDatabase(folder)
       let counts: [Int64] = try await db.write { tx in
         func totalChanges() throws -> Int64 {
-          let total: Int64? = try tx.value("SELECT total_changes()")
-          return try #require(total)
+          try tx.oneValue("SELECT total_changes()")
         }
         var counts = [try totalChanges()]
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
@@ -96,8 +89,7 @@ import Testing
   }
   private static func counts(of sql: SQL, _ tx: SQLiteWriteTx) throws -> Counts {
     func totalChanges() throws -> Int64 {
-      let total: Int64? = try tx.value("SELECT total_changes()")
-      return try #require(total)
+      try tx.oneValue("SELECT total_changes()")
     }
     let before = try totalChanges()
     let changed = try tx.execute(sql)

@@ -164,23 +164,23 @@ extension StatementTests {
         _ = try await db.write { tx in try tx.rows(SQL(trusted: behind)) }
       }
       let after = try await db.write { tx in
-        let keys: Int64? = try tx.row("PRAGMA foreign_keys")?["foreign_keys"]
-        let locking: String? = try tx.row("PRAGMA locking_mode")?["locking_mode"]
-        let timeout: Int64? = try tx.row("PRAGMA busy_timeout")?["timeout"]
-        let journal: String? = try tx.row("PRAGMA journal_mode")?["journal_mode"]
-        let readOnly: Int64? = try tx.row("PRAGMA query_only")?["query_only"]
+        let keys: Int64 = try tx.oneValue("PRAGMA foreign_keys")
+        let locking: String = try tx.oneValue("PRAGMA locking_mode")
+        let timeout: Int64 = try tx.oneValue("PRAGMA busy_timeout")
+        let journal: String = try tx.oneValue("PRAGMA journal_mode")
+        let readOnly: Int64 = try tx.oneValue("PRAGMA query_only")
         let attached = try tx.rows("PRAGMA database_list").map { try $0["name"] as String }
         let temporary = try tx.rows("SELECT \"name\" FROM sqlite_temp_schema").count
-        let version: Int64? = try tx.row("PRAGMA temp.user_version")?["user_version"]
-        let deferred: Int64? = try tx.value("PRAGMA defer_foreign_keys")
+        let version: Int64 = try tx.oneValue("PRAGMA temp.user_version")
+        let deferred: Int64 = try tx.oneValue("PRAGMA defer_foreign_keys")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         return
-          "\(keys ?? -1) \(locking ?? "") \(timeout ?? -1) \(journal ?? "") \(readOnly ?? -1) \(attached) \(temporary) \(version ?? -1) \(deferred ?? -1)"
+          "\(keys) \(locking) \(timeout) \(journal) \(readOnly) \(attached) \(temporary) \(version) \(deferred)"
       }
       // reading sqlite_temp_schema is what lists "temp"
       #expect(
         after == "1 normal 0 wal 0 [\"main\", \"temp\"] 0 0 0",
-        "after the refused \(setting) the writer's connection has \(after): in order foreign_keys, locking_mode, busy_timeout, journal_mode, query_only, the attached databases, the count of temporary objects, temp.user_version and defer_foreign_keys, where -1 or an empty text is a PRAGMA that gave no value"
+        "after the refused \(setting) the writer's connection has \(after): in order foreign_keys, locking_mode, busy_timeout, journal_mode, query_only, the attached databases, the count of temporary objects, temp.user_version and defer_foreign_keys"
       )
     }
   }
@@ -191,10 +191,10 @@ extension StatementTests {
   @Test func nothingOfARefusedCallsSecondStatementActsNotEvenWhatActsAtItsParse() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let deferred: Int64? = try await db.write { tx in
+      let deferred: Int64 = try await db.write { tx in
         let behind: SQL = "SELECT 1 AS \"x\"; PRAGMA defer_foreign_keys = ON"
         #expect(throws: SQLiteError.severalStatements(sql: behind.text)) { _ = try tx.rows(behind) }
-        return try tx.value("PRAGMA defer_foreign_keys")
+        return try tx.oneValue("PRAGMA defer_foreign_keys")
       }
       #expect(deferred == 0)
     }
@@ -268,11 +268,10 @@ extension FileTests {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      let pageSize: Int? = try await db.read { tx in try tx.value("PRAGMA page_size") }
+      let secondPage: Int = try await db.read { tx in try tx.oneValue("PRAGMA page_size") }
       await db.close()
       let path = folder.appending(path: "test.db")
       var bytes = try Data(contentsOf: path)
-      let secondPage = try #require(pageSize)
       bytes.replaceSubrange(secondPage..<secondPage + 8, with: Data(repeating: 0xEE, count: 8))
       try bytes.write(to: path)
       let damaged = try SQLiteDatabase(path: path.path, file: .madeIfMissing)

@@ -124,7 +124,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       #expect(
         rows == (given.log == .none ? [1] : [1, 2]), "1 was in the file and 2 in the log alone")
-      let version: Int64? = try await putBack.read { tx in try tx.value("PRAGMA user_version") }
+      let version: Int64 = try await putBack.read { tx in try tx.oneValue("PRAGMA user_version") }
       #expect(version == (given.log == .withTheFirstPage ? 7 : 0))
       await putBack.close()
     }
@@ -400,8 +400,8 @@ struct WrongFileCase: CustomTestStringConvertible {
         }
       } else {
         let db = try SQLiteDatabase(path: path, file: file)
-        let tables: Int64? = try await db.read { tx in
-          try tx.value("SELECT count(*) FROM sqlite_schema")
+        let tables: Int64 = try await db.read { tx in
+          try tx.oneValue("SELECT count(*) FROM sqlite_schema")
         }
         #expect(tables == 0)
         await db.close()
@@ -530,8 +530,8 @@ struct WrongFileCase: CustomTestStringConvertible {
         journalLeft = journal
       } else {
         let db = try SQLiteDatabase(path: emptied, file: file)
-        let tables: Int? = try await db.read { tx in
-          try tx.value("SELECT count(*) FROM sqlite_schema")
+        let tables: Int = try await db.read { tx in
+          try tx.oneValue("SELECT count(*) FROM sqlite_schema")
         }
         #expect(tables == 0)
         await db.close()
@@ -548,8 +548,8 @@ struct WrongFileCase: CustomTestStringConvertible {
       try stopped.write(to: URL(filePath: back))
       try journal.write(to: URL(filePath: back + "-journal"))
       let db = try SQLiteDatabase(path: back, file: .mustExist)
-      let rows: Int? = try await db.read { tx in
-        try tx.value("SELECT count(*) FROM \"t\" WHERE \"text\" LIKE 'before-%'")
+      let rows: Int = try await db.read { tx in
+        try tx.oneValue("SELECT count(*) FROM \"t\" WHERE \"text\" LIKE 'before-%'")
       }
       #expect(rows == count)
       await db.close()

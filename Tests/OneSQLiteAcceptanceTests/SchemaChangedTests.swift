@@ -100,7 +100,7 @@ enum Changer: String, CaseIterable, Sendable {
         changing: "ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER", by: changer
       ) { tx in
         let read = try Self.read("INSERT INTO \"n\" (\"a\") VALUES (5) RETURNING *", tx)
-        let rows: Int64? = try tx.value("SELECT count(*) FROM \"n\"")
+        let rows: Int64 = try tx.oneValue("SELECT count(*) FROM \"n\"")
         return (read, rows)
       }
       #expect(answers.0 == (.values([5]), 1))
@@ -123,7 +123,7 @@ enum Changer: String, CaseIterable, Sendable {
         #expect(try tx.rows(returning).count == 1)
         try tx.execute("ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER")
         #expect(try Self.read(returning, tx) == .refused(columns: ["a", "b"]))
-        #expect(try tx.value("SELECT count(*) FROM \"n\"") == 2, "want no third row written")
+        #expect(try tx.oneValue("SELECT count(*) FROM \"n\"") == 2, "want no third row written")
       }
     }
   }
@@ -184,7 +184,7 @@ enum Changer: String, CaseIterable, Sendable {
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"n\" (\"a\" INTEGER, \"b\" INTEGER) STRICT")
         #expect(try Self.read(returning, tx) == .refused(columns: ["a", "b"]))
-        #expect(try tx.value("SELECT count(*) FROM \"n\"") == 0)
+        #expect(try tx.oneValue("SELECT count(*) FROM \"n\"") == 0)
       }
     }
   }

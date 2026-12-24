@@ -323,8 +323,8 @@ import Testing
           throw CancellationError()
         }
       }
-      let version: Int64? = try await db.read { tx in
-        try tx.row("PRAGMA user_version")?["user_version"]
+      let version: Int64 = try await db.read { tx in
+        try tx.oneValue("PRAGMA user_version")
       }
       #expect(version == 3)
     }
@@ -434,8 +434,8 @@ import Testing
       let left: [Int64?] = try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         return [
-          try tx.row("SELECT count(*) AS \"n\" FROM sqlite_temp_schema")?["n"],
-          try tx.row("SELECT count(*) AS \"n\" FROM main.\"t\"")?["n"],
+          try tx.oneValue("SELECT count(*) FROM sqlite_temp_schema"),
+          try tx.oneValue("SELECT count(*) FROM main.\"t\""),
         ]
       }
       #expect(left == [0, 1])

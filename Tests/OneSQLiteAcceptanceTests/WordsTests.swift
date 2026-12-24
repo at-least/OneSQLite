@@ -43,7 +43,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .wrongCall(sql: "S", returnsRows: true),
-    "`S` returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
+    "`S` returns rows: read them with tx.rows or tx.row (one column with tx.values, tx.value or tx.oneValue), not tx.execute"
   ),
   (
     .wrongCall(sql: "S", returnsRows: false),
@@ -60,11 +60,15 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .severalRows(sql: "S"),
-    "`S` returned more than one row where one is read (tx.row, tx.value, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+    "`S` returned more than one row where one is read (tx.row, tx.value, tx.oneValue, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+  ),
+  (
+    .noRow(sql: "S"),
+    "`S` returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
   ),
   (
     .notOneColumn(sql: "S", columns: ["a", "b"]),
-    "`S` returns 2 columns (`a`, `b`) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
+    "`S` returns 2 columns (`a`, `b`) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
   ),
   (
     .nothingInserted(sql: "S"),
@@ -104,7 +108,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int64", found: .null),
-    "column `c` of `S` is NULL: read it as Int64?"
+    "column `c` of `S` is NULL: read it as Int64? (one value with tx.value, as tx.oneValue gives no nil)"
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int64", found: .text("x")),

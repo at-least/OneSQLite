@@ -28,6 +28,10 @@ let names: [String] = try await db.read { tx in
   try tx.values("SELECT \"name\" FROM \"stories\" WHERE \"id\" IN (\(ids)) ORDER BY \"id\"")
 }
 
+let count: Int = try await db.read { tx in
+  try tx.oneValue("SELECT count(*) FROM \"stories\"")
+}
+
 let story: (name: String, made: Date)? = try await db.read { tx in
   try tx.row("SELECT \"name\", \"made_at\" FROM \"stories\" WHERE \"id\" = \(id)").map {
     (try $0["name"], try $0["made_at"])
@@ -90,10 +94,13 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
   the write's own body read and returned. Four reads run side by side, and a fifth waits for one of them. Inside it:
-  `rows` and `row` (at most one row, a second refused), `values` and `value` for a statement of one column (`value` is
-  nil for no row and for NULL, which `row` tells apart), and `prepare`, which checks a statement against the schema,
-  runs nothing and returns the names of the result's columns: what a test that prepares every statement of a program
-  calls, and how it holds that `execute` is given one that returns none and `value` and `values` one of a single column.
+  `rows` and `row` (at most one row, a second refused), `values`, `value` and `oneValue` for a statement of one column, and
+  `prepare`, which checks a statement against the schema, runs nothing and returns the names of the result's columns: what a
+  test that prepares every statement of a program calls, and how it holds that `execute` is given one that returns none and
+  `value`, `oneValue` and `values` one of a single column.
+- `value` is nil for no row and for NULL, which `row` tells apart. `oneValue` is for a statement that always gives one row,
+  a count, a `PRAGMA user_version` or a RETURNING of one row, and is no Optional: no row is `SQLiteError.noRow`, and a NULL
+  is refused as a value of another type is.
 - `tx.forEachRow("SELECT …") { row in … }` is taken instead of `rows` and `values` where nothing bounds how many rows come:
   a whole table, a log, an export. Those two hold every row in memory at once, and this one gives the closure one row after
   the other and keeps none. It is in a read and in a write alike, and takes a RETURNING too. The closure may run other
@@ -629,8 +636,9 @@ At run time, before SQLite runs anything, a call is refused when
   first or a later one, where it would be a constant that orders nothing;
 - a list stands in parentheses right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS` or `IS NOT`, as in
   `"id" = (\(ids))`, where SQLite would use its first element alone: `IN (\(ids))` and `NOT IN (\(ids))` take them all;
-- `value` or `values` is given a statement of more than one column. Where a table gained a column since a `SELECT *` of it
-  was prepared, the refusal comes once SQLite has begun to read; a statement that writes is refused before it writes, always;
+- `value`, `oneValue` or `values` is given a statement of more than one column. Where a table gained a column since a
+  `SELECT *` of it was prepared, the refusal comes once SQLite has begun to read; a statement that writes is refused before
+  it writes, always;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
 - `insert` is given an INSERT whose rowid SQLite does not give back, and the error's words name the way for each:
@@ -645,7 +653,7 @@ leaves the body, all is rolled back, and a body that catches it and goes on comm
 `severalRows` and `notUTF8` say so. A row can also be read after its transaction was committed, where the body returned it.
 Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
 
-- `row`, `value` or `insert` finds a second row, or `insert` none;
+- `row`, `value`, `oneValue` or `insert` finds a second row, or `oneValue` or `insert` none;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
 - a column read is no column of the result or the name of several, or does not hold the type asked for (the error
   names the column and the SQL);

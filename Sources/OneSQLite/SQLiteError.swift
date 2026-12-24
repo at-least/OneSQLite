@@ -201,6 +201,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case wrongCall(sql: String, returnsRows: Bool)
   case writeInRead(sql: String)
   case severalRows(sql: String)
+  /// From `tx.oneValue` alone: `tx.value` gives nil there.
+  case noRow(sql: String)
   /// A write inside the closure of `tx.forEachRow` to a table that the closure's rows come from, by the statement itself, a
   /// trigger or a foreign key's action. Also an ALTER TABLE of it, and the DROP of a view among them. Nothing of it ran.
   case writeOfWhatIsRead(sql: String, table: String, readBy: String)
@@ -344,7 +346,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is a list, or the JSON of one, right after =, <>, <, IS or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
-        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
+        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values, tx.value or tx.oneValue), not tx.execute"
         : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not tx.rows or tx.row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
     case .writeOfWhatIsRead(let sql, let table, let reading):
@@ -353,10 +355,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
         + ofRowsWritten(by: sql)
     case .severalRows(let sql):
-      "\(quoted(sql)) returned more than one row where one is read (tx.row, tx.value, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+      "\(quoted(sql)) returned more than one row where one is read (tx.row, tx.value, tx.oneValue, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
         + ofRowsWritten(by: sql)
+    case .noRow(let sql):
+      "\(quoted(sql)) returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
     case .notOneColumn(let sql, let columns):
-      "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
+      "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
       "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with a RETURNING of the row's id (RETURNING \"id\", or RETURNING rowid) and read it with tx.value as an Int64?, which gives nil where no row was inserted"
     case .notAnInsert(let sql):
@@ -384,7 +388,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "column \(quoted(column)) appears more than once in the rows of \(quoted(sql)): give each its own name with AS"
     case .mismatch(let column, let sql, let wanted, let found):
       found == .null
-        ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
+        ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)? (one value with tx.value, as tx.oneValue gives no nil)"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.kind), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
     case .dateOutOfRange(let date, let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
@@ -595,7 +599,7 @@ enum ForeignKeysUnread: Hashable {
     case .mismatch(let column, _, _, let found): self = .schemaHolds(found, inColumn: column)
     case .noStatement, .severalStatements, .transactionControl, .connectionSetting, .nulInSQL,
       .notANumber, .handParameter, .valueNotAParameter, .valueOrdersNothing,
-      .listTakenForOneValue, .wrongCall, .writeInRead, .writeOfWhatIsRead, .severalRows,
+      .listTakenForOneValue, .wrongCall, .writeInRead, .writeOfWhatIsRead, .severalRows, .noRow,
       .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
