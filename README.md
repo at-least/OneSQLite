@@ -423,10 +423,9 @@ below.
 2. **Find out who has the rows.** Write down three numbers of each program that has the database open, those of its file, of
    its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path. Then take
    the first of these that is so:
-   - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: the program told
-     that it was emptied, or says "malformed", "not a database" or a disk I/O error of the code 522, or something was copied
-     over it. What a program with another `-shm` file wrote into the log is not meant, but the third case. Its numbers are
-     those at the path, and yet it alone has the rows. That the file is small beside its log is no sign of it. End nothing.
+   - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: "A log without its
+     database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
+     meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
      - Where it told of a whole copy, and `F` is still empty, go on with the next case.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` to a new folder too, as the end of a
        program writes into it, and write down its owner and its permissions. Then take "Have a running program give its
@@ -518,6 +517,18 @@ A database is its file, with the log and the journal that stood beside it at the
 damaged database, or one that lacks rows and that `PRAGMA integrity_check` still calls `ok`. A file at `F` with `-shm` after
 its name holds no rows: leave it where it is.
 
+Two things hold for every step of this section, and for those of the other sections that send here:
+
+- **A file that was cut, or written over in its place, as by `cp`, counts as one that was emptied, and not as one that was
+  renamed**, also where it was moved since and has a new name. So does a file whose log was emptied, cut or written over. The
+  program that has it open alone has its rows, and gives them before it ends. Neither the numbers of the files nor `/proc`
+  show it, as it is the same file still. It shows by the program, which says "malformed", "not a database" or a disk I/O error
+  of the code 522, or that its file was emptied; by the file, wherever it is now, where `head -c 15` of it prints
+  something else than `SQLite format 3`; or by somebody who knows what was copied over it. That a file is small beside its log
+  is no sign of it.
+- **The steps hold too where a wrong file stands at `F`**, once that one is moved away. A program that has another file open
+  than the wrong one has the lost database, and its file was deleted or renamed.
+
 Where a step says to open the database again, start a program that uses it, which opens it as `.mustExist` where a step names
 no other way. From then on, and not before, you may also look at it with `sqlite3`.
 
@@ -563,7 +574,8 @@ no other way. From then on, and not before, you may also look at it with `sqlite
      place of the points on the file that follow.
    - Go by what happened to the file of each program: two programs can have different files open. For each of them, take the
      one of the next three points that is so of its own file.
-   - *The file was renamed, or moved within its volume.* It is the very file of step 4.
+   - *The file was renamed, or moved within its volume, and nothing wrote over it in its place*, as that one counts as emptied,
+     which is said above. It is the very file of step 4.
      - Where the program's log was not deleted, end the programs. No row is lost by that: the log stays where it is, also one
        that was renamed with the file.
      - Where you took its log out, copy the file from where it is now to the folder of that log, under the name of `F`, and
@@ -646,8 +658,8 @@ the folder tells which of these is so: another program is making its database in
 one was there, and its file was emptied, or was renamed or deleted and an empty one made in its place. A step that is taken
 wrong, or before its turn, can lose rows.
 
-`L`, `F` and the three rules are those of "A log without its database" above. Where a step here sends you to a step of that
-section, take it as it stands there, with what is said here for it.
+`L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
+here sends you to a step of that section, take it as it stands there, with what is said here for it.
 
 1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
    - Where none was, open the path as `.madeIfMissing`. That makes a new, empty database, and opens the one that another
@@ -690,9 +702,9 @@ Then look with `ls -l 'F'` what is there now:
      each program apart, as "Take a deleted file out of a program on Linux" below says, and leave it stopped.
 4. **End the programs that have nothing of their own**: those whose numbers are all at the path, that of the `-shm` file too.
    - None of them is a program whose file or log was emptied, cut or written over while it had it open, as by `cp` of a
-     backup. Its numbers are those at the path, and yet it alone has its rows. It is one that says "malformed", "not a
-     database" or a disk I/O error of the code 522, or that somebody knows this of. Run `sudo kill -CONT <pid>`, and take
-     "Have a running program give its rows" below with it before anything else here is ended.
+     backup: "A log without its database" above says before its steps how to tell. Its numbers are those at the path, and
+     yet it alone has its rows. Run `sudo kill -CONT <pid>`, and take "Have a running program give its rows" below with it
+     before anything else here is ended.
    - Nor is one that has the file and the log at the path, and another `-shm` file than another program or than the one at the
      path. Run `sudo kill -CONT <pid>` for each, and have each give both, a copy and every key, as step 2 of "Watch the files
      of an open database" above says of them, before you end the first.
