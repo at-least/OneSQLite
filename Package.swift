@@ -40,7 +40,8 @@ let package = Package(
   platforms: [.macOS("15.0"), .iOS("26.0")],
   products: [
     .library(name: "OneSQLite", targets: ["OneSQLite"]),
-    // for the tests of a program that uses the package: what its database's files hold, a call that waits for a lock
+    // for the tests of a program that uses the package: what its database's files hold, a call that waits for a
+    // lock, an open whose log is lost meanwhile
     .library(name: "OneSQLiteTesting", targets: ["OneSQLiteTesting"]),
   ],
   targets: [
@@ -62,7 +63,7 @@ let package = Package(
       name: "OneSQLite", dependencies: ["CSQLite"],
       swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .target(
-      name: "OneSQLiteTesting", dependencies: ["OneSQLite"],
+      name: "OneSQLiteTesting", dependencies: ["OneSQLite", "CSQLite"],
       swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .executableTarget(
       name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),

@@ -203,8 +203,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   with none lost. An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
   is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21. A
   program that has words of its own for one of these says `failure.lostLog` with them where it is not nil: the log beside the
-  file was lost while the open was under way, and its words say what became of the last writes and where the steps are. What a
-  refused open leaves at the path is said by the documentation of `SQLiteError.cannotOpen`.
+  file was lost while the open was under way, and its words say what became of the last writes and where the steps are. A test
+  has such an open by OneSQLiteTesting's `losing(_:duringTheOpenOf:)`. What a refused open leaves at the path is
+  said by the documentation of `SQLiteError.cannotOpen`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
   it is 1811, a trigger's, where a key with RESTRICT refuses the change of the row referred to, and 787 everywhere else, also
   where a row under the same key refers to nothing.
