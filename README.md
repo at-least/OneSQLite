@@ -1259,6 +1259,10 @@ folder, never at `F`, with `sqlite3`. While you keep both files and their logs, 
    SELECT * FROM "read"."t" WHERE "id" IN (SELECT "id" FROM "main"."t") EXCEPT SELECT * FROM "main"."t";
    ```
 
+   - For a key of two columns it is `WHERE ("a", "b") IN (SELECT "a", "b" FROM "main"."t")`. For a full-text index that
+     keeps its texts itself the key is the `rowid`, which `*` does not give: write `SELECT "rowid", *` in both places. Leave
+     its inner tables alone, here and in the next steps: SQLite writes them. A table without any key has no row on the list:
+     step 4 says which of its rows are written.
    - Leave out those that are one row by step 2. Of every other one both rows hold. Put it on the list, with its table, its
      old key and a new one that neither database has: above the last key of both, as somebody can still hold the number of a
      row that was deleted. Where the key is no number that the programs counted, such as a name, the owner says what the new
@@ -1267,17 +1271,20 @@ folder, never at `F`, with `sqlite3`. While you keep both files and their logs, 
      one row by step 2, and go on until none is added. Such a row can be the same in both to the letter, and still be
      another one: the row of A refers to that of A. What refers to what is in the `REFERENCES` of the definitions, and in
      columns of which only whoever wrote the program knows.
-   - What is the same in both and not on the list is written once. `INTERSECT` in the place of `EXCEPT`, without the
-     `WHERE`, shows these rows. Leave out those that are one row by step 2, and ask the owner of the others: both programs
-     can have written the same, and mean two rows. Put on the list those that they say are two, and then again what refers
-     to them.
+   - In a table with a key, what is the same in both and not on the list is written once. `INTERSECT` in the place of
+     `EXCEPT`, without the `WHERE`, shows these rows. Leave out those that are one row by step 2, and ask the owner of the
+     others: both programs can have written the same, and mean two rows. Put on the list those that they say are two, and
+     then again what refers to them.
 4. **Write the rows of B into that copy of A, in one transaction.** Write each row whose key A lacks under its own key,
    unless the owner wants it to stay deleted, and each row on the list under its new key. In every row that you write, give
    each column that refers to a row on the list the new key of that row. Without this it refers to the row of A that has the
    old key, `PRAGMA foreign_key_check` says nothing, and the row looks the same as in B. Then write the values that the
    owner chose in step 2, with the new key where one refers to a row on the list, and delete from the copy each row that B
    had deleted and that the owner wants to stay deleted. The facts under step 2 of "Write copied rows into a backup" above
-   hold here too.
+   hold here too, but for that of a table without any key: here, write into it every row of B but those that are one row by
+   step 2. Equal rows of B are as many rows, of which `EXCEPT` and `INTERSECT` show one. So count: write a row as many times
+   as B has it, less the times that the backup from before they parted has it, or all of them where the two do not come from
+   one database.
 5. **Look at the result.**
    - `PRAGMA integrity_check` says `ok`, and `PRAGMA foreign_key_check` names no row that it does not name in A or in B.
    - The rows of which the owner decided in step 2 are as they said: with the values that hold, or not there. The next three
@@ -1286,7 +1293,8 @@ folder, never at `F`, with `sqlite3`. While you keep both files and their logs, 
    - Each row of A is there as it was: the `EXCEPT` of step 3 of "Write copied rows into a backup" gives none, with a second
      copy of the A of step 1 as `"old"`.
    - Each row of B is there once, under its own key or under the new one of the list. Count them, and compare the other
-     columns.
+     columns. In a table without any key, count how many times each row is there: as many as in A and in B together, less
+     those that are one row.
    - Each row of B still refers to what it referred to: for each reference, read the row together with the one to which it
      refers, by a `JOIN`, in B and in the result, and compare the columns that are no keys.
    - Compare the result with the owner's backups too, and tell them of each row that it lacks.

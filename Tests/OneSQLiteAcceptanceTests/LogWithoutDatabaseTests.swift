@@ -751,6 +751,33 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// README gives the change of the statement for such a table, as its key is not one column by a name of its own.
+  @Test func theStatementOfREADMEListsTheRowsWithAKeyOfTwoColumnsAndThoseOfAFullTextIndex()
+    async throws
+  {
+    let whereTwo = try commandOfREADME(
+      "WHERE (\"a\", \"b\") IN (SELECT \"a\", \"b\" FROM \"main\".\"t\")")
+    let rowidAndAll = try commandOfREADME("SELECT \"rowid\", *")
+    try await withScratch { folder in
+      let statements = """
+        ATTACH 'b.db' AS "read";
+        CREATE TABLE "main"."t" ("a" INTEGER, "b" INTEGER, "x" TEXT, PRIMARY KEY ("a", "b"));
+        CREATE TABLE "read"."t" ("a" INTEGER, "b" INTEGER, "x" TEXT, PRIMARY KEY ("a", "b"));
+        INSERT INTO "main"."t" VALUES (1, 1, 'same'), (1, 2, 'of a');
+        INSERT INTO "read"."t" VALUES (1, 1, 'same'), (1, 2, 'of b'), (2, 1, 'of b alone');
+        SELECT * FROM "read"."t" \(whereTwo) EXCEPT SELECT * FROM "main"."t";
+        CREATE VIRTUAL TABLE "main"."f" USING fts5("x");
+        CREATE VIRTUAL TABLE "read"."f" USING fts5("x");
+        INSERT INTO "main"."f" ("rowid", "x") VALUES (1, 'same'), (2, 'of a');
+        INSERT INTO "read"."f" ("rowid", "x") VALUES (1, 'same'), (2, 'of b'), (3, 'of b alone');
+        \(rowidAndAll) FROM "read"."f" WHERE "rowid" IN (SELECT "rowid" FROM "main"."f")
+          EXCEPT \(rowidAndAll) FROM "main"."f";
+        """
+      try Data(statements.utf8).write(to: folder.appending(path: "join.sql"))
+      #expect(try await shell("sqlite3 a.db < join.sql", in: folder) == "1|2|of b\n2|of b\n")
+    }
+  }
+
   @Test func aTextWithAByteOfZeroIsCutByRecoverAndTheStatementOfREADMENamesItWhole() async throws {
     let recover = try commandOfREADME(Self.takeTheRowsOut)
     let write = try commandOfREADME(Self.writeTheRows)
