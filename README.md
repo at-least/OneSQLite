@@ -480,69 +480,58 @@ section, take it as it stands there, with what is said here for it.
 ## A file that was replaced during the open
 
 An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path was not the
-same for all of its connections. It wrote nothing to either file, and left the log as it was. The log is moved away only where
-another file was put there and brought no log of its own. Everywhere else the log stays, as moving it away loses rows.
+same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first what
+put, moved or deleted the file, or changed the link, and see that it does not do so again. Then look with `ls -l 'F'` what is
+there now:
 
-`L`, `F` and the three rules are those of "A log without its database" above: the error carries `L` as its `log`. A file at `F`
-with `-shm` after its name holds no rows: leave it where it is.
+- *No file is at `F`.* Take the steps of "An empty file without a log" above from its step 2 on: they hold here too. A file
+  that was moved away goes back only where they say so, when every program is ended. Under a program that runs on, its return
+  makes the program's reads fail, and what the program writes then is lost.
+- *A file is there, and the error says that a link was pointed to another file.* The path leads to another database now, whose
+  log and journal are its own: leave all three, and ask the owner of the data whether it is the right one. End each program
+  that has the first file open still, as `sudo lsof -p <pid>` shows, by its own way: the rows that it wrote stay in that file
+  and its log. Then open the database again.
+- *A file is there, and the error says that the one from before is there again.* Leave its log and its journal, and open the
+  database again. Where the log is gone, the end of the refused open wrote it into the file, and no row is lost.
+- *Any other file is there, or you are not sure.* Take these steps. Nobody has to know whose the log is.
 
-In each case, find first what put, moved or deleted the file, or pointed the link elsewhere, such as a script that runs each
-night. See that it does not do so again while a program opens the database or has it open.
-
-What is at `F` can have changed since the error was printed. So look next, with `ls -l 'F'`: where no file is there, take the
-case of no file, whatever the words said. Where one is there though the words said that none was, ask who put it there: it is
-another file, or the one from before that was moved back, which is the last case.
-
-*Another file was put at `F`.* Do this in this order:
-
-1. Let no program open the database before step 5, by this path or by another path or link that leads there, and see that
-   nothing starts one by itself.
-2. Find the programs that still have the old file open: run `sudo lsof -p <pid>` for each running program that uses this
-   database. The old file has `(deleted)` after its name there, or a new name. Where such a program has a log open too, note
-   whether that has `(deleted)` after its name.
-3. Find out whose the log at `L` is, where one with bytes is there.
-   - `sudo lsof 'L'` names a program that has the old file open: the log is the old file's.
-   - Such a program has a log open that is `(deleted)`: the one at `L` took its place, and is the new file's.
-   - No program has the old file open: ask who runs the program that put the new file there, or read what that program does.
-     Where it put a log there together with the new file, the log is the new file's, and otherwise it is the old file's.
-   - You cannot find it out: copy the file and the log together into one new folder, and the file alone into another, and
-     open the database in each of the two folders with a program, and not the one at `F`. Ask the owner of the data which of
-     the two has the right rows. Where it is the one with the log, the log is the new file's, and otherwise the old file's.
-4. Save what is still needed of the old file, end the programs, and then move its log away.
-   - A deleted file is gone with the last program that has it open. Where the owner of the data still needs its rows, or you
-     cannot ask, take it out first, with its log, as "Take a deleted file out of a program on Linux" below says. The
-     file and its log stay together in one folder, under their names. To see their rows open a copy of the two, as an open
-     changes them. Tell the owner where they are.
-   - End each program that has the old file open, by `sudo kill -KILL <pid>` where you stopped it to take the file out, and
-     otherwise by its own way or by `sudo kill <pid>`. Its end changes neither the new file nor a log that came with it.
-   - Leave the log at `L` where it is the new file's: it may hold that file's last writes.
-   - Move it to a new folder where it is the old file's, and keep it, as it may hold the old file's last writes. SQLite would
-     write it into the new file, whose rows are then lost.
-   - Do the same with a journal, the file at `F` with `-journal` after its name: it is the new file's only where it was put
-     there together with it.
-5. Open the database again.
-
-*No file is at `F`.* End no program that has the database open, and leave the log where it is. Open the database again as
-`.mustExist`, and as nothing else:
-
-- It throws `SQLiteError.logWithoutDatabase` where the log has bytes. Take the steps of "A log without its database" from its
-  first on.
-- It throws `SQLiteError.noFile` where no log with bytes is there. Make no new database, though the words of that error say
-  how. Where the file was moved, ask the owner of the data first which file it is now: an older copy opens too, and lacks
-  the last writes. Keep a copy of it, move it back, first the log where one is beside it and then the file, and open the
-  database again. Where the file was deleted, `sudo lsof +L1` names a program that still has it open, and "Take a deleted
-  file out of a program on Linux" below takes it out.
-
-*A link in the path was pointed to another file.* `F` is the file that the path leads to now, as `readlink -f` shows. That
-file is a database of its own, and a log or a journal beside it is its own: leave both there. Ask the owner of
-the data whether it is the right one. A program that has the file from before open, as `sudo lsof -p <pid>` shows, still
-writes to that one: end it before you open the database again. Keep the file from before with its log, and tell the owner, as
-what was written there since the link was changed is in it alone.
-
-*Another file was at `F` for a time, and the one from before is there again.* A log or a journal beside it is its own: leave
-both there, and open the database again.
-
-An open that goes well writes the log into the file sooner or later, so that a log which you left may be gone afterwards.
+1. **Keep every program out.** Let none open the database before step 6 says so, by this path or by another that leads there,
+   and see that nothing starts one by itself. Until step 6 move, delete and change nothing there, and do not open the file
+   with `sqlite3`.
+2. **Stop the programs that have the database open**, the file at `F` or one that was there before.
+   - `sudo lsof -p <pid>` shows the files of a program that uses this database, and `sudo lsof 'L'` and `sudo lsof +L1` can
+     name programs that you did not think of. Run `sudo kill -STOP <pid>` for each that has it open, and go on when
+     `ps -o state= -p <pid>` prints a `T`. End one that does not have it open and may try again.
+   - Then compare the numbers: `sudo lsof -p <pid>` has one for each file under `NODE`, on Linux and on macOS, and
+     `ls -i 'F' 'L'` prints those of the two at the path. A program whose file or whose log has another number may be the last
+     that has it.
+3. **Copy what is at the path** into one new folder: `F`, `L`, and the journal, which is `F` with `-journal` after its name,
+   as far as they are there.
+4. **End the programs, and copy once more.**
+   - One with another number, on Linux: take its file and its log out, as "Take a deleted file out of a program on Linux" below
+     says, into a new folder for each program, also where `/proc/<pid>/fd` shows one without `(deleted)`. Then run
+     `sudo kill -KILL <pid>`.
+   - One with another number, on macOS or where `/proc/<pid>/fd` is refused to you: leave it stopped until step 6.
+   - Then each one with the same numbers: run `sudo kill -CONT <pid>`, and end it by its own way, not by `kill -KILL`. Its
+     close can write rows into the file that the log lacks.
+   - Then copy what is at the path into another new folder, as in step 3.
+5. **Have the owner of the data say which copy is right** for `F`.
+   - Make of each folder new ones to look into: the file alone, the file with its log, and, where there is a journal, the file
+     with that and with both. They keep their names, by which SQLite finds them. Open the file with `sqlite3` in these alone.
+   - One where `PRAGMA integrity_check` answers anything but `ok` is not right. An `ok` proves nothing, as the log of another
+     file can give it too: show the owner the rows of each.
+   - Where several have the same rows, take none that was taken out of a program, which can be a mix of two files, and of the
+     others one with the log.
+6. **Make `F` like the right one**, once the owner has said which it is.
+   - Move `F` to a new folder, with all that has its name and `-wal`, `-shm` or `-journal` after it.
+   - Do this with each program that is stopped still: run `touch 'F'`, and where the right one is the file alone, copy the log
+     of step 3 to `L`. Then run `sudo kill -CONT <pid>`, take "Have a running program give its rows" below, and move away
+     what is at the path as before.
+   - Copy the right one to the path from the folder that it was made of, and nothing else of that folder: where it is the file
+     alone, leave the log there. Copy its log and its journal first, and then the file. Open the database again.
+   - Keep every folder, and tell the owner in which of them, or in which answers of a program, the rows of the old file are,
+     and whether the file showed them alone or with its log. Open only copies: beside a log of another file a file loses its
+     rows. Where the owner wants such rows in the database, "Write copied rows into a backup" below says how.
 
 ## Take a deleted file out of a program on Linux
 

@@ -66,11 +66,13 @@ public final class SQLiteDatabase: Sendable {
       // each opened the file by the path, one after the other. Asked of all once the last has: a file put there meanwhile, and
       // one that was there for a time only, is then another than some connection's
       let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
-      if let ofTheWriter = files.first,
-        !files.allSatisfy({ $0.isStillThere && $0.path == ofTheWriter.path })
-      {
-        throw Connection.refusedAsItsFileWasReplaced(
-          path, ofTheWriter: ofTheWriter, busyTimeout: self.busyTimeout)
+      if !files.allSatisfy({ $0.isStillThere && $0.path == files[0].path }) {
+        guard let refusal = writerConnection.look({ $0.refusalAsItsFileWasReplaced(path) }) else {
+          fatalError(
+            "a fault of OneSQLite: the open found its writer's connection taken before its lane began; look at who else calls take() on the Handover in SQLiteDatabase.init"
+          )
+        }
+        throw refusal
       }
       do throws(ThreadRefused) {
         lanes.append(try Lane([writerConnection], name: "sqlite writer"))

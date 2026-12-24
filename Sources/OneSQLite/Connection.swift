@@ -823,29 +823,28 @@ final class ReadLimit: Sendable {
       isStillThere: hasMoved == 0)
   }
 
-  /// The words say which case was met, by one more look at the path, as the log is moved away in one of them alone. What a
-  /// program puts there after that look they cannot know: so the words of a path with no file have the reader look again.
-  static func refusedAsItsFileWasReplaced(
-    _ path: String, ofTheWriter writers: ItsFile, busyTimeout: Duration
-  ) -> SQLiteError {
+  /// For the writer of an open whose connections do not all have the file at `path`. The words say what was met, by one more
+  /// look at the path, and what is safe whatever that was; the steps are README's alone.
+  func refusalAsItsFileWasReplaced(_ path: String) -> SQLiteError {
     let resolved = FileLayer.resolved(path)
-    let log = resolved.map { said(Self.log(beside: $0)) }
-    let namedLog = log.map { "`\($0)`" } ?? "-wal"
     var found = stat()
-    let words =
-      if unsafe stat(path, &found) != 0 {
-        "the file was moved or deleted, and none was at the path as the open was refused. A wrong step now loses rows. End no program that has the file open, and leave the log (\(namedLog)) where it is, as it may hold the last writes. Look whether a file is at the path by now. Where none is, open again as .mustExist: where the log has bytes, SQLiteError.logWithoutDatabase then says what to do. Where one is, it is another file or the one from before, and the steps tell what to do with the log for each"
-      } else if resolved != writers.path {
-        "a link in the path was pointed to another file. A log or a journal beside that file is its own: leave both there, and open again"
-      } else if writers.isStillThere {
-        "another file was at the path for a time, and the one from before is there again. A log or a journal beside it is its own: leave both there, see that no program puts files at the path, and open again"
+    let isAFileThere = unsafe stat(path, &found) == 0
+    // asked again, and after that look: a file that was away as the connections were asked can be back by now
+    let its = itsFile
+    let met =
+      if !isAFileThere {
+        "the file was moved or deleted, and none is at the path"
+      } else if resolved != its.path {
+        "a link in the path was pointed to another file"
+      } else if its.isStillThere {
+        "another file or none was at the path for a time, and the one from before is there again"
       } else {
-        "another file was put at the path. A wrong step now loses rows. Let no program open the path. Look for a log (\(namedLog)) and a journal (-journal) beside the new file. One that was put there together with the new file belongs to it and stays. Any other is the old file's, and SQLite would write it into the new file. Where you do not know whose it is, move nothing and end nothing, and go by the steps, which tell how to find out by the programs that still have the old file open. Then take what you still need out of the old file, end every program that has it open, and move a log or a journal of the old file to a new folder, where you keep it, as it may hold the last writes. Then open again"
+        "another file was put at the path"
       }
-    return refusedToOpen(
-      path, log: log,
-      saying: "while this open was under way " + words
-        + ". The steps for each case are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open",
+    return Self.refusedToOpen(
+      path, log: resolved.map { Self.said(Self.log(beside: $0)) },
+      saying:
+        "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open",
       busyTimeout: busyTimeout)
   }
 

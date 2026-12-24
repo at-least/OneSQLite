@@ -24,12 +24,15 @@
 - `SQLiteFailure.foreignKeys` promises the short list that the schema tells, and its documentation says that a key can be
   missing. A key found missing is an ordinary bug, mended with a case of ForeignKeyTests. It holds up no landing, and a
   review looks at the change before it, not for a further schema that lacks a key.
-- The steps after `SQLiteError.logWithoutDatabase` and `SQLiteError.emptyFile` stand in README alone, under "A log
-  without its database" and "An empty file without a log", of which the second sends its reader to the first for each
-  step that the two share, and in the sections below them that the two send to. The errors' words say what is safe at once
-  and link there, and no text beside them says a step again. The steps do not fit the one line of an error: they were put
-  there in 130 words and in 600, and each time a reader who followed them to the letter lost rows. A change of a step is
-  tried so before it lands, by somebody who has the README's words alone and takes them bullet by bullet.
+- The steps after `SQLiteError.logWithoutDatabase`, after `SQLiteError.emptyFile` and after the `SQLiteError.cannotOpen` of a
+  file that was replaced during the open stand in README alone, under "A log without its database", "An empty file without a
+  log" and "A file that was replaced during the open", of which the later ones send their reader to an earlier one for each
+  step that they share, and in the sections below them that the three send to. The steps of the third ask nobody to find out
+  whose a log is: each way to infer it lost rows in some order in which the programs, the files and the logs can come. The
+  errors' words say what is safe at once and link there, and no text beside them says a step again. The steps do not fit the
+  one line of an error: they were put there in 130 words and in 600, and each time a reader who followed them to the letter
+  lost rows. A change of a step is tried so before it lands, by somebody who has the README's words alone and takes them
+  bullet by bullet.
 - Those steps say how to save what is gone once a program ends or a file is written over. To write saved rows into a backup
   can be done again as often as it fails, so README gives for it the facts that decide, a place to do it that is not the
   database's own, and the comparison that shows a mistake, and no recipe for each kind of table.

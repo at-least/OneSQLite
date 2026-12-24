@@ -81,6 +81,32 @@ enum VFSByFileName {
   static let actedOnBeforeItsSecondOpen = "acted-on-before-its-second-open.db"
   /// The same, but run twice: right before that second open, and right after it.
   static let actedOnAroundItsSecondOpen = "acted-on-around-its-second-open.db"
+  /// The same, run twice too: right before SQLite's layer is asked for the first time whether the file was moved, and right
+  /// after it was asked for the second time. `SQLiteDatabase` asks it once for each connection as the last of them is open.
+  static let actedOnAroundTheQuestionsWhetherItMoved =
+    "acted-on-around-the-questions-whether-it-moved.db"
+  private static let questionsWhetherItMoved = Mutex<[String: Int]>([:])
+
+  /// Answers with what `ask` does. The act stays given until it was run twice.
+  fileprivate static func aroundAQuestionWhetherItMoved(_ path: String, _ ask: () -> Int32) -> Int32
+  {
+    let folder = folderName(path)
+    let number = questionsWhetherItMoved.withLock {
+      $0[folder, default: 0] += 1
+      return $0[folder, default: 0]
+    }
+    if number == 1, let act = acts.withLock({ $0[folder] }) {
+      let answer = act()
+      guard answer == SQLITE_OK else { return answer }
+    }
+    let code = ask()
+    if number == 2, let act = takeAct(for: path) {
+      let answer = act()
+      guard answer == SQLITE_OK else { return answer }
+    }
+    return code
+  }
+
   private static let foldersOpenedOnce = Mutex<Set<String>>([])
 
   private static func isSecondOpen(of path: String) -> Bool {
@@ -239,6 +265,16 @@ enum VFSByFileName {
         }
         unsafe file.pointee.pMethods = unsafe methodsCountingRefusedLocks(as: methods)
       }
+      if code == SQLITE_OK,
+        path.hasSuffix(VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingAroundTheQuestionsWhetherItMoved(
+          as: methods)
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods,
         let act = VFSByFileName.takeAct(for: path)
@@ -349,6 +385,24 @@ private func methodsCountingRefusedLocks(as methods: UnsafePointer<sqlite3_io_me
     return code
   }
   return unsafe UnsafePointer(counting)
+}
+
+/// `methods`, but for the question whether the file was moved, around which an act of `VFSByFileName.once(in:_:)` is run.
+private func methodsActingAroundTheQuestionsWhetherItMoved(
+  as methods: UnsafePointer<sqlite3_io_methods>
+) -> UnsafePointer<sqlite3_io_methods> {
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xFileControl = { file, question, answer in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    guard question == SQLITE_FCNTL_HAS_MOVED else {
+      return unsafe watched.methods.pointee.xFileControl(file, question, answer)
+    }
+    return VFSByFileName.aroundAQuestionWhetherItMoved(watched.path) {
+      unsafe watched.methods.pointee.xFileControl(file, question, answer)
+    }
+  }
+  return unsafe UnsafePointer(acting)
 }
 
 private func watched(_ file: UnsafeMutablePointer<sqlite3_file>?) -> VFSByFileName.WatchedFile? {

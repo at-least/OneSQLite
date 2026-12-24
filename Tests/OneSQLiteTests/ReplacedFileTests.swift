@@ -50,15 +50,13 @@ import Testing
     }
   }
 
-  private func words(_ what: String) -> String {
-    "while this open was under way \(what). The steps for each case are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
+  /// What was met, what is safe whatever that was, and where README has the steps: no step stands in the error.
+  private func words(_ met: String) -> String {
+    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
   }
-
-  private func replaced(_ path: String) -> String {
-    words(
-      "another file was put at the path. A wrong step now loses rows. Let no program open the path. Look for a log (`\(path)-wal`) and a journal (-journal) beside the new file. One that was put there together with the new file belongs to it and stays. Any other is the old file's, and SQLite would write it into the new file. Where you do not know whose it is, move nothing and end nothing, and go by the steps, which tell how to find out by the programs that still have the old file open. Then take what you still need out of the old file, end every program that has it open, and move a log or a journal of the old file to a new folder, where you keep it, as it may hold the last writes. Then open again"
-    )
-  }
+  private static let another = "another file was put at the path"
+  private static let isBack =
+    "another file or none was at the path for a time, and the one from before is there again"
 
   private func rows(at path: String) async throws -> [Int64] {
     let db = try SQLiteDatabase(path: path, file: .mustExist)
@@ -77,7 +75,7 @@ import Testing
       try FileManager.default.moveItem(
         atPath: try await made("old.db", holding: 1, in: folder), toPath: path)
       VFSByFileName.once(in: folder) { unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
-      #expect(refusal(of: path) == replaced(path))
+      #expect(refusal(of: path) == words(Self.another))
       #expect(
         try openPaths().filter { $0.contains(folder.lastPathComponent) } == [],
         "what the refused open had opened is closed again")
@@ -85,16 +83,16 @@ import Testing
     }
   }
 
-  /// The old file's last writes are in its log, as where the program that had it open was killed. The words are followed to
-  /// the letter: with the log left there the next open writes it into the new file, whose row is then gone.
-  @Test func theNewFileKeepsItsRowsOnceTheOldOnesLogIsMovedAwayAsTheWordsSay() async throws {
+  /// The old file's last writes are in its log, as where the program that had it open was killed. So README has a copy of the
+  /// file alone looked at: with the log left there the next open writes it into the new file, whose row is then gone.
+  @Test func theNewFileAloneHasItsRowsWhereTheOldOnesLogIsLeft() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let new = try await made("new.db", holding: 2, in: folder)
       let path = try await killed(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       VFSByFileName.once(in: folder) { unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
-      #expect(refusal(of: path) == replaced(path))
+      #expect(refusal(of: path) == words(Self.another))
       let away = folder.appending(path: "away").path
       try FileManager.default.createDirectory(atPath: away, withIntermediateDirectories: false)
       try FileManager.default.moveItem(atPath: path + "-wal", toPath: away + "/old-wal")
@@ -102,8 +100,8 @@ import Testing
     }
   }
 
-  /// Its last writes are in the log that came with it: moved away as the old file's, it would take them along.
-  @Test func aLogThatWasPutThereWithTheNewFileStaysAsTheWordsSayAndItsRowsAreRead() async throws {
+  /// Its last writes are in the log that came with it. So README has a copy of the two together looked at as well.
+  @Test func theNewFileHasItsRowsWithTheLogThatWasPutThereWithIt() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let new = try await killed("new.db", holding: 2, in: folder)
@@ -113,7 +111,7 @@ import Testing
         let areMoved = unsafe rename(new + "-wal", path + "-wal") == 0 && rename(new, path) == 0
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      #expect(refusal(of: path) == replaced(path))
+      #expect(refusal(of: path) == words(Self.another))
       #expect(try await rows(at: path) == [2])
     }
   }
@@ -149,9 +147,7 @@ import Testing
       }
       #expect(
         refusal(of: path, readers: 1)
-          == words(
-            "the file was moved or deleted, and none was at the path as the open was refused. A wrong step now loses rows. End no program that has the file open, and leave the log (`\(path)-wal`) where it is, as it may hold the last writes. Look whether a file is at the path by now. Where none is, open again as .mustExist: where the log has bytes, SQLiteError.logWithoutDatabase then says what to do. Where one is, it is another file or the one from before, and the steps tell what to do with the log for each"
-          ))
+          == words("the file was moved or deleted, and none is at the path"))
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         try SQLiteDatabase(path: path, file: .mustExist)
       }
@@ -181,9 +177,29 @@ import Testing
       }
       #expect(
         refusal(of: path, readers: 1)
-          == words(
-            "another file was at the path for a time, and the one from before is there again. A log or a journal beside it is its own: leave both there, see that no program puts files at the path, and open again"
-          ))
+          == words(Self.isBack))
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
+  /// Away as each connection is asked for its file, and back before the words are chosen: it is no other file.
+  @Test func aFileThatIsBackBeforeTheRefusalIsNotCalledAnotherAndKeepsItsRows() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        let isMoved = unsafe acts.now == 1 ? rename(path, away) == 0 : rename(away, path) == 0
+        return isMoved ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(refusal(of: path, readers: 1) == words(Self.isBack))
+      #expect(acts.now == 2)
+      #expect(
+        !FileManager.default.fileExists(atPath: path + "-wal"),
+        "README says that the end of the refused open writes the log into a file that is back")
       #expect(try await rows(at: path) == [1])
     }
   }
@@ -217,9 +233,7 @@ import Testing
       }
       #expect(
         refusal(of: path)
-          == words(
-            "a link in the path was pointed to another file. A log or a journal beside that file is its own: leave both there, and open again"
-          ))
+          == words("a link in the path was pointed to another file"))
       #expect(try await rows(at: path) == [2])
     }
   }
