@@ -9,7 +9,7 @@ let strict: [SwiftSetting] = [
   .strictMemorySafety(),
 ]
 
-/// The same for the library and the program, whose own code asks which parts SQLite was built without.
+/// The same for the library and the program, whose own code asks which parts SQLite was built without. The program has one more.
 let sqlite: [CSetting] = [
   // no mutex per call: each connection is used by one thread at a time
   .define("SQLITE_THREADSAFE", to: "2"),
@@ -45,11 +45,17 @@ let package = Package(
   ],
   targets: [
     .target(name: "CSQLite", cSettings: sqlite),
-    // SQLite's own command-line program over the same SQLite: another build of it may choose another plan
+    // SQLite's own command-line program over the same SQLite: another build of it may choose another plan. It is built with its
+    // own copy of the library, for the one option that the library is not to have
     .executableTarget(
-      name: "sqlite3", dependencies: ["CSQLite"],
-      // iOS has no system(), and the package's own scheme builds every target there
-      cSettings: sqlite + [.define("SQLITE_NOHAVE_SYSTEM", .when(platforms: [.iOS]))],
+      name: "sqlite3",
+      cSettings: sqlite + [
+        .headerSearchPath("../CSQLite/include"),
+        // the table sqlite_dbpage, by which `.recover` reads a damaged file, and by which any statement can write over a page
+        .define("SQLITE_ENABLE_DBPAGE_VTAB"),
+        // iOS has no system(), and the package's own scheme builds every target there
+        .define("SQLITE_NOHAVE_SYSTEM", .when(platforms: [.iOS])),
+      ],
       // C's math library: a Swift program is linked with it, a C one only where asked
       linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
     .target(
