@@ -986,12 +986,16 @@ private let refusedForTheLog = everyKind.flatMap { file in
   {
     try await withScratch { folder in
       let path = try newPath(folder)
+      let long = String(repeating: "a", count: 4500)
       let program = try SQLiteDatabase(path: path, file: .mustBeNew)
       try await program.write { tx in
         for table in ["t", "u"] {
           try tx.execute("CREATE TABLE \(identifier: table) (\"x\" INTEGER NOT NULL) STRICT")
         }
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute(
+          "CREATE TABLE \"long\" (\"id\" INTEGER PRIMARY KEY, \"x\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"long\" VALUES (1, \(long))")
       }
       try await program.emptyWriteAheadLog()
       let emptied = unsafe truncate(path, 0)
@@ -1000,6 +1004,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(throws: SQLiteError.emptyFile(path: path, log: path + "-wal")) { _ = try open() }
 
       try await program.write { tx in
+        try tx.execute("INSERT INTO \"long\" VALUES (2, 'short')")
         for x in 1...2000 { try tx.execute("INSERT INTO \"u\" (\"x\") VALUES (\(x))") }
       }
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
@@ -1018,6 +1023,29 @@ private let refusedForTheLog = everyKind.flatMap { file in
         return
       }
       #expect(failure.isCorrupt)
+
+      let ofTheLongValue: SQL = "SELECT hex(\"x\") FROM \"long\" WHERE \"id\" = 1"
+      let whole = String(repeating: "61", count: 4500)
+      let withZeros = String(repeating: "61", count: 485) + String(repeating: "00", count: 4015)
+      let ofTheSecond: String = try await second.read { tx in try tx.oneValue(ofTheLongValue) }
+      #expect(ofTheSecond == withZeros)
+      let checked: [String] = try await second.read { tx in
+        try tx.values("PRAGMA integrity_check(\"long\")")
+      }
+      #expect(checked == ["ok"])
+      let ofREADME = try commandOfREADME(
+        "SELECT \"id\" FROM \"t\" WHERE instr(CAST(\"x\" AS BLOB), zeroblob(500));")
+      let list = ofREADME.replacing("\"t\"", with: "\"long\"")
+      #expect(try await shell("sqlite3 '\(path)' '\(list)'", in: folder) == "1\n")
+      let ofTheProgram: String = try await program.write { tx in try tx.oneValue(ofTheLongValue) }
+      #expect(ofTheProgram == withZeros)
+      let onceItChanged: String = try await program.write { tx in
+        try tx.execute("PRAGMA user_version = 0")
+        return try tx.oneValue(ofTheLongValue)
+      }
+      #expect(
+        onceItChanged == whole,
+        "as step 7 of README's \"Have a running program give its rows\" reads it")
       let stillThere: [Int64] = try await program.write { tx in
         try tx.values("SELECT \"x\" FROM \"t\"")
       }

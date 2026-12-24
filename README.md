@@ -846,7 +846,9 @@ file open for a moment at a time: look for it with `ps -ef`. A refusal can end b
 is no sign that the rows are safe. It is so where a program still has the database open whose file was emptied. Its next
 write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`. Once SQLite has copied that log into the file,
 an open can go through, and finds what was written since. The rest may be in the memory of the program that ran before alone,
-which is not ended for that: the one that came in reads "malformed" at the first such row, and not before.
+which is not ended for that. The one that came in reads "malformed" at such a row, or a long value of it with zeros in the
+place of a part, with no error and with an `ok` of `PRAGMA integrity_check`: step 2 of "Write copied rows into a backup"
+below says how these are found.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
@@ -1055,8 +1057,9 @@ without one. Then ask it for its rows as any other.
      on to step 8.
    - Where programs with different `-shm` files wrote into one log, read one key at a time as well.
    - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
-     read of a whole table fails at the first that is missing, or gives there what was written over it. Read one key at a
-     time, or a few where they are too many, and then each key of a read that failed alone.
+     read of a whole table fails at the first that is missing, or gives there what was written over it, or zeros in a long
+     value, with no error. Read one key at a time, or a few where they are too many, and then each key of a read that failed
+     alone.
    - The error does not name the key, so have the program print it before each read, as `SELECT '-- 1000';` does. Where the
      program takes a text alone for an answer, as with `[String]` in this package, a number is refused: write
      `CAST(max("id") AS TEXT)`, and read the version with `SELECT CAST("user_version" AS TEXT) FROM pragma_user_version`.
@@ -1075,16 +1078,18 @@ without one. Then ask it for its rows as any other.
      `WHERE "code" = 'k050'`.
    - Read a table WITHOUT ROWID by its own key alone, those of the backup and those that anybody knows of. There `"rowid"`
      can give no row and no error.
-5. **Note the keys that gave no row.** A read that failed says nothing of its row. `.recover`, which the error can name,
-   reads the files and not the memory of this program: it is for the time after its end. Where a read by the table's own key
-   gave no row and no error, the row was deleted, or the file was written over and what stands there now lacks it: after
-   steps 6 and 7 ask the owner of the data which.
+5. **Note the keys that gave no row, and those that gave zeros in the place of a part of a long value.** The program can have
+   that part in its memory, and SQLite reads it from the file all the same: step 7 has it read from the memory.
+   `grep '0\{200\}'` prints these statements out of the answers. A blob can have such zeros by right, and is asked for again
+   too. A read that failed says nothing of its row. `.recover`, which the error can name, reads the files and not the memory
+   of this program: it is for the time after its end. Where a read by the table's own key gave no row and no error, the row
+   was deleted, or the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the
+   data which.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that mostly
    reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log that was
    emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
-   - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of
-     each key that gave no row, or whose read failed, to `askEachReader` of "Watch the files of an open database" above,
-     one call after the other.
+   - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of each
+     key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other.
    - Where the answer has the line `-- not all readers were asked at once`, the row can be missing in it, or an answer
      that differs: end the other reads, and ask for this key again. Once for each key is enough only where the answer has
      no such line, as all four were asked then.
@@ -1099,8 +1104,8 @@ without one. Then ask it for its rows as any other.
    - Where the program also changes rows, or you do not know that it only adds them, read every key so, and keep each
      different answer: a row that the `write` gave can be the older one of the file that was copied over yours. Keep these
      answers in a file of their own, as a statement replaces the row that has its key.
-7. **Read each key that is still missing once more, when all else of this program is read.** A long value that is in its
-   memory alone is read from there only once the transaction has changed something.
+7. **Read each key of step 5 that is still missing, or has such zeros still, once more, when all else of this program is
+   read.** A long value that is in its memory alone is read from there only once the transaction has changed something.
    - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, then `PRAGMA user_version = 0`, and then the
      reads. Give no `ROLLBACK`: after it the program can answer "file is not a database" to everything.
    - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
@@ -1215,8 +1220,9 @@ row after the last one that you have can be missing.
 
 1. **Open a copy as it is.** Where the file is empty or lost, go on to step 2. Look with `sqlite3 copy/app.db` at the rows of
    each table and at `PRAGMA integrity_check`. The log can have the pages that are damaged in the file.
-   - Where the check says `ok`, show the owner of the data how many rows there are, which is the last, and how they differ
-     from a backup, by the `EXCEPT` of "Write copied rows into a backup" below. The `ok` proves nothing alone.
+   - Where the check says `ok`, show the owner of the data how many rows there are, which is the last, which of them have
+     zeros in the place of a part of a long value, and how they differ from a backup, by the two statements under step 2 of
+     "Write copied rows into a backup" below. The `ok` proves nothing alone.
    - Where the owner says that the rows are right, end `sqlite3`, and look that no log with bytes is beside the file. That
      file is what you end with. It goes to `F` without a log, as is said above these steps.
    - Where it answers with an error or anything else, or the owner misses a row, go on to step 2.
@@ -1326,15 +1332,16 @@ row after the last one that you have can be missing.
    place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
-   which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
-   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
-   ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut. Where the
-   open of step 1 gives rows, or that of a new copy of the file that you made out of the log, this names them for a table
-   `"t"` with the key `"id"` and the column `"x"`, each with the whole text in `hex`:
+   which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in what
+   you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover` ends a
+   text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of which a
+   page is missing. Where the open of step 1 gives rows, or that of a new copy of the file that you made out of the log, this
+   names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the whole text in `hex`:
    `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
    ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
-   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex. Then go on as is said
-   above these steps.
+   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds
+   of `00` on end: these are a missing page, and the owner says what becomes of that text. Then go on as is said above these
+   steps.
 
 ## Write copied rows into a backup
 
@@ -1351,9 +1358,15 @@ each have rows" below.
    a backup would bring back deleted ones: go on to step 3 with this database.
 2. **Of a file or a log that was emptied, cut, written over or damaged, of a log that does not fit its file, or of what
    programs with different `-shm` files wrote, add to a copy of the backup the rows that it lacks, and change no other row
-   there.** SQLite can read a missing page as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID
-   (with the usual pages of 4096), a number, a text or a blob can then be wrong without an error, and nothing shows it. So
-   what was read never takes the place of a row of the backup by itself.
+   there.** SQLite can read a missing page as zeros, or what was written over it. In a row of more than 4061 bytes, or 1002
+   in a table WITHOUT ROWID (with the usual pages of 4096), a part of a long text or blob, and the columns after it, can then
+   be wrong without an error, and `PRAGMA integrity_check` says `ok`. So what was read never takes the place of a row of the
+   backup by itself. This names the rows of a table `"t"` with the key `"id"` that have such zeros in the column `"x"`, where
+   a blob can have them by right, and nothing names those with other wrong bytes:
+
+   ```sql
+   SELECT "id" FROM "t" WHERE instr(CAST("x" AS BLOB), zeroblob(500));
+   ```
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
      as `"read"`. Write each row whose key the copy lacks. But where two programs with different `-shm` files wrote, both
      can have given one key to a row of their own: take the steps 2 to 5 of "Join two databases that each have rows" below
@@ -1363,8 +1376,8 @@ each have rows" below.
      Give the owner each beside the backup's, to say which holds. Until then the backup's stays. Write the values that they
      choose, and delete a row of which they say that it was deleted. A change that a column's COLLATE does not see, as of
      case under NOCASE, is not among them.
-   - Name to the owner also the new rows of more bytes than that, the keys that failed, and those that gave no row. Delete
-     none by yourself.
+   - Name to the owner also the new rows of more bytes than that, first those with such zeros, the keys that failed, and
+     those that gave no row. Delete none by yourself.
 
    These facts decide how the rows are written:
    - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY: a dump numbers the rowids

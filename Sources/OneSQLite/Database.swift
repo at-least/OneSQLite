@@ -251,7 +251,8 @@ public final class SQLiteDatabase: Sendable {
   /// Where the file was emptied, or cut short, and the log does not hold every page that is gone, there is no whole copy to
   /// make, and the call throws. It throws too where SQLite cannot make a table or an index again by its definition, as of one
   /// that another program made with less strict settings: `db.read` still gives the rows. Four things it does not know, and the
-  /// copy can then lack rows, or hold wrong ones or a long value of zeros:
+  /// copy can then lack rows, or hold wrong ones, or zeros in the place of a part of a long value, with no error and with an
+  /// `ok` of `PRAGMA integrity_check`. README says how these are found, in step 2 of "Write copied rows into a backup":
   /// - the file, or the log, was written over in its place by something else than SQLite, or the log was cut: `cp` over a file
   ///   does both;
   /// - the file was emptied or cut short, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has
