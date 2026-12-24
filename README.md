@@ -971,6 +971,13 @@ there, no file is at the path or an empty one, and the database is whole on that
      moved" above. You are done, and do not take step 2.
    - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says
      above its steps, also of a folder that is missing. You are done, and do not take step 2.
+   - Where no database was ever at `F` before, and one is there by now, a second program that uses the same database, or a
+     second run of the same one, can have made it in the meantime. **That a file with bytes is there now does not say so**:
+     one that was emptied has bytes again once SQLite copied the log into it, as is said above, and lacks rows then. It is
+     so only where the owner of the data says that no database was ever there before, no backup has one, and who runs the
+     programs names the program that made this one, as a new one, and says that yours is to use the same. Then it is the
+     database: move nothing, make nothing, and end no program that has it open. Start yours in its usual way. You are done,
+     and do not take step 2.
    - In every other case, and where you cannot find it out, go on to step 2.
 
 2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
