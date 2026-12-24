@@ -77,6 +77,19 @@ import Testing
     }
   }
 
+  /// The file has 96 MB, all of them zeros that take no room on the disk, and the bound is a sixth of it.
+  @Test func aFileFarLargerThanItsMemoryIsSearched() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      let size = 96_000_000
+      #expect(FileManager.default.createFile(atPath: path, contents: nil))
+      #expect(unsafe truncate(path, off_t(size)) == 0)
+      let measured = try await MeasuredRead("filesHolding", of: path)
+      #expect(measured.count == 0)
+      #expect(measured.kilobytesGrown < size / 1024 / 6)
+    }
+  }
+
   /// By the path of a link, or with a `/` at its end, no log stands under the path's own name: SQLite's is beside the file
   /// it opened.
   @Test(arguments: ["link.db", "test.db/", "missing/../test.db"])

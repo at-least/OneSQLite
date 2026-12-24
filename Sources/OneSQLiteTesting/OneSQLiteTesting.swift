@@ -32,22 +32,25 @@ public func filesHolding(_ text: String, ofDatabaseAt path: String) throws -> [S
   }
   let found = try ["", "-wal", "-shm", "-journal"].map { suffix in
     let path = Array(file.dropLast()) + suffix.utf8CString
-    return (path: path, bytes: try bytes(ofFileAt: path))
+    return (path: path, holdsIt: try fileHolds(Data(text.utf8), at: path))
   }
-  guard found[0].bytes != nil else {
+  guard found[0].holdsIt != nil else {
     throw SQLiteTestingError(
       description:
         "filesHolding(_:ofDatabaseAt:) found no file at `\(path)`: give the path the database was opened with"
     )
   }
-  return found.filter { $0.bytes?.range(of: Data(text.utf8)) != nil }.map {
+  return found.filter { $0.holdsIt == true }.map {
     said($0.path.split(separator: CChar(UInt8(ascii: "/"))).last ?? [])
   }
 }
 
+/// How much of a file is read at a time, so that a search takes this much memory and a text more, whatever the file's size.
+let bytesReadAtATime = 1 << 20
+
 /// Nil where no file is. `path` is the bytes of the path and the 0 that ends them: a String, as Foundation takes it, would name
 /// another file where they are not UTF-8.
-private func bytes(ofFileAt path: [CChar]) throws -> Data? {
+private func fileHolds(_ text: Data, at path: [CChar]) throws -> Bool? {
   let descriptor = unsafe open(path, O_RDONLY | O_CLOEXEC)
   let reason = errno
   guard descriptor >= 0 else {
@@ -57,12 +60,24 @@ private func bytes(ofFileAt path: [CChar]) throws -> Data? {
         "filesHolding(_:ofDatabaseAt:) cannot open `\(said(path[...]))`: \(unsafe String(cString: strerror(reason))): mend what the system says there, so that this process can read the file"
     )
   }
-  let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-  do { return try file.readToEnd() ?? Data() } catch {
-    throw SQLiteTestingError(
-      description:
-        "filesHolding(_:ofDatabaseAt:) cannot read `\(said(path[...]))`: \(error): a database's file and the three beside it are files on disk, so look at what is there"
-    )
+  defer { close(descriptor) }
+  var piece = [UInt8](repeating: 0, count: bytesReadAtATime)
+  // the piece, after as many of the bytes before it as a text can have there that ends in it
+  var searched = Data()
+  while true {
+    let count = unsafe read(descriptor, &piece, piece.count)
+    let reason = errno
+    if count == 0 { return false }
+    if count < 0 {
+      if reason == EINTR { continue }
+      throw SQLiteTestingError(
+        description:
+          "filesHolding(_:ofDatabaseAt:) cannot read `\(said(path[...]))`: \(unsafe String(cString: strerror(reason))): a database's file and the three beside it are files on disk, so look at what is there"
+      )
+    }
+    searched.append(contentsOf: piece[..<count])
+    if searched.range(of: text) != nil { return true }
+    searched = Data(searched.suffix(text.count - 1))
   }
 }
 

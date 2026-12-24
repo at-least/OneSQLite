@@ -381,24 +381,10 @@ import Testing
       }
       await db.close()
       func kilobytesGrown(by call: String) async throws -> Int {
-        let child = try Child(
-          try productsFolder().appending(path: "OneSQLiteMemoryChild").path,
-          arguments: [call, folder.appending(path: "test.db").path])
-        let ended = try await onAThreadOfItsOwn {
-          try child.toItsEnd(
-            within: .seconds(50), awaiting: "the end of OneSQLiteMemoryChild \(call)")
-        }
-        let said = ended.printed.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-        try #require(
-          ended.status == 0,
-          "OneSQLiteMemoryChild \(call) ended with \(ended.status) and printed \(ended.printed): what stopped it is on standard error"
-        )
-        try #require(
-          said.count == 2,
-          "OneSQLiteMemoryChild \(call) printed \(ended.printed), want the bytes it read and what its memory grew by"
-        )
-        try #require(said[0] == rows * size, "the bytes that OneSQLiteMemoryChild \(call) read")
-        return said[1]
+        let measured = try await MeasuredRead(
+          call, of: folder.appending(path: "test.db").path)
+        try #require(measured.count == rows * size, "the bytes that \(call) read")
+        return measured.kilobytesGrown
       }
       let bound = rows * size / 1024 / 6
       #expect(try await kilobytesGrown(by: "rows") > bound)

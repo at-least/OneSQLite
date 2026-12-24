@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 
 // ends this process by SIGALRM after 120 seconds, should the test that started it not kill it
 alarm(120)
@@ -31,8 +32,14 @@ let arguments = CommandLine.arguments
 guard arguments.count == 3 else {
   end(
     saying:
-      "got \(arguments.count - 1) arguments, wanted two, how to read and the path of a database whose table t has the column data: run OneSQLiteMemoryChild <rows|forEachRow|forEachRowReturned> <path>"
+      "got \(arguments.count - 1) arguments, wanted two, how to read and the path of a database whose table t has the column data, or of any file for filesHolding: run OneSQLiteMemoryChild <rows|forEachRow|forEachRowReturned|filesHolding> <path>"
   )
+}
+if arguments[1] == "filesHolding" {
+  let before = try highestMemory()
+  let found = try filesHolding("a text that is not there", ofDatabaseAt: arguments[2])
+  print("\(found.count) \(try highestMemory() - before)")
+  exit(0)
 }
 let db = try SQLiteDatabase(path: arguments[2], file: .mustExist)
 let all: SQL = "SELECT \"data\" FROM \"t\""
@@ -60,6 +67,6 @@ let bytes: Int =
       return bytes
     }
   default:
-    end(saying: "got \(arguments[1]), wanted rows, forEachRow or forEachRowReturned")
+    end(saying: "got \(arguments[1]), wanted rows, forEachRow, forEachRowReturned or filesHolding")
   }
 print("\(bytes) \(try highestMemory() - before)")
