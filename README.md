@@ -1182,11 +1182,13 @@ whose the log is. The rows do, each compared whole.
    Keep the log, and tell the owner of it and of its rows, whosever it is. Where it is the file's own, go back to the step
    that sent you here.
 4. **Where it is not the file's own, or does not fit the file, look for one that is and does.** It has the last writes, and
-   can have been moved or renamed: a file with `-wal` in its name, in the folder of the file, in that of `F` and in those
-   around them. Take the steps 1 to 3 with each that you find. Where none is the file's own, do these in turn:
+   can have been moved or renamed: a file with `-wal` in its name, but for your own copies, in the folder where the file was
+   before, in that of `F` and in those around them. Take the steps 1 to 3 with each that you find. Where none is the file's
+   own, do these in turn:
    - *Read the rows of the log alone*: take step 2 of "Read the rows out of a damaged file" below as for a file that is lost,
-     but for its last point, and nothing else of that section. Where it needs the definitions of the tables, they are in this
-     file. Then come back here with its `rows.db`, and show the owner the rows.
+     but for its last point, with a `sqlite3` that has `.recover`, as is said above those steps. Where it needs the
+     definitions of the tables, the file that you compared the log with has them. Then come back here with its `rows.db`, and
+     show the owner the rows.
    - *Where they are of this database, add them to a copy of this file*: take the steps 2 and 3 of "Write copied rows into a
      backup" below, with this file alone as the backup, and with `rows.db` as the database of its step 1. Then come back here
      with the file that you have by then, which has the rows of the log in it. Where this file alone is damaged, take the
@@ -1256,8 +1258,8 @@ row after the last one that you have can be missing.
    ```
 
    **Where `rows.sql` is empty after the first, `sqlite3` read nothing, as it has no `.recover`.** The other two say no word
-   of it, and leave an empty `rows.db`, which says nothing of the file: delete that, and begin again with a `sqlite3` that
-   has it.
+   of it, and leave an empty `rows.db`, which says nothing of the file: delete that, and begin this step again, with a new
+   copy and a `sqlite3` that has it, as that of this package.
 
    The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it a
    row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
@@ -1330,8 +1332,9 @@ row after the last one that you have can be missing.
      that the backup has, or that the owner of the data or whoever wrote the program knows, by
      `PRAGMA user_version = <number>` and `PRAGMA application_id = <number>`. Where nobody knows one of them, tell the owner
      that it is 0.
-   - A table `lost_and_found` in `rows.db` has rows of which nothing tells the table. Show them to the owner, and write one
-     into its table only where they say so.
+   - A table `lost_and_found` in `rows.db` has rows of which nothing tells the table. Show them to the owner, those of one
+     table together, and write into the table those of which they say so. Then drop `lost_and_found`: `rows.sql` has each of
+     its rows still.
      - **Where the first page was lost, the definitions of the tables were, and every row can be in there**, with no table
        beside it and no line that says so. Make the tables by the definitions that the backup has, or whoever wrote the
        program. `grep -a 'CREATE ' copy/app.db` prints those that the page shows still, each to its end or in part.
@@ -1350,9 +1353,8 @@ row after the last one that you have can be missing.
        than in the definition. Write no generated column: SQLite works it out. One that was added to the table after the row
        was written is not among them either: it has its default value.
    - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take
-     the steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`
-     once each row of that is in its table, or the owner does not want it. What you have then is what you end with: come back
-     with it to step 3 here.
+     the steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`. What you have then is what you
+     end with: come back with it to step 3 here.
 3. **Tell the owner of the data what is missing.** A page that is damaged, or that a shorter text cut off the file, is in no
    place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
