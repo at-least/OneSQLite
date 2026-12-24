@@ -986,8 +986,7 @@ whose the log is. The rows do, each compared whole.
    one new folder, under the names of `F` and of `L`, and the file alone to another, each without a journal. Open each with
    `sqlite3`. Where one of them is refused, or gives an error, or its `PRAGMA integrity_check` says something else than
    `ok`, do step 2 of "Read the rows out of a damaged file" below with a new copy of each of the two, and compare the
-   `rows.db` of the one with that of the other. Where the file is empty or lost, make the one of the log alone so, and take
-   the last point of step 3.
+   `rows.db` of the one with that of the other.
 2. **Compare every table in both directions.** Open the database of the file with the log, `ATTACH` the one of the file
    alone as `"alone"`, and give both statements for each table that is in both. Of a table that is in one of them alone,
    take every row. Of a `lost_and_found` that `.recover` made, name every column but `pgno` in place of the `*`: it is the
@@ -1041,12 +1040,14 @@ below begins with a new copy of the folder in which the file and its log are kep
 `sqlite3` is SQLite's own command-line program: that of this package, by the command under "Ask a statement's plan" below, or
 another one that has `.recover`. One without it answers `unknown command`.
 
-**The log can be another database's.** So where the log has bytes, and no program was shown to have the file and the log
-open together, take "See whose a log is" above before these steps, and then these steps by what it says:
+**The log can be another database's.** So where the file and the log both have bytes, and no program was shown to have the
+two open together, take "See whose a log is" above before these steps, and then these steps by what it says:
 
 - *The log is the file's own*, or it has no bytes: with copies of the two.
 - *Another one that it found is*: with copies of the file and that log.
 - *None is*: with copies of the file alone.
+- *The file is empty or lost*, so that there is nothing to compare: with the log alone, by the first point of step 2. Show
+  the owner the rows before you use one, beside those of a backup: they say whether these are of this database.
 
 Where no log of the file's own is there, or one of no bytes, the last writes can have been in it: tell the owner that each
 row after the last one that you have can be missing.
@@ -1072,13 +1073,35 @@ row after the last one that you have can be missing.
    prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its
    table. A damaged page can give one key twice. `check.db` is not used after that.
 
-   - Where the file is empty or lost, give the first command only once a page of zeros is in its place:
-     `dd if=/dev/zero of=copy/app.db bs=4096 count=1`. Without it `sqlite3` takes the path for a new database, and deletes the
-     log.
+   - **Where the file is empty or lost, make one out of the log first**, in a new folder `copy` that has neither of the two.
+     Beside an empty file, or none, `sqlite3` takes the path for a new database, and deletes the log. The last line but one
+     has the path of the log that you keep:
+
+     ```
+     sqlite3 copy/app.db "PRAGMA page_size = 4096; PRAGMA user_version = 0"
+     dd if=/dev/zero of=copy/app.db bs=1 count=1 seek=1073741823 conv=notrunc
+     dd if=/dev/zero of=copy/app.db bs=1 count=4 seek=92 conv=notrunc
+     cp kept/app.db-wal copy/app.db-wal
+     sqlite3 copy/app.db "PRAGMA wal_checkpoint"
+     ```
+
+     - The page size is that of the log: `od -An -tu1 -j8 -N4 kept/app.db-wal` prints it as four numbers. It is the third
+       times 256, as 4096 is of `0 0 16 0`, or 65536 of `0 1 0 0`.
+     - The second line makes the file a GiB long, of which the disk holds next to nothing. Where the last one says
+       "malformed", the database was larger: begin again with a larger number after `seek=`. It is right where it prints
+       three numbers, of which the first is 0 and the other two are the same. The file then has the length of the lost one,
+       with the pages of the log in it, and zeros for every other.
+     - Make no table in that file, as its page can be one that the log has, whose rows would then be read as those of that
+       table.
+
+     Where the log had no first page, as one that was begun after the last had been copied into the file, the rows are all
+     in `lost_and_found`, of which a point below speaks. They are those on the pages that were written since, old rows among
+     them. Every other row of the lost file is in no place but a backup.
    - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes
      of its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. Then give the commands
-     again, with new names for all that they write. Where it says so again, as of a file of a few bytes without its log,
-     that copy gives no row.
+     again, with new names for all that they write. Where it says so again, as of a file of a few bytes, nothing of the
+     database is left in the file: count it as lost, and take the point before this one with the log. Without a log it gives
+     no row.
    - The second and the third command print `defensive off`, which is no error. **Any other line of theirs says that a
      statement of `rows.sql` did not do its work**, which writes a row, or makes a table, an index or a trigger. The line
      names its first line, as `near line 689`, and `sed -n '689p' rows.sql` prints that one.
@@ -1118,11 +1141,12 @@ row after the last one that you have can be missing.
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
    what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
    ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut. Where the
-   open of step 1 gives rows, this names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the
-   whole text in `hex`: `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On
-   a damaged table it ends with an error at the first damaged page: ask for a range of keys at a time then, by
-   `AND "id" BETWEEN 1 AND 1000`, and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that
-   hex. Then go on as is said above these steps.
+   open of step 1 gives rows, or that of a new copy of the file that you made out of the log, this names them for a table
+   `"t"` with the key `"id"` and the column `"x"`, each with the whole text in `hex`:
+   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
+   ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
+   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex. Then go on as is said
+   above these steps.
 
 ## Write copied rows into a backup
 

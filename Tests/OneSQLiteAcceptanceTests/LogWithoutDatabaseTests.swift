@@ -536,17 +536,26 @@ private let refusedForTheLog = everyKind.flatMap { file in
     case text = "a text was copied over it"
     case emptied = "it was emptied"
     case deleted = "it was deleted"
+    case textBesideALateLog = "a text was copied over it, and its log was begun after a checkpoint"
+    case emptiedBesideALateLog = "it was emptied, and its log was begun after a checkpoint"
+    case deletedBesideALateLog = "it was deleted, and its log was begun after a checkpoint"
     var testDescription: String { rawValue }
     /// Its log has every page: nothing was copied into the file before.
     var needsTheWholeLog: Bool { self == .text || self == .emptied || self == .deleted }
+    /// Nor any other place: the log has the one page of the table alone, which is the second, and `.recover` knows no table.
+    var leavesALogWithoutTheFirstPage: Bool {
+      self == .textBesideALateLog || self == .emptiedBesideALateLog
+        || self == .deletedBesideALateLog
+    }
+    var isRefusedAtFirst: Bool { self == .otherBytes || self == .textBesideALateLog }
 
     func harm(_ file: Data) -> Data? {
       switch self {
       case .zeros: Data(count: 100) + file.dropFirst(100)
       case .otherBytes: Data(repeating: 0xA7, count: 100) + file.dropFirst(100)
-      case .text: Data("a text".utf8)
-      case .emptied: Data()
-      case .deleted: nil
+      case .text, .textBesideALateLog: Data("a text".utf8)
+      case .emptied, .emptiedBesideALateLog: Data()
+      case .deleted, .deletedBesideALateLog: nil
       }
     }
   }
@@ -554,9 +563,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// By the very commands of README, under "Read the rows out of a damaged file", in the order in which its step 2 gives them.
   @Test(arguments: Harm.allCases)
   func theCommandsOfREADMEReadEveryRowOutOfADamagedFileAndItsLog(_ harm: Harm) async throws {
+    let makeAFileOfTheLog = try Self.makeAFileOfTheLog.map(commandOfREADME)
     let recover = try commandOfREADME(Self.takeTheRowsOut)
     let write = try commandOfREADME(Self.writeTheRows)
-    let pageOfZeros = try commandOfREADME("dd if=/dev/zero of=copy/app.db bs=4096 count=1")
     let beginningOfZeros = try commandOfREADME(
       "dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc")
     try await withScratch { folder in
@@ -568,25 +577,53 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let file = try harm.harm(Data(contentsOf: URL(filePath: path)))
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       await made.close()
+      let kept = folder.appending(path: "kept")
+      try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: false)
+      try log.write(to: kept.appending(path: "app.db-wal"))
       let copy = folder.appending(path: "copy")
-      func makeTheCopy() throws {
+      func makeTheFolderOfTheCopy() throws {
         try? FileManager.default.removeItem(at: copy)
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+      }
+      func makeTheCopy() throws {
+        try makeTheFolderOfTheCopy()
         try file?.write(to: copy.appending(path: "app.db"))
         try log.write(to: copy.appending(path: "app.db-wal"))
       }
-      try makeTheCopy()
-      if file?.isEmpty != false { _ = try await shell(pageOfZeros, in: folder) }
-      let said = try await shell(recover, in: folder)
-      #expect(said.contains("file is not a database") == (harm == .otherBytes), "it said: \(said)")
-      if said.contains("file is not a database") {
-        try makeTheCopy()
-        _ = try await shell(beginningOfZeros, in: folder)
-        #expect(try await shell(recover, in: folder) == "")
+      func makeTheCopyOfTheLogAlone() async throws {
+        try makeTheFolderOfTheCopy()
+        for command in makeAFileOfTheLog.dropLast() { _ = try await shell(command, in: folder) }
+        let copied = try await shell(try #require(makeAFileOfTheLog.last), in: folder)
+        #expect(copied.wholeMatch(of: /0\|([1-9][0-9]*)\|\1\n/) != nil, "it said: \(copied)")
       }
+      var said = "file is not a database"
+      if file?.isEmpty == false {
+        try makeTheCopy()
+        said = try await shell(recover, in: folder)
+        #expect(
+          said.contains("file is not a database") == harm.isRefusedAtFirst, "it said: \(said)")
+        if harm.isRefusedAtFirst {
+          try makeTheCopy()
+          _ = try await shell(beginningOfZeros, in: folder)
+          said = try await shell(recover, in: folder)
+        }
+      }
+      if said.contains("file is not a database") {
+        try await makeTheCopyOfTheLogAlone()
+        said = try await shell(recover, in: folder)
+      }
+      #expect(said == "")
       _ = try await shell(write, in: folder)
-      let found = folder.appending(path: "rows.db").path
-      #expect(try await rows(ofDatabaseAt: found, .mustExist) == [1, 2])
+      if harm.leavesALogWithoutTheFirstPage {
+        #expect(
+          try await shell(
+            "sqlite3 rows.db 'SELECT \"c0\" FROM \"lost_and_found\" ORDER BY 1' .tables", in: folder
+          )
+            == "1\n2\nlost_and_found\n")
+      } else {
+        let found = folder.appending(path: "rows.db").path
+        #expect(try await rows(ofDatabaseAt: found, .mustExist) == [1, 2])
+      }
     }
   }
 
@@ -744,6 +781,13 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  private static let makeAFileOfTheLog = [
+    "sqlite3 copy/app.db \"PRAGMA page_size = 4096; PRAGMA user_version = 0\"",
+    "dd if=/dev/zero of=copy/app.db bs=1 count=1 seek=1073741823 conv=notrunc",
+    "dd if=/dev/zero of=copy/app.db bs=1 count=4 seek=92 conv=notrunc",
+    "cp kept/app.db-wal copy/app.db-wal",
+    "sqlite3 copy/app.db \"PRAGMA wal_checkpoint\"",
+  ]
   private static let takeTheRowsOut = "sqlite3 copy/app.db .recover > rows.sql"
   private static let writeTheRows = "sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" rows.db < rows.sql"
   private static let nameWhatIsLeftOut =
