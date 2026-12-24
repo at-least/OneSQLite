@@ -1397,7 +1397,8 @@ each have rows" below.
    the steps 2 to 5 of "Join two databases that each have rows" below in place of this step, with the backup as A, the
    database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made, or
    before the log was taken away, where there is one. What the next paragraph says of zeros holds for the rows of B there
-   too. Then go on to step 3. Where you have no backup, the last paragraph of this step holds in place of all this.
+   too. Then go on to step 3. The backup is here also the file that the step which sent you names as one, whether or not the
+   owner has another. Only where there is neither, the last paragraph of this step holds in place of all this.
 
    **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit
    its file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing
@@ -1431,8 +1432,9 @@ each have rows" below.
      that was not saved: delete nothing for it, and tell the owner.
    - Where the backup's tables have other definitions than those that were copied out, make that change first.
 
-   Where you have no backup, the database of step 1 is the result. Name to the owner the same rows and keys of it as in the
-   third point above, those with zeros first, and in step 3 leave out what is compared with a backup.
+   Where you have no backup, and the step that sent you here named no file as one, the database of step 1 is the result.
+   Name to the owner the same rows and keys of it as in the third point above, those with zeros first, and in step 3 leave
+   out what is compared with a backup.
 3. **Look at the result**: `PRAGMA integrity_check` says `ok`, and with a second copy of the backup attached as `"old"`,
    `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2, but those that the owner had changed
    or deleted there. Compare the result with the other backups of the owner in the same way, and tell them of each row that
