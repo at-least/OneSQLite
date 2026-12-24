@@ -113,7 +113,7 @@ private func actBeforeAnOpen(ofTheDatabaseAt path: [CChar]) {
       return
     }
     let end = plan.lost == .log ? "-wal" : "-shm"
-    let code = unsafe unlink(path.dropLast() + Array(end.utf8CString))
+    let code = unsafe unlink(FileLayer.path(end, beside: path))
     plans.byPath[path]?.outcome = code == 0 ? .deleted : .refused(errno)
   }
 }

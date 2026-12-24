@@ -24,6 +24,18 @@ package enum FileLayer {
     return full.prefix { $0 != 0 } + [0]
   }
 
+  /// The path of the file that SQLite keeps beside the database's at `resolved`, with `suffix` after its name: `-wal`, `-shm` or
+  /// `-journal`. Each path is its bytes and the 0 that ends them.
+  package static func path(_ suffix: String, beside resolved: [CChar]) -> [CChar] {
+    Array(resolved.dropLast()) + suffix.utf8CString
+  }
+
+  /// What an error or a caller is told of a path, given as its bytes and the 0 that ends them: U+FFFD stands where they are not
+  /// UTF-8, so a file is opened by the bytes and never by this.
+  package static func text(of path: [CChar]) -> String {
+    String(decoding: path.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
+  }
+
   /// SQLite's open takes no path to whose end it cannot add `-journal`.
   private static let longestPath: Int = {
     guard let vfs = unsafe sqlite3_vfs_find(nil) else { return 0 }
@@ -50,7 +62,7 @@ package enum FileLayer {
   static func wordsOfANameTooLong(_ path: String) -> String? {
     guard let full = resolved(path) else { return nil }
     var found = stat()
-    guard unsafe lstat(Array(full.dropLast()) + "-journal".utf8CString, &found) != 0,
+    guard unsafe lstat(Self.path("-journal", beside: full), &found) != 0,
       errno == ENAMETOOLONG
     else { return nil }
     let name = full.dropLast().reversed().prefix { $0 != CChar(UInt8(ascii: "/")) }

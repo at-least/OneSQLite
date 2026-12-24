@@ -842,7 +842,7 @@ struct ReadLimit: Sendable {
   private static func refuseLogWithoutDatabase(at path: String) throws(SQLiteError) {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
-    let log = Self.log(beside: resolved)
+    let log = FileLayer.path("-wal", beside: resolved)
     // another program may act between two of these. One that closes the database, which deletes the log, and then deletes the
     // file still has its file at the first look. One that makes the database has page 1 in the file before its log has a
     // byte, and one that puts the file back has it there: the last look finds either. Where the log alone is deleted after
@@ -850,7 +850,7 @@ struct ReadLimit: Sendable {
     guard !FileLayer.holdsSomething(at: resolved), unsafe Self.isFileWithBytes(log),
       !FileLayer.holdsSomething(at: resolved)
     else { return }
-    throw .logWithoutDatabase(path: path, log: Self.said(log))
+    throw .logWithoutDatabase(path: path, log: FileLayer.text(of: log))
   }
 
   /// The error of an open that must find a file, and found none. The file can have been deleted since the first look for a log
@@ -858,15 +858,6 @@ struct ReadLimit: Sendable {
   private static func refusedAsNoFile(_ path: String) -> SQLiteError {
     do throws(SQLiteError) { try refuseLogWithoutDatabase(at: path) } catch { return error }
     return .noFile(path: path, log: log(ofDatabaseAt: path))
-  }
-
-  /// The path of the log beside the file at `resolved`, both as bytes and the 0 that ends them.
-  private static func log(beside resolved: [CChar]) -> [CChar] {
-    Array(resolved.dropLast()) + "-wal".utf8CString
-  }
-
-  private static func said(_ path: [CChar]) -> String {
-    String(decoding: path.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self)
   }
 
   /// The file that a connection has open.
@@ -910,7 +901,7 @@ struct ReadLimit: Sendable {
   }
 
   /// The `-shm` file, by which the programs that have the database open share what is in the log.
-  private var pathOfItsSharedMemory: [CChar] { pathOfItsFile.dropLast() + "-shm".utf8CString }
+  private var pathOfItsSharedMemory: [CChar] { FileLayer.path("-shm", beside: pathOfItsFile) }
 
   /// The log at its path right after this connection opened it: SQLite does not tell which file it has open as its log. Nil
   /// where none was there any more. Another put there between the two is taken for its own.
@@ -931,16 +922,16 @@ struct ReadLimit: Sendable {
     if !its.isStillThere {
       lost.append(
         SQLiteLostFile(
-          path: Self.said(its.path),
+          path: FileLayer.text(of: its.path),
           loss: FileIdentity(at: its.path) == nil ? .missing : .replaced))
     } else if try sizeOfItsFile() == 0 {
-      lost.append(SQLiteLostFile(path: Self.said(its.path), loss: .emptied))
+      lost.append(SQLiteLostFile(path: FileLayer.text(of: its.path), loss: .emptied))
     }
     for (path, opened) in [(pathOfItsLog, itsLog), (pathOfItsSharedMemory, itsSharedMemory)] {
       let found = FileIdentity(at: path)
       if found == nil || found != opened {
         lost.append(
-          SQLiteLostFile(path: Self.said(path), loss: found == nil ? .missing : .replaced))
+          SQLiteLostFile(path: FileLayer.text(of: path), loss: found == nil ? .missing : .replaced))
       }
     }
     return lost
@@ -974,7 +965,7 @@ struct ReadLimit: Sendable {
         "another file or none was at the path for a time, and the one from before is there again"
       }
     return Self.refusedToOpen(
-      path, log: resolved.map { Self.said(Self.log(beside: $0)) },
+      path, log: resolved.map { FileLayer.text(of: FileLayer.path("-wal", beside: $0)) },
       saying: SQLiteLostLog.words(
         ofWhatWasMet: [met, lostLog?.met].compactMap(\.self).joined(separator: "; ")),
       busyTimeout: busyTimeout, lostLog: lostLog)
@@ -1009,12 +1000,12 @@ struct ReadLimit: Sendable {
       } else {
         .copied
       }
-    return SQLiteLostLog(path: Self.said(pathOfItsLog), writes: writes)
+    return SQLiteLostLog(path: FileLayer.text(of: pathOfItsLog), writes: writes)
   }
 
   /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.
   private static func log(ofDatabaseAt path: String) -> String? {
-    FileLayer.resolved(path).map { said(log(beside: $0)) }
+    FileLayer.resolved(path).map { FileLayer.text(of: FileLayer.path("-wal", beside: $0)) }
   }
 
   /// The path of the log as SQLite has it: by the caller's path the system may find nothing, and beside a link nothing stands.

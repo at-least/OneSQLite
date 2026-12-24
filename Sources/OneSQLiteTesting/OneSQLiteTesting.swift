@@ -31,7 +31,7 @@ public func filesHolding(_ text: String, ofDatabaseAt path: String) throws -> [S
     )
   }
   let found = try ["", "-wal", "-shm", "-journal"].map { suffix in
-    let path = Array(file.dropLast()) + suffix.utf8CString
+    let path = FileLayer.path(suffix, beside: file)
     return (path: path, holdsIt: try fileHolds(Data(text.utf8), at: path))
   }
   guard found[0].holdsIt != nil else {
@@ -41,7 +41,7 @@ public func filesHolding(_ text: String, ofDatabaseAt path: String) throws -> [S
     )
   }
   return found.filter { $0.holdsIt == true }.map {
-    said($0.path.split(separator: CChar(UInt8(ascii: "/"))).last ?? [])
+    FileLayer.text(of: Array($0.path.split(separator: CChar(UInt8(ascii: "/"))).last ?? []))
   }
 }
 
@@ -57,7 +57,7 @@ private func fileHolds(_ text: Data, at path: [CChar]) throws -> Bool? {
     if reason == ENOENT || reason == ENOTDIR { return nil }
     throw SQLiteTestingError(
       description:
-        "filesHolding(_:ofDatabaseAt:) cannot open `\(said(path[...]))`: \(unsafe String(cString: strerror(reason))): mend what the system says there, so that this process can read the file"
+        "filesHolding(_:ofDatabaseAt:) cannot open `\(FileLayer.text(of: path))`: \(unsafe String(cString: strerror(reason))): mend what the system says there, so that this process can read the file"
     )
   }
   defer { close(descriptor) }
@@ -72,17 +72,13 @@ private func fileHolds(_ text: Data, at path: [CChar]) throws -> Bool? {
       if reason == EINTR { continue }
       throw SQLiteTestingError(
         description:
-          "filesHolding(_:ofDatabaseAt:) cannot read `\(said(path[...]))`: \(unsafe String(cString: strerror(reason))): a database's file and the three beside it are files on disk, so look at what is there"
+          "filesHolding(_:ofDatabaseAt:) cannot read `\(FileLayer.text(of: path))`: \(unsafe String(cString: strerror(reason))): a database's file and the three beside it are files on disk, so look at what is there"
       )
     }
     searched.append(contentsOf: piece[..<count])
     if searched.range(of: text) != nil { return true }
     searched = Data(searched.suffix(text.count - 1))
   }
-}
-
-private func said(_ path: ArraySlice<CChar>) -> String {
-  String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
 }
 
 /// For a test: runs one statement on the database at `path`, in a transaction of its own, as a program does whose SQLite
