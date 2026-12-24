@@ -1465,7 +1465,10 @@ each have rows" below.
    - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY: a dump numbers the rowids
      anew, and so does a `VACUUM`, that of `vacuum()` too, where the table has no index.
    - Into a table without any key write none by yourself. Give the owner what the `EXCEPT` gives, by the statements with a
-     `count(*)` of step 2 of "See whose a log is" above, and write those of which they say that they are missing.
+     `count(*)` of step 2 of "See whose a log is" above, and write those of which they say that they are missing. It says
+     nothing of a row that both have as many times, and one can be missing there too: what was read lacks rows which nobody
+     deleted, and of two equal ones, an old one and a new one, it can have the new one alone. Give the owner these as one
+     list, and tell them so.
    - A new row that has the value of another row in a UNIQUE column is refused: give the owner both.
    - Drop the backup's triggers before, and make them again after, in the same transaction. Rebuild a full-text index that
      they keep.
@@ -1561,14 +1564,20 @@ mistake.
    old key, `PRAGMA foreign_key_check` says nothing, and the row looks the same as in B. Then write the values that the
    owner chose in step 2, with the new key where one refers to a row on the list, and delete from the copy each row that B
    had deleted and that the owner wants to stay deleted. The facts under step 2 of "Write copied rows into a backup" above
-   hold here too, but for that of a table without any key: here, write into it every row of B but those that are one row by
-   step 2. Equal rows of B are as many rows, of which `EXCEPT` and `INTERSECT` show one. So count: write a row as many times
-   as B has it, less the times that the backup from before they parted has it, or all of them where the two do not come from
-   one database. Where B has it fewer times than that backup, ask the owner whether it was deleted, and take it out of the
-   copy as often as they say. **Where they come from one, and there is no such backup, write none of them by yourself**: A
-   can have each already. Show the owner each row of the table with the number of times that A has it and that B has it,
-   those of which the two numbers are the same as one list, and write as many as they say are missing, or take out as many
-   as they say were deleted.
+   hold here too, but for that of a table without any key.
+
+   Of a table without any key, go by the number of times that each row is there, as equal rows are as many rows, of which
+   `EXCEPT` and `INTERSECT` show one:
+   - *The two do not come from one database*: write each row of B, as many times as B has it.
+   - *They come from one, step 2 has a backup from before they parted, and neither of the two was read out of a log alone or
+     out of a damaged file*: write each row as many times as B has it, less the times that this backup has it. Where B has
+     it fewer times than the backup, ask the owner whether it was deleted, and take it out of the copy as often as they say.
+   - *They come from one, and there is no such backup, or one of the two was read out of a log alone or out of a damaged
+     file*: **write none of them by yourself.** A can have each already. Show the owner each row with the number of times
+     that A has it and that B has it, those of which the two numbers are the same as one list, and write as many as they say
+     are missing, or take out as many as they say were deleted. Tell them of a side that was read so that it lacks rows
+     which nobody deleted. So a smaller number there says nothing of a deletion, and of two equal rows, an old one and a new
+     one, it can have the new one alone: one can be missing also where the two numbers are the same.
 5. **Look at the result.**
    - `PRAGMA integrity_check` says `ok`, and `PRAGMA foreign_key_check` names no row that it does not name in A or in B.
    - The rows of which the owner decided in step 2 are as they said: with the values that hold, or not there. The next three
