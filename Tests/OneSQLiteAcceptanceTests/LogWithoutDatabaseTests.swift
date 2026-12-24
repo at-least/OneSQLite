@@ -1174,6 +1174,55 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// So README has the log read alone where the file says "ok" and the file with the log does not, or where the log brings
+  /// nothing: the rows that only the log has are in neither of the two.
+  @Test func theRowsOfALogThatDoesNotFitACopyByVACUUMINTOAreReadOutOfTheLogAlone() async throws {
+    let commands = try (Self.makeAFileOfTheLog + [Self.takeTheRowsOut, Self.writeTheRows]).map(
+      commandOfREADME)
+    try await withScratch { folder in
+      let path = folder.appending(path: "original.db").path
+      let making = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await making.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"t\" (\"x\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
+        for x: Int64 in 1...600 {
+          try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), zeroblob(200))")
+        }
+        try tx.execute("DELETE FROM \"t\" WHERE \"x\" <= 300")
+      }
+      await making.close()
+      let pair = folder.appending(path: "pair")
+      try FileManager.default.createDirectory(at: pair, withIntermediateDirectories: false)
+      #expect(
+        try await shell("sqlite3 original.db \"VACUUM INTO 'pair/app.db'\"", in: folder) == "")
+      let program = try SQLiteDatabase(path: path, file: .mustExist)
+      try await program.write { tx in
+        for x: Int64 in 601...610 {
+          try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), zeroblob(200))")
+        }
+      }
+      for name in ["kept", "copy"] {
+        try FileManager.default.createDirectory(
+          at: folder.appending(path: name), withIntermediateDirectories: false)
+      }
+      let kept = folder.appending(path: "kept/app.db-wal")
+      try FileManager.default.copyItem(at: URL(filePath: path + "-wal"), to: kept)
+      await program.close()
+      let alone = try await shell(
+        "sqlite3 pair/app.db 'PRAGMA integrity_check; SELECT max(\"x\") FROM \"t\"'", in: folder)
+      #expect(alone == "ok\n600\n")
+      try FileManager.default.copyItem(at: kept, to: pair.appending(path: "app.db-wal"))
+      let withTheLog = try await shell(
+        "sqlite3 pair/app.db 'PRAGMA integrity_check' || true", in: folder)
+      #expect(withTheLog != "ok\n", "the log fits the copy")
+
+      for command in commands { _ = try await shell(command, in: folder) }
+      let ofTheLog = try await shell(
+        "sqlite3 rows.db 'SELECT count(*) FROM \"t\" WHERE \"x\" > 600'", in: folder)
+      #expect(ofTheLog == "10\n")
+    }
+  }
+
   /// The `sqlite3` program refuses nothing: it takes a path with no file for a new database's.
   @Test func aToolThatLooksAtThePathDeletesTheLogAndTheCopyOfItTakesItsPlace() async throws {
     try await withScratch { folder in

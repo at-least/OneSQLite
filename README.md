@@ -657,10 +657,15 @@ for it:
      under the names of `F` and of `L` also where one of the two was renamed, as SQLite finds a log by its name alone, and
      have the owner of the data say which goes to `F`. The other is kept. Where they want the rows of both in one database,
      take "Join two databases that each have rows" below, and step 5 with the result.
-   - Where no program had the database open, look for the file yourself, as it can have another name or be in another folder: in
-     the folder of `F` and in those around it, and ask the owner of the data and whoever works on the machine.
-   - A copy made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts, however new it is, and
-     the log can damage it. Take step 5 with it.
+   - Where no program had the database open, look for the file yourself, as it can have another name or be in another
+     folder: in the folder of `F` and in those around it, and ask the owner of the data and whoever works on the machine.
+     Where nobody knows whether a file that you find was moved there or is a copy, take "See whose a log is" below with it
+     and the log that stands beside it, or else the one at `L`. Where the log is the file's own by that, count the file as
+     the very one, and tell the owner of the data that it can be a copy, and that a change made between the copy and the
+     beginning of the log is missing then, which nothing shows. Where it is not, take step 5 with the file that you have by
+     then.
+   - A copy that is known to be made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts,
+     however new it is, and the log can damage it. Take step 5 with it.
 
    With the very file in hand, do this in this order:
    1. **See that the file's own log is at `L`.** The log of another database can open with the file as a sound database, which
@@ -670,9 +675,11 @@ for it:
         with that file's name and `-wal` after it. Look there also where no program had the database open: a log is often moved
         or renamed together with its file;
       - the log at `L`, where the program had it open together with this file. Where no program had the database open,
-        nothing tells whose it is: take "See whose a log is" below with this file and this log. Where it says that the log
-        is not the file's own, it has you look for that under other names. One that it finds is of the second kind here, and
-        where it finds none, there is none of the three.
+        nothing tells whose it is: take "See whose a log is" below with this file and this log, unless you did so when you
+        found the file. Where it says that the log is the file's own, it is of this third kind. Where it says that the log
+        is not the file's own, it has you look for that under other names. One that it finds is of the second kind here.
+        Where it finds none, there is none of the three: go on to step 5 with this file, or with the one that it made of
+        this file and the rows of the log.
 
       Where it is one of the first two, move the log that is at `L`, if one is there, to a new folder, and copy the file's
       own log to `L`, also one of no bytes. Where it is the third, and is gone by now or has no bytes, and no program wrote
@@ -687,9 +694,10 @@ for it:
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, any copy that does not count in
    step 4, or the very file where its own log is gone. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
+   - Where you have a file in which you joined two databases, or to which you added the rows of a log that does not fit it,
+     copy it to `F` as it is, without a log, and add no backup to it. Of the next four points take none.
    - Where a program gave rows by reads, take "Write copied rows into a backup" below, also where it gave a copy too, and
-     copy the file that you have then to `F`. The file in which you joined two databases is copied to `F` as it is, and no
-     backup is added to it.
+     copy the file that you have then to `F`.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
      have: copy it to `F`.
    - Where no program gave a copy or rows, and the file was emptied, cut, written over or damaged, take "Read the rows out
@@ -984,9 +992,14 @@ whose the log is. The rows do, each compared whole.
 
 1. **Make two databases, one of the file with the log, and one of the file alone.** Copy the file together with the log to
    one new folder, under the names of `F` and of `L`, and the file alone to another, each without a journal. Open each with
-   `sqlite3`. Where one of them is refused, or gives an error, or its `PRAGMA integrity_check` says something else than
-   `ok`, do step 2 of "Read the rows out of a damaged file" below with a new copy of each of the two, and compare the
-   `rows.db` of the one with that of the other.
+   `sqlite3`, and give it `PRAGMA integrity_check`. An error, or a refusal, counts as an answer other than `ok`.
+
+   **Where the file alone says `ok`, and the file with the log does not, the log does not fit this file**, whatever it
+   brings. The file is a copy whose pages stand elsewhere, as `VACUUM INTO` writes one, or the log is another database's. Do
+   not compare the two, never put them at `F` together, and go on to step 4.
+
+   Where the file alone does not say `ok`, do step 2 of "Read the rows out of a damaged file" below with a new copy of each
+   of the two, and compare the `rows.db` of the one with that of the other.
 2. **Compare every table in both directions.** Open the database of the file with the log, `ATTACH` the one of the file
    alone as `"alone"`, and give both statements for each table that is in both. Of a table that is in one of them alone,
    take every row. Of a `lost_and_found` that `.recover` made, name every column but `pgno` in place of the `*`: it is the
@@ -1003,14 +1016,28 @@ whose the log is. The rows do, each compared whole.
    - *It is another database's* where one row that it brings is of another one, or one that it takes away was never deleted.
      Then none of what it brings is used, also where most of it looks right.
    - Where they cannot tell, count it as another database's.
+   - *It has bytes, and brings nothing and takes nothing away.* Then the file has its rows already, or the log does not fit
+     the file, and its pages are read by nobody: the check says `ok` in both cases. Read the rows of the log alone, as step
+     4 says. Where the file has each of them, or the owner says that those it lacks were deleted, go on with the file alone.
+     Otherwise the log does not fit it: go on to step 4.
    - Where the file alone gives no row, there is nothing to compare: show them the rows of the two. These are all there are,
      and they say whether they want them. The log counts as the file's own where they do.
 
-   Keep the log, and tell the owner of it and of its rows, whosever it is.
-4. **Where it is not the file's own, look for that one.** It has the last writes, and can have been moved or renamed: a file
-   with `-wal` in its name, in the folder of the file, in that of `F` and in those around them. Take these steps with each
-   that you find. Where none is the file's own, tell the owner that each row after the last one of the file can be missing,
-   and go on without a log.
+   Keep the log, and tell the owner of it and of its rows, whosever it is. Where it is the file's own, go back to the step
+   that sent you here.
+4. **Where it is not the file's own, or does not fit the file, look for one that is and does.** It has the last writes, and
+   can have been moved or renamed: a file with `-wal` in its name, in the folder of the file, in that of `F` and in those
+   around them. Take these steps with each that you find. Where none is the file's own, do this:
+   - Read the rows of the log alone, and show them to the owner: take the steps 2 and 3 of "Read the rows out of a damaged
+     file" below as for a file that is lost, but add nothing to a backup there. Where it needs the definitions of the
+     tables, they are in this file.
+   - Where they are of this database, add them to this file: take the steps 2 and 3 of "Write copied rows into a backup"
+     below, with this file alone as the backup, and with the database of the log's rows as the one of its step 1. Where the
+     file alone is damaged, take the one with which "Read the rows out of a damaged file" ends for the file alone in its
+     place. The file that you have then has the rows of the log in it. Where one of them is of another database, use none.
+   - Go on without a log, and go back to the step that sent you here. Tell the owner that each row after the last one that
+     you have can be missing, that a row which the last writes deleted can be there still, and that a change made between a
+     copy and the beginning of the log is missing, which nothing shows.
 
 ## Read the rows out of a damaged file
 
@@ -1045,7 +1072,7 @@ two open together, take "See whose a log is" above before these steps, and then 
 
 - *The log is the file's own*, or it has no bytes: with copies of the two.
 - *Another one that it found is*: with copies of the file and that log.
-- *None is*: with copies of the file alone.
+- *None is*: with copies of the file alone. Where it has you add the rows of the log, do so with the file that you end with.
 - *The file is empty or lost*, so that there is nothing to compare: with the log alone, by the first point of step 2. Show
   the owner the rows before you use one, beside those of a backup: they say whether these are of this database.
 
@@ -1161,19 +1188,20 @@ each have rows" below.
    itself, and the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last,
    as they act on each row written. Where a program gave the rows of a file that was deleted or renamed, they are whole, and
    a backup would bring back deleted ones: go on to step 3 with this database.
-2. **Of a file or a log that was emptied, cut, written over or damaged, or that programs with different `-shm` files wrote
-   into, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page
-   as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of 4096), a number, a
-   text or a blob can then be wrong without an error, and nothing shows it. So what was read never takes the place of a row
-   of the backup by itself.
+2. **Of a file or a log that was emptied, cut, written over or damaged, of a log that does not fit its file, or of what
+   programs with different `-shm` files wrote, add to a copy of the backup the rows that it lacks, and change no other row
+   there.** SQLite can read a missing page as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID
+   (with the usual pages of 4096), a number, a text or a blob can then be wrong without an error, and nothing shows it. So
+   what was read never takes the place of a row of the backup by itself.
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
      as `"read"`. Write each row whose key the copy lacks. But where two programs with different `-shm` files wrote, both
      can have given one key to a row of their own: take the steps 2 to 5 of "Join two databases that each have rows" below
      then, in place of this step, with the backup as A, the database of step 1 as B, and as the backup from before they
      parted one from before the second `-shm` file was made.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
-     Give the owner each beside the backup's, to say which holds. Until then the backup's stays. A change that a column's
-     COLLATE does not see, as of case under NOCASE, is not among them.
+     Give the owner each beside the backup's, to say which holds. Until then the backup's stays. Write the values that they
+     choose, and delete a row of which they say that it was deleted. A change that a column's COLLATE does not see, as of
+     case under NOCASE, is not among them.
    - Name to the owner also the new rows of more bytes than that, the keys that failed, and those that gave no row. Delete
      none by yourself.
 
@@ -1190,9 +1218,10 @@ each have rows" below.
 
    Where you have no backup, the database of step 1 is the result, and the owner is told the same of it.
 3. **Look at the result**: `PRAGMA integrity_check` says `ok`, and with a second copy of the backup attached as `"old"`,
-   `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2. Compare the result with the other
-   backups of the owner in the same way, and tell them of each row that it lacks. Then give `PRAGMA journal_mode = DELETE`,
-   which answers `delete` when all is in the one file, end `sqlite3`, and go back to the step that sent you, with that file.
+   `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2, but those that the owner had changed
+   or deleted there. Compare the result with the other backups of the owner in the same way, and tell them of each row that
+   it lacks. Then give `PRAGMA journal_mode = DELETE`, which answers `delete` when all is in the one file, end `sqlite3`,
+   and go back to the step that sent you, with that file.
 
 ## Join two databases that each have rows
 
