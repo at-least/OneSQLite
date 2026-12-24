@@ -1079,7 +1079,7 @@ step 2, whose point on two programs says how both rows of one key are written.
 Which index a statement uses depends on the SQLite that runs it, its release and the options it was built with: the
 system's `sqlite3` may show another plan than the program gets, and a plan seen under another library is to be looked at
 again here. The package carries SQLite's own command-line program, built from the same files with the same options, and one
-more, by which it has the `.recover` that the words of a damaged file name (some systems' `sqlite3` has none):
+more, by which it has the `.recover` of "Read the rows out of a damaged file" above (some systems' `sqlite3` has none):
 
 ```
 swift run -c release --package-path .build/checkouts/one-sqlite sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"

@@ -365,7 +365,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let said = await second.nextLine() ?? "nothing"
       _ = try second.kill()
       #expect(said.contains("(522)"), "it says: \(said)")
-      try expectALinkToSteps(in: said)
+      #expect(try faultsOfTheLinksToSteps(in: said) == [])
       #expect(said.contains("#watch-the-files-of-an-open-database"), "it says: \(said)")
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data())
       #expect(try Data(contentsOf: URL(filePath: path)).count == 4096)
@@ -384,7 +384,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
     .noFile(path: "P"),
   ])
   func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
-    try expectALinkToSteps(in: error.description)
+    #expect(try faultsOfTheLinksToSteps(in: error.description) == [])
   }
 
   @Test func theWordsForAFileThatIsNoDatabaseLinkToTheOneHeadingOfREADMEThatHasTheSteps()
@@ -395,7 +395,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try Data("a page of text".utf8).write(to: URL(filePath: path))
       let refused = try #require(
         #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path, file: .mustExist) })
-      try expectALinkToSteps(in: refused.description)
+      #expect(try faultsOfTheLinksToSteps(in: refused.description) == [])
     }
   }
 
@@ -414,39 +414,43 @@ private let refusedForTheLog = everyKind.flatMap { file in
         })
       #expect(refused.description.contains("the file is damaged"))
       #expect(refused.description.contains("#read-the-rows-out-of-a-damaged-file"))
-      try expectALinkToSteps(in: refused.description)
+      #expect(try faultsOfTheLinksToSteps(in: refused.description) == [])
     }
   }
 
-  private func expectALinkToSteps(in words: String) throws {
+  /// What is wrong with the links of an error's words, of which each is to lead to one heading of README with numbered steps.
+  private func faultsOfTheLinksToSteps(in words: String) throws -> [String] {
     let links = words.matches(of: /https:\/\/(github\.com\/[^# ]+)#([^ ;]+)/)
-    try #require(!links.isEmpty, "the words have no link: \(words)")
-    for link in links { try expectSteps(at: String(link.2), ofPackage: String(link.1)) }
-  }
-
-  private func expectSteps(at link: String, ofPackage address: String) throws {
+    if links.isEmpty { return ["the words have no link: \(words)"] }
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    #expect(
-      readme.contains("https://\(address).git"), "README gives another address of the package")
     var isInCode = false
-    var links: [String] = []
-    var sectionsWithSteps: [String] = []
+    var headings: [String] = []
+    var headingsWithSteps: [String] = []
     for line in readme.split(separator: "\n") {
       if line.hasPrefix("```") { isInCode.toggle() }
       if !isInCode, let heading = line.wholeMatch(of: /#{1,6} +(.+)/) {
-        links.append(linkOnGitHub(ofHeading: heading.1))
-      } else if !isInCode, line.hasPrefix("1. "), let last = links.last {
-        sectionsWithSteps.append(last)
+        headings.append(linkOnGitHub(ofHeading: heading.1))
+      } else if !isInCode, line.hasPrefix("1. "), let last = headings.last {
+        headingsWithSteps.append(last)
       }
     }
-    #expect(
-      links.filter { $0 == link }.count == 1,
-      "the words link to #\(link), and README's headings are \(links): give the heading of the steps the name of the link, or the words the link of the heading"
-    )
-    #expect(
-      sectionsWithSteps.contains(link),
-      "README has no numbered step under the heading that the words link to: a line that begins with \"1. \""
-    )
+    var faults: [String] = []
+    for link in links {
+      let (address, heading) = (String(link.1), String(link.2))
+      if !readme.contains("https://\(address).git") {
+        faults.append("README gives another address of the package than \(address)")
+      }
+      if headings.filter({ $0 == heading }).count != 1 {
+        faults.append(
+          "the words link to #\(heading), and README's headings are \(headings): give the heading of the steps the name of the link, or the words the link of the heading"
+        )
+      } else if !headingsWithSteps.contains(heading) {
+        faults.append(
+          "README has no numbered step under the heading #\(heading) that the words link to: a line that begins with \"1. \""
+        )
+      }
+    }
+    return faults
   }
 
   /// By the very statement of README, under "Have a running program give its rows", and through the `sqlite3` program both

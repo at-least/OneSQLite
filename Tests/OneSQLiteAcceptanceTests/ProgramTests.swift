@@ -38,7 +38,7 @@ import Testing
       }
     }
 
-    /// `.recover` is what the words of a damaged file name.
+    /// `.recover` is what README has in the section to which the words of a damaged file link.
     @Test func theProgramRecoversTheRowsOfADamagedFileThatStandOnNoDamagedPage() async throws {
       try await withScratch { folder in
         let path = folder.appending(path: "test.db")
@@ -57,7 +57,8 @@ import Testing
         let refused = await #expect(throws: SQLiteError.self) {
           try await damaged.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") as [Int] }
         }
-        #expect(refused?.description.contains(".recover of the sqlite3 program") == true)
+        #expect(
+          refused?.description.hasSuffix("#read-the-rows-out-of-a-damaged-file") == true)
         await damaged.close()
 
         let statements = folder.appending(path: "recovered.sql")
