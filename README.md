@@ -1503,16 +1503,21 @@ mistake.
      the owner asked about the rows that are the same in both, as each new database can begin with some.
    - *They do.* A row that both had before they parted is one row, also where the two differ in it now: one side changed it,
      or both did. It is there once, under its key, with the values that the owner says hold. Where one side lacks such a
-     row, it was deleted there, and the owner says whether it stays deleted.
+     row, it was deleted there, and the owner says whether it stays deleted. But a side that was read out of a log alone, or
+     out of a damaged file, lacks also rows that nobody deleted, as it has only the pages that could be read. Say so to the
+     owner, and ask which of these rows were deleted: every other one stays. All this is of tables that have a key. The rows of
+     one without any are told apart by their number, in step 4 alone.
      - Which rows these are, a backup from before they parted shows: those whose key is in it. Where the two are one file
-       with two logs, that is the file alone, without a log, unless it has rows that a program wrote since. Where nobody
-       knows whether it has, it is no such backup. Without such a backup ask the owner of each key that both have: is it one
-       row, or two? Show them the rows that are the same in both to the letter as one list, and each of the others beside
-       that of the other side.
+       with two logs, that is the file alone, as it was found, before its own log was written into it, unless it has rows
+       that a program wrote since: look for a row or a value of which the owner says so. Where nobody knows whether it has,
+       it is no such backup. Without such a backup ask the owner of each key that both have: is it one row, or two? Show
+       them the rows that are the same in both to the letter as one list, and each of the others beside that of the other
+       side.
      - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
-       which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. But where a program
-       wrote between that backup and the moment at which the two parted, take the next point for it: both can have had the
-       row, and the other side can have deleted it.
+       which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. But where that
+       backup is an older one, and a program wrote after it and before the two parted, take the next point for it: both can
+       have had the row, and the other side can have deleted it. The file alone, of one file with two logs, is no such older
+       one.
      - **Where there is no such backup, a row that one side alone has can be that side's own, or one that the other side
        deleted, and nothing in the two tells which. Ask the owner of each: is it to stay?** Show them these as one list,
        before step 3, each with the side that has it. One that is not to stay is a deleted one in step 4: it is not in the
@@ -1557,9 +1562,11 @@ mistake.
    hold here too, but for that of a table without any key: here, write into it every row of B but those that are one row by
    step 2. Equal rows of B are as many rows, of which `EXCEPT` and `INTERSECT` show one. So count: write a row as many times
    as B has it, less the times that the backup from before they parted has it, or all of them where the two do not come from
-   one database. **Where they come from one, and there is no such backup, write none of them by yourself**: A can have each
-   already. Show the owner each row of the table with the number of times that A has it and that B has it, those of which the
-   two numbers are the same as one list, and write as many as they say are missing.
+   one database. Where B has it fewer times than that backup, ask the owner whether it was deleted, and take it out of the
+   copy as often as they say. **Where they come from one, and there is no such backup, write none of them by yourself**: A
+   can have each already. Show the owner each row of the table with the number of times that A has it and that B has it,
+   those of which the two numbers are the same as one list, and write as many as they say are missing, or take out as many
+   as they say were deleted.
 5. **Look at the result.**
    - `PRAGMA integrity_check` says `ok`, and `PRAGMA foreign_key_check` names no row that it does not name in A or in B.
    - The rows of which the owner decided in step 2 are as they said: with the values that hold, or not there. The next three
