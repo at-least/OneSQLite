@@ -418,6 +418,7 @@ private struct Parsed {
   let makesSchema: Bool
   let altersTable: Bool
   let analyzes: Bool
+  let isPragma: Bool
   let firstWrite: AuthorizedWrite?
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
@@ -1221,11 +1222,19 @@ final class ReadLimit: Sendable {
   private func keptStatement(for sql: String, pieces: [String]) throws(SQLiteError) -> Parsed {
     useCount += 1
     let exact = ExactText(sql)
-    if let found = kept[exact] {
+    if let found = kept[exact], !found.parsed.isPragma {
       kept[exact] = (found.parsed, useCount)
       return found.parsed
     }
-    let parsed = try makeStatement(sql, pieces: pieces)
+    var parsed = try makeStatement(sql, pieces: pieces)
+    // SQLite makes the answer of some, as of foreign_key_check, as it prepares them, by the schema that this connection read
+    // last, and a step of them does not find out that it changed since: they would give no row of what is new
+    if parsed.isPragma {
+      unsafe parsed.statement.finalize()
+      try readSchemaAsItStands(inCallOf: sql)
+      parsed = try makeStatement(sql, pieces: pieces)
+      if let old = kept.removeValue(forKey: exact) { unsafe old.parsed.statement.finalize() }
+    }
     keep(parsed, for: exact)
     return parsed
   }
@@ -1967,7 +1976,8 @@ final class ReadLimit: Sendable {
           Parsed(
             statement: statement, makesSchema: report.makesSchema,
             altersTable: report.alteredTable != nil,
-            analyzes: report.analyzes, firstWrite: report.firstWrite, length: length,
+            analyzes: report.analyzes, isPragma: report.isPragma, firstWrite: report.firstWrite,
+            length: length,
             // the text is looked through only where the statement returns columns: a long INSERT returns none. Not only where it
             // returns one: a statement of two can come down to one, and gain one again
             mayReturnAColumnMore: statement.writes && statement.columnCount > 0

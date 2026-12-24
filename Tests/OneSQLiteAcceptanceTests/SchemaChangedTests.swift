@@ -39,6 +39,53 @@ enum Changer: String, CaseIterable, Sendable {
     return answers
   }
 
+  /// SQLite makes the answers of these from the schema that the connection read last, and does not look whether it changed: a
+  /// reader that had read before gave no row of a table made since. `db.read` takes any of the four, so each reads both times.
+  @Test(
+    arguments: [
+      "PRAGMA foreign_key_check", "PRAGMA foreign_key_list(\"c\")", "PRAGMA index_list(\"c\")",
+      "PRAGMA index_info(\"sqlite_autoindex_c_1\")",
+    ] as [SQL])
+  func aPRAGMAAnswersByTheSchemaAsItStandsWhateverWasReadBefore(_ pragma: SQL) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      func rowsOfEachReader(afterAStatement: Bool) async throws -> [Int] {
+        let latches = (0..<4).map { _ in Latch() }
+        defer { for latch in latches { latch.release() } }
+        let reads = latches.map { latch in
+          Task {
+            try await db.read { tx in
+              if afterAStatement { let _: Int = try tx.oneValue("SELECT count(*) FROM \"t\"") }
+              let count = try tx.rows(pragma).count
+              try latch.hold()
+              return count
+            }
+          }
+        }
+        for latch in latches { try await latch.waitEntered() }
+        for latch in latches { latch.release() }
+        var counts: [Int] = []
+        for read in reads { counts.append(try await read.value) }
+        return counts
+      }
+      #expect(try await rowsOfEachReader(afterAStatement: true) == [0, 0, 0, 0])
+      let other = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist)
+      try await other.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"c\" (\"id\" INTEGER PRIMARY KEY, \"slug\" TEXT UNIQUE, \"parent\" INTEGER REFERENCES \"c\" (\"id\") ON DELETE SET NULL) STRICT"
+        )
+        try tx.execute(
+          "INSERT INTO \"c\" (\"id\", \"slug\", \"parent\") VALUES (1, 'a', NULL), (2, 'b', 1)")
+        // SQLite takes it, and row 2 then refers to row 1, which it replaced
+        try tx.execute("UPDATE OR REPLACE \"c\" SET \"slug\" = 'a' WHERE \"id\" = 2")
+      }
+      await other.close()
+      #expect(try await rowsOfEachReader(afterAStatement: false) == [1, 1, 1, 1])
+      await db.close()
+    }
+  }
+
   /// What `values` gave: its values, or the columns it was refused for.
   private enum Read: Equatable {
     case values([Int64])
