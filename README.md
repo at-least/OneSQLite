@@ -780,7 +780,8 @@ for it:
    - It is no longer the very file where it was emptied, also where the end of a program wrote the log into it, or where a
      program opened it under another name and wrote to it. **Of the latter the log that was left behind can have rows that the
      file lacks**: where one with bytes was at `L` or beside the file, and no program has the database open, take "See whose a
-     log is" below with the file and that log, and then step 5 with the file that you have by then.
+     log is" below with the file and that log. Then take step 5: where the log is the file's own by that, with the file of
+     step 1 there into which `sqlite3` wrote the log, and where it is not, with the file with which that section ends.
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
      program wrote to the database after the copy was begun. After such a write, rows can be missing from both your copy and
      the log.
@@ -826,8 +827,9 @@ for it:
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, any copy that does not count in
    step 4, or the very file where its own log is gone. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
-   - Where you have a file in which you joined two databases, or to which you added the rows of a log that does not fit it,
-     copy it to `F` as it is, without a log, and add no backup to it. Of the next four points take none.
+   - Where you have a file in which you joined two databases, to which you added the rows of a log that does not fit it, or
+     into which its own log was written and that says `ok` by `PRAGMA integrity_check`, copy it to `F` as it is, without a
+     log, and add no backup to it. Of the next four points take none.
    - Where a program gave rows by reads, take "Write copied rows into a backup" below, also where it gave a copy too, and
      copy the file that you have then to `F`.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
