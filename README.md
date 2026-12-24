@@ -602,18 +602,19 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
      Then go on to step 4.
    - *In every other case nothing says whose a log is*, as where one is in each folder, where a file is at the old path still
      or again, or where a program was started with `F` while the log was left behind. End the programs that run on `F`, by
-     their own way or by `sudo kill <pid>`. Take "See whose a log is" below for each log with bytes, with the file at `F`,
-     and come back here. Then move the log at `L` to a new folder, but where it is the one log that is the file's own, before
-     you put anything there.
-     - Where one is the file's own, see that it is at `L`.
-     - Where two are, as one that was left behind and one of a program that was started with `F` since, each has rows that the
-       other lacks, and neither may go to `L`. Take "Join two databases that each have rows" below: its two databases are the file
-       with the one log, and the file with the other. Move the file at `F` to a new folder, and copy the joined one to `F`,
+     their own way or by `sudo kill <pid>`. Take "See whose a log is" below for each log with bytes that is there after that,
+     with the file at `F`, and come back here with what it says of each. Then take the one of these that is so:
+     - *One is the file's own.* Where it is at `L`, leave it there. Where it is not, move what is at `L` to a new folder, and
+       then move that log to `L`.
+     - *Two are,* as one that was left behind and one of a program that was started with `F` since. Each has rows that the
+       other lacks. Move the file at `F` and the log at `L` to a new folder. Take "Join two databases that each have rows"
+       below: its two databases are the file with the one log, and the file with the other. Copy the joined one to `F`,
        without a log.
-     - Where none is, no log with bytes may be at `L`. Where you come back with a file to which the rows of a log were added,
-       move the one at `F` to a new folder first, and copy that one to `F`.
-     - Move each other log that you looked at to a new folder too, but for one beside a file at the old path, which is that
-       file's: who takes these steps again would take it for one that was left behind.
+     - *None is.* Move what is at `L` to a new folder. Where you come back with a file to which the rows of a log were added,
+       move the one at `F` to a new folder too, and copy that one to `F`, without a log.
+
+     Last, move each other log that you looked at to a new folder, as who takes these steps again would take it for one that
+     was left behind. One beside a file at the old path is that file's, and stays.
 4. **See that no journal of another database is at `F` with `-journal` after it.** By a journal with bytes SQLite writes over the
    file as it opens it. Where none with bytes is in the two folders, go on to step 5.
    - Where only programs with this package wrote the database, no such journal is its own. Move one that is there to a new
