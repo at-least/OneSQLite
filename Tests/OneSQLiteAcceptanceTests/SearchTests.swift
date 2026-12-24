@@ -49,27 +49,115 @@ import Testing
     }
   }
 
-  @Test func anIndexThatNamesARowThatIsGoneIsNoDamagedFileAndTheWordsMendIt() async throws {
+  private static let wayOfAnIndexThatDoesNotFit =
+    "; a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where it answers ok alone, the file is whole: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': write every text into it again, and drop it only where the program can. Where the check answers anything else, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Take out what can be read with .recover of the sqlite3 program, and make the index again in the new file, or restore a copy, which lacks each write since"
+  private static let search: SQL =
+    "SELECT \"title\" FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'"
+  private static let check: SQL = "PRAGMA integrity_check"
+  private static let rebuild: SQL = "INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('rebuild')"
+
+  /// The index names a row that is gone from its content= table, beside a table `keep` of 2000 rows.
+  private func freshDatabaseWithAnIndexThatDoesNotFit(_ folder: URL) async throws -> SQLiteDatabase
+  {
+    let db = try await freshDatabaseWithNotesIndex(folder)
+    try await db.write { tx in
+      try tx.execute("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale'), ('A blue boat')")
+      try tx.execute("DROP TRIGGER \"notes_gone\"")
+      try tx.execute("DELETE FROM \"notes\" WHERE \"id\" = 1")
+      try tx.execute("CREATE TABLE \"keep\" (\"text\" TEXT NOT NULL) STRICT")
+      try tx.execute(
+        "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 2000) INSERT INTO \"keep\" SELECT printf('%0200d', \"n\") FROM \"c\""
+      )
+    }
+    return db
+  }
+
+  private func wordsOfTheSearch(in db: SQLiteDatabase) async throws -> String {
+    do {
+      _ = try await db.read { tx in try tx.rows(Self.search) }
+      return "no error"
+    } catch let error as SQLiteError { return "\(error)" }
+  }
+
+  @Test func anIndexOutOfStepInAWholeFileIsWrittenAnewOnceTheCheckAnswersOk() async throws {
     try await withScratch { folder in
-      let db = try await freshDatabaseWithNotesIndex(folder)
-      try await db.write { tx in
-        try tx.execute("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale'), ('A blue boat')")
-        try tx.execute("DROP TRIGGER \"notes_gone\"")
-        try tx.execute("DELETE FROM \"notes\" WHERE \"id\" = 1")
-      }
-      let search: SQL = "SELECT \"title\" FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'"
-      let refused = await #expect(throws: SQLiteError.self) {
-        try await db.read { tx in try tx.rows(search) }
-      }
-      #expect(
-        refused?.description.hasSuffix(
-          "; a virtual table is damaged, or does not fit the table that its texts are in, and the other tables may be whole: write an FTS5 index anew inside db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places, and see that triggers write to it whatever its content= table is given; another kind is dropped and made again"
-        ) == true, "\(refused.map { "\($0)" } ?? "nothing")")
-      try await db.write { tx in
-        try tx.execute("INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('rebuild')")
-      }
-      let titles: [String] = try await db.read { tx in try tx.values(search) }
+      let db = try await freshDatabaseWithAnIndexThatDoesNotFit(folder)
+      let words = try await wordsOfTheSearch(in: db)
+      #expect(words.hasPrefix("SQLite failed (267)"))
+      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
+      #expect(answers == ["ok"])
+      try await db.write { tx in try tx.execute(Self.rebuild) }
+      let titles: [String] = try await db.read { tx in try tx.values(Self.search) }
       #expect(titles == ["A blue boat"])
+      let kept: Int = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"keep\"") }
+      #expect(kept == 2000)
+    }
+  }
+
+  /// The list of the file's free pages names pages of `keep`, which the next write that needs a page is given.
+  private func damaged(_ folder: URL) async throws -> SQLiteDatabase {
+    let db = try await freshDatabaseWithAnIndexThatDoesNotFit(folder)
+    let (size, keep): (Int, Int) = try await db.write { tx in
+      // notes that the index was not told of: written anew it has more pages than now
+      try tx.execute("DROP TRIGGER \"notes_added\"")
+      try tx.execute(
+        "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 3000) INSERT INTO \"notes\" (\"title\") SELECT printf('word%d other%d', \"n\", \"n\" * 7) FROM \"c\""
+      )
+      try tx.execute("CREATE TABLE \"gone\" (\"b\" BLOB) STRICT")
+      try tx.execute("INSERT INTO \"gone\" VALUES (zeroblob(3000))")
+      try tx.execute("DROP TABLE \"gone\"")
+      return (
+        try tx.oneValue("PRAGMA page_size"),
+        try tx.oneValue("SELECT \"rootpage\" FROM sqlite_schema WHERE \"name\" = 'keep'")
+      )
+    }
+    await db.close()
+    let path = folder.appending(path: "test.db")
+    var file = try Data(contentsOf: path)
+    func number(at offset: Int, bytes: Int = 4) -> Int {
+      file[offset..<offset + bytes].reduce(0) { $0 << 8 | Int($1) }
+    }
+    func put(_ number: Int, at offset: Int) {
+      for n in 0..<4 { file[offset + n] = UInt8(truncatingIfNeeded: number >> (24 - 8 * n)) }
+    }
+    // https://sqlite.org/fileformat2.html: the header has the first trunk page of the list at 32 and the count of free pages
+    // at 36, a trunk page the count of the pages that it names at 4 and then their numbers
+    let trunk = (number(at: 32) - 1) * size
+    let root = (keep - 1) * size
+    try #require(trunk > 0, "a page that the dropped table left free")
+    try #require(
+      file[root] == 5, "the root of keep is an interior page, whose cells name its leaves")
+    let leaves = (0..<20).map { cell in
+      number(at: root + number(at: root + 12 + 2 * cell, bytes: 2))
+    }
+    put(0, at: trunk)
+    put(leaves.count, at: trunk + 4)
+    for (n, leaf) in leaves.enumerated() { put(leaf, at: trunk + 8 + 4 * n) }
+    put(leaves.count + 1, at: 36)
+    try file.write(to: path)
+    return try SQLiteDatabase(path: path.path, file: .mustExist)
+  }
+
+  @Test func anIndexOutOfStepInADamagedFileIsToldByTheCheckBeforeAnythingIsWritten() async throws {
+    try await withScratch { folder in
+      let db = try await damaged(folder)
+      let words = try await wordsOfTheSearch(in: db)
+      #expect(words.hasPrefix("SQLite failed (267)"))
+      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
+      #expect(answers != ["ok"])
+      #expect(answers.contains { $0.contains("2nd reference to page") }, "\(answers)")
+      func countKept() async throws -> Int {
+        try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"keep\"") }
+      }
+      #expect(try await countKept() == 2000, "every row can be read still, for .recover too")
+      // what the words keep the reader from: SQLite answers it with no error
+      try await db.write { tx in try tx.execute(Self.rebuild) }
+      let left = try? await countKept()
+      #expect(
+        left != 2000,
+        "the rebuild wrote over no page of keep: this file is not the one the words are for")
     }
   }
 

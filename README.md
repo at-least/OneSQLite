@@ -172,7 +172,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `[Int]`.
 - A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a
   file of another kind, found by the open unless it was overwritten since) and `isCorrupt` (damaged, found by the first
-  statement that meets it). An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
+  statement that meets it). But with the `extendedCode` 267 `isCorrupt` says that a full-text index does not fit its table, and
+  the file may be whole. The error's words say how to find that out, and what to do then. So a program does not restore a copy
+  for that code by itself: each write since that copy is lost by it, and the index of a whole file is written anew
+  with none lost. An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
   is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21. What a
   refused open leaves at the path is said by the documentation of `SQLiteError.cannotOpen`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
