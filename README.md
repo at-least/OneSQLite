@@ -561,7 +561,7 @@ The steps name two paths by a letter:
   it, and a program reads it as their `log`, whether or not a log is there. Those of `noFile` name none where the path leads
   through a file in the place of a folder: `F` is then the path that was opened, with that folder back. Nor do those of a
   `cannotOpen` that refuse a relative path as the folder that the program runs in was deleted: `F` is then that path in that
-  folder, with the folder back. Where the name is not UTF-8, take it from the folder.
+  folder, which is made again before a file is put there. Where the name is not UTF-8, take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F`
   is the target of the link.
 
@@ -758,9 +758,10 @@ for it:
 An open as `.mustExist` throws `SQLiteError.emptyFile` where the file is empty and no log with bytes is beside it, and
 `SQLiteError.noFile` where no file is there and no such log. Every open by a relative path throws `SQLiteError.cannotOpen`,
 which says so, where the folder that the program runs in was deleted, as one that a deployment replaced: the program is given
-an absolute path. The steps are for all three. Nothing in the folder tells which of these is so: another program is making
-its database in the empty file now; no database was there yet; or one was there, and its file was emptied, or was renamed or
-deleted, with an empty one made in its place or none. A step that is taken wrong, or before its turn, can lose rows.
+an absolute path once the steps are taken. The steps are for all three. Nothing in the folder tells which of these is so:
+another program is making its database in the empty file now; no database was there yet; or one was there, and its file was
+emptied, or was renamed or deleted, with an empty one made in its place or none. A step that is taken wrong, or before its
+turn, can lose rows.
 
 **Do not try the open again until the steps are taken**, and have no program try it until it is let in: a refusal can end by
 itself, and an open that goes through then is no sign that the rows are safe. It is so where a program still has the database

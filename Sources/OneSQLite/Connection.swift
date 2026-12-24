@@ -791,7 +791,7 @@ struct ReadLimit: Sendable {
       throw Self.refusedToOpen(
         path, log: nil,
         saying:
-          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path. If a database was in the deleted folder, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order",
+          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
         busyTimeout: busyTimeout)
     }
   }
