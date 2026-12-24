@@ -26,6 +26,16 @@ public func rowCountOfT(in db: SQLiteDatabase) async throws -> Int64 {
   try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") }
 }
 
+/// The numbers in the table of `freshDatabase(_:)`, read by an open of its own as `.mustExist`, which is closed again.
+public func rows(ofDatabaseAt path: String) async throws -> [Int64] {
+  let db = try SQLiteDatabase(path: path, file: .mustExist)
+  let rows: [Int64] = try await db.read { tx in
+    try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+  }
+  await db.close()
+  return rows
+}
+
 /// A statement that counts to 100,000,000. It runs far past any test's limit, yet ends: a limit that stops nothing
 /// fails its test and blocks no thread for good.
 public let longCount: SQL =

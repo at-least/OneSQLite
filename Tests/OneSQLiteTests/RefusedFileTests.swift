@@ -204,15 +204,6 @@ struct WrongFileCase: CustomTestStringConvertible {
       atPath: path, toPath: folder.appending(path: "moved" + path.suffix(4)).path)
   }
 
-  private func rows(ofDatabaseAt path: String) async throws -> [Int64] {
-    let db = try SQLiteDatabase(path: path, file: .mustExist)
-    let rows: [Int64] = try await db.read { tx in
-      try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
-    }
-    await db.close()
-    return rows
-  }
-
   /// As README's steps say, under "A log without its database".
   @Test func theVeryFilePutBackOnceAFirstStartsJournalIsMovedAwayHasEveryRow() async throws {
     try await withScratch { folder in

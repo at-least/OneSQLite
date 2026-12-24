@@ -75,15 +75,6 @@ private let refusedForTheLog = everyKind.flatMap { file in
       })
   }
 
-  private func rows(ofDatabaseAt path: String, _ file: SQLiteFile) async throws -> [Int64] {
-    let db = try SQLiteDatabase(path: path, file: file)
-    let rows: [Int64] = try await db.read { tx in
-      try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
-    }
-    await db.close()
-    return rows
-  }
-
   @Test(arguments: refusedForTheLog)
   func everyOpenIsRefusedWithTheLogsPathAndLeavesEveryFileAsItWas(_ file: SQLiteFile, _ lost: Lost)
     async throws
@@ -124,7 +115,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       try file.write(to: URL(filePath: path))
       #expect(
-        try await rows(ofDatabaseAt: path, .mustExist) == [1, 2],
+        try await rows(ofDatabaseAt: path) == [1, 2],
         "1 was in the file and 2 in the log alone")
     }
   }
@@ -298,7 +289,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           == true,
         "it says: \(refused.map { "\($0)" } ?? "nothing")")
       try file.write(to: URL(filePath: target))
-      #expect(try await rows(ofDatabaseAt: link, .mustExist) == [1, 2])
+      #expect(try await rows(ofDatabaseAt: link) == [1, 2])
     }
   }
 
@@ -337,7 +328,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       await first.close()
       let putBack = unsafe rename(moved, path)
       try #require(putBack == 0, "errno \(errno)")
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2])
     }
   }
 
@@ -395,7 +386,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let both = folder.appending(path: "both.db").path
       try FileManager.default.copyItem(atPath: path, toPath: both)
       try log.write(to: URL(filePath: both + "-wal"))
-      #expect(try await rows(ofDatabaseAt: both, .mustExist) == [1])
+      #expect(try await rows(ofDatabaseAt: both) == [1])
       await young.close()
     }
   }
@@ -687,7 +678,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         let said = try await shell(
           "sqlite3 copy/app.db .recover > \(name).sql && sqlite3 \(name) < \(name).sql", in: folder)
         #expect(!said.contains("rror"), "it said: \(said)")
-        return try await rows(ofDatabaseAt: folder.appending(path: name).path, .mustExist)
+        return try await rows(ofDatabaseAt: folder.appending(path: name).path)
       }
       #expect(try await recovered(withTheLog: false, to: "alone.db") == [1])
       #expect(try await recovered(withTheLog: true, to: "both.db") == [101])
@@ -1155,7 +1146,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       #expect(integrity == ["ok"])
       await db.close()
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1])
+      #expect(try await rows(ofDatabaseAt: path) == [1])
     }
   }
 
@@ -1178,7 +1169,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         atPath: path + "-wal", toPath: folder.appending(path: "moved-wal").path)
       try kept.file.write(to: URL(filePath: path))
       try kept.log.write(to: URL(filePath: path + "-wal"))
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2])
     }
   }
 
@@ -1251,7 +1242,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(later == [1, 2])
       await db.close()
       #expect(
-        try await rows(ofDatabaseAt: path, .mustExist) == (endsTheProgramFirst ? [1, 2] : [1]))
+        try await rows(ofDatabaseAt: path) == (endsTheProgramFirst ? [1, 2] : [1]))
     }
   }
 
@@ -1273,10 +1264,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try FileManager.default.moveItem(atPath: path, toPath: renamed)
       await program.close()
       let before = try Data(contentsOf: URL(filePath: renamed))
-      #expect(try await rows(ofDatabaseAt: renamed, .mustExist) == [1])
+      #expect(try await rows(ofDatabaseAt: renamed) == [1])
       #expect(try Data(contentsOf: URL(filePath: renamed)) == before, "the read changed the file")
       try FileManager.default.copyItem(atPath: renamed, toPath: path)
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2])
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2])
     }
   }
 
@@ -1448,10 +1439,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
 
       let file = try Data(contentsOf: URL(filePath: renamed))
       try file.write(to: URL(filePath: path))
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+      #expect(try await rows(ofDatabaseAt: path) == [1], "without the log")
       try file.write(to: URL(filePath: path))
       try FileManager.default.copyItem(atPath: copyOfTheLog, toPath: path + "-wal")
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2], "with the copy of the log")
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2], "with the copy of the log")
     }
   }
 
@@ -1476,10 +1467,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let log = try Data(contentsOf: URL(filePath: moved + "-wal"))
       let file = try Data(contentsOf: URL(filePath: moved))
       try file.write(to: URL(filePath: path))
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+      #expect(try await rows(ofDatabaseAt: path) == [1], "without the log")
       try log.write(to: URL(filePath: path + "-wal"))
       try file.write(to: URL(filePath: path))
-      #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2, 3], "with the log")
+      #expect(try await rows(ofDatabaseAt: path) == [1, 2, 3], "with the log")
     }
   }
 
@@ -1631,7 +1622,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         let taken = try openAndDeleted(path)
         await program.close()
         try taken.write(to: URL(filePath: path))
-        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2, 3])
+        #expect(try await rows(ofDatabaseAt: path) == [1, 2, 3])
       }
     }
 
@@ -1659,10 +1650,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
 
         let file = try Data(contentsOf: kept)
         try file.write(to: URL(filePath: path))
-        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1], "without the log")
+        #expect(try await rows(ofDatabaseAt: path) == [1], "without the log")
         try file.write(to: URL(filePath: path))
         try log.write(to: URL(filePath: path + "-wal"))
-        #expect(try await rows(ofDatabaseAt: path, .mustExist) == [1, 2], "with the log")
+        #expect(try await rows(ofDatabaseAt: path) == [1, 2], "with the log")
       }
     }
   #endif
