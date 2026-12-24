@@ -349,7 +349,11 @@ import Testing
       #expect(ofForEachRow == ofRows)
     }
   }
+}
 
+/// Apart from the others for its limit: it writes 96 MB, reads them in two programs and deletes them in a third, and how long
+/// that lasts is the disk's to say.
+@Suite(.timeLimit(.minutes(10))) struct ForEachRowMemoryTests {
   /// The table has 96 MB, and the bound is a sixth of it.
   @Test func aTableFarLargerThanItsMemoryIsReadByForEachRowAndNotByRows() async throws {
     try await withScratch { folder in

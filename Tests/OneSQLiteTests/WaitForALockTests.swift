@@ -106,7 +106,8 @@ import Testing
       let (db, path) = try database(folder)
       let holder = try unsafe lockedWhole(path)
       let ran = Counter()
-      let limit = Duration.seconds(2)
+      // `waiting` throws where the read does not reach the lock within it, and the wait for its end lasts longer
+      let limit = Duration.seconds(12)
       let (limited, ended) = try await waiting(in: folder) {
         try await db.read(within: limit) { _ in ran.add() }
       }

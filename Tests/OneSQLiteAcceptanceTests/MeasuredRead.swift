@@ -14,7 +14,7 @@ struct MeasuredRead {
     let child = try Child(
       try productsFolder().appending(path: "OneSQLiteMemoryChild").path, arguments: [call, path])
     let ended = try await onAThreadOfItsOwn {
-      try child.toItsEnd(within: .seconds(50), awaiting: "the end of OneSQLiteMemoryChild \(call)")
+      try child.toItsEnd(within: .seconds(150), awaiting: "the end of OneSQLiteMemoryChild \(call)")
     }
     let said = ended.printed.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
     guard ended.status == 0, said.count == 2 else {
