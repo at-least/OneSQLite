@@ -19,6 +19,29 @@ import Testing
     }
   }
 
+  /// With no timer, which would interrupt the statement and so stop it too: the limit has passed as the first row comes, and
+  /// the look between two rows alone tells it.
+  @Test func noFurtherRowComesOnceTheLimitPassedBetweenTwo() async throws {
+    try await withScratch { folder in
+      let connection = try Connection(
+        writing: folder.appending(path: "t.db").path, file: .madeIfMissing, busyTimeout: .seconds(1)
+      )
+      defer { connection.close() }
+      let three = "VALUES (1), (2), (3)"
+      let limit = ReadLimit(.zero)
+      var rows = 0
+      try connection.control("BEGIN DEFERRED", during: .beginRead)
+      #expect(throws: SQLiteError.timedOut(sql: three, limit: .zero)) {
+        try connection.limited(to: limit) {
+          try connection.forEachRow(three, binding: [], pieces: [three], readOnly: true) { _ in
+            rows += 1
+          }
+        }
+      }
+      #expect(rows == 1)
+    }
+  }
+
   private func interrupting<T>(_ limit: ReadLimit, while body: () throws -> T) async throws -> T {
     let done = Counter()
     let interrupted = DispatchSemaphore(value: 0)

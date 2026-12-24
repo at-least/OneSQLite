@@ -330,24 +330,6 @@ import Testing
     }
   }
 
-  @Test func noFurtherRowComesOnceTheLimitPassedBetweenTwo() async throws {
-    try await withScratch { folder in
-      let db = try await database(folder)
-      let limit = Duration.seconds(5)
-      let rows = Counter()
-      await #expect(throws: SQLiteError.timedOut(sql: Self.all.text, limit: limit)) {
-        try await db.read(within: limit) { tx in
-          try tx.forEachRow(Self.all) { _ in
-            rows.add()
-            let deadline = ContinuousClock.now + limit
-            while ContinuousClock.now < deadline {}
-          }
-        }
-      }
-      #expect(rows.now == 1)
-    }
-  }
-
   @Test(arguments: [
     "DELETE FROM \"t\" RETURNING \"x\"", "CREATE TABLE \"u\" (\"x\")", "SELECT ?1",
     "SELECT 1; SELECT 2",
