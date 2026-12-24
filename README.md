@@ -553,7 +553,9 @@ for it:
 
 - See that nothing is at `F`. Move an empty file there to a new folder too, but only where `sudo lsof 'F'` names no program:
   one that has it open can be making a database in it now, and that one is the database then.
-- Give the program `F` itself as the path of its database, and not that of a link: an open through a link to nothing is refused.
+- Give the program `F` itself as the path of its database, and not that of a link. Through a link to nothing an open as
+  `.madeIfMissing` makes the database at the link's target, and one as `.mustBeNew` is refused, as is one as `.mustExist`:
+  of a program that you did not write you do not know which it is.
 - Once the database is there, end the program, and start it in its usual way, with its usual path.
 
 1. **Find the programs that have the database open, keep every other one out, and copy the log.**
