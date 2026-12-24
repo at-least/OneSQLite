@@ -104,7 +104,7 @@ private struct Plans {
   var openFiles: [UInt: OpenFile] = [:]
 }
 
-// one-owner: synchronous-caller: SQLite calls xOpen of its VFS from the thread that opens a database, gives it no context of the caller's, and waits for its answer
+// one-owner: synchronous-caller: SQLite calls xOpen of its VFS from the thread that opens a database, and xClose of a file's methods from the one that closes it, gives neither a context of the caller's, and waits for their answers
 private let plans = Mutex(Plans())
 
 private func actBeforeAnOpen(ofTheDatabaseAt path: [CChar]) {
