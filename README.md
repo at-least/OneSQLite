@@ -1422,13 +1422,15 @@ each have rows" below.
    written after it had that name. Both can have given one key to a row of their own, and one of the two would be lost, and
    a row that the log deleted would come back without a word. Take the steps 2 to 5 of "Join two databases that each have
    rows" below in place of this step, with the backup as A, the database of step 1 as B, and as the backup from before they
-   parted one from before the second `-shm` file was made, or before the log was taken away, where there is one. In place of
-   step 1 there, do this: copy the backup to a new folder, with the log and the journal that were kept with it, but never
-   with the log whose rows are in the database of step 1 here. Open the copy, give it `PRAGMA journal_mode = DELETE`, which
-   answers `delete`, and end `sqlite3`. That copy is A. The database of step 1 here is one file already, and is B as it is.
-   What the next paragraph says of zeros holds for the rows of B there too. Then go on to step 3. The backup is here also
-   the file that the step which sent you names as one, whether or not the owner has another. Only where there is neither,
-   the last paragraph of this step holds in place of all this.
+   parted one from before the second `-shm` file was made, or before the log was taken away, where there is one. Where
+   nobody knows whether one of these is so, nobody knows when they parted: count no backup and no file as one from before,
+   and ask the owner of each key that both have, as is said there. In place of step 1 there, do this: copy the backup to a
+   new folder, with the log and the journal that were kept with it, but never with the log whose rows are in the database of
+   step 1 here. Open the copy, give it `PRAGMA journal_mode = DELETE`, which answers `delete`, and end `sqlite3`. That copy
+   is A. The database of step 1 here is one file already, and is B as it is. What the next paragraph says of zeros holds for
+   the rows of B there too. Then go on to step 3. The backup is here also the file that the step which sent you names as
+   one, whether or not the owner has another. Only where there is neither, the last paragraph of this step holds in place of
+   all this.
 
    **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit
    its file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing
@@ -1497,9 +1499,10 @@ mistake.
      or both did. It is there once, under its key, with the values that the owner says hold. Where one side lacks such a
      row, it was deleted there, and the owner says whether it stays deleted.
      - Which rows these are, a backup from before they parted shows: those whose key is in it. Where the two are one file
-       with two logs, that is the file alone, without a log, unless it has rows that a program wrote since. Without such a
-       backup ask the owner of each key that both have: is it one row, or two? Show them the rows that are the same in both
-       to the letter as one list, and each of the others beside that of the other side.
+       with two logs, that is the file alone, without a log, unless it has rows that a program wrote since. Where nobody
+       knows whether it has, it is no such backup. Without such a backup ask the owner of each key that both have: is it one
+       row, or two? Show them the rows that are the same in both to the letter as one list, and each of the others beside
+       that of the other side.
      - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
        which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked.
      - **Where there is no such backup, a row that one side alone has can be that side's own, or one that the other side
