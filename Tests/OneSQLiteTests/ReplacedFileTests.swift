@@ -36,6 +36,31 @@ import Testing
     return path
   }
 
+  /// As `killed(_:holding:in:)`, with the rows of `more` committed after that one, and the file's first page in the log with
+  /// them, as where the program had made the file longer or changed its schema or its `user_version`.
+  private func killedWithItsFirstPageInTheLog(
+    _ name: String, holding x: Int, andThen more: [Int], in folder: URL
+  ) async throws -> String {
+    let path = folder.appending(path: name).path
+    let db = try SQLiteDatabase(path: path + ".open", file: .mustBeNew)
+    try await db.write { tx in
+      try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))")
+    }
+    try await db.emptyWriteAheadLog()
+    for x in more {
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))")
+        try tx.execute("PRAGMA user_version = \(literal: x)")
+      }
+    }
+    for end in ["", "-wal"] {
+      try FileManager.default.copyItem(atPath: path + ".open" + end, toPath: path + end)
+    }
+    await db.close()
+    return path
+  }
+
   /// The package's words for the open it refused: nil where it opened. With one reader an act around the second open is the
   /// last before the look at the files.
   private func refusal(of path: String, readers: Int = 4) -> String? {
@@ -259,6 +284,34 @@ import Testing
       #expect(try await rows(at: path) == [1])
     }
   }
+
+  /// The reader's first read fails there, by a log that begins with no page of the file.
+  @Test(arguments: [false, true])
+  func theRowsOfALogThatIsLostUnderAnOpenAreInTheFileAlsoWhereItsReadersCannotRead(
+    _ isReplaced: Bool
+  ) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let other = try await killed("other.db", holding: 2, in: folder)
+      let path = try await killedWithItsFirstPageInTheLog(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, andThen: [100, 101, 102], in: folder)
+      VFSByFileName.once(in: folder) {
+        let isLost =
+          unsafe isReplaced
+          ? rename(other + "-wal", path + "-wal") == 0 : unlink(path + "-wal") == 0
+        return isLost ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(
+        refusal(of: path)
+          == words(
+            Self.logIsLost
+              + "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+          ))
+      if isReplaced { try FileManager.default.removeItem(atPath: path + "-wal") }
+      #expect(try await rows(at: path) == [1, 100, 101, 102])
+    }
+  }
+
   private static let logIsLost =
     "the log beside the file was deleted, or another was put in its place, "
 

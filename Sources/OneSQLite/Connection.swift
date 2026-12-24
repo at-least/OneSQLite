@@ -843,6 +843,8 @@ final class ReadLimit: Sendable {
   /// where none was there any more. Another put there between the two is taken for its own.
   private(set) var itsLog: FileIdentity?
 
+  var itsLogIsStillThere: Bool { itsLog != nil && itsLog == FileIdentity(at: pathOfItsLog) }
+
   /// Asks the system alone, and takes no lock. The database's file first.
   func lostFiles() throws(SQLiteError) -> [SQLiteLostFile] {
     var lost: [SQLiteLostFile] = []

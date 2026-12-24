@@ -68,19 +68,9 @@ public final class SQLiteDatabase: Sendable {
       let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
       let haveOneFile = files.allSatisfy { $0.isStillThere && $0.path == files[0].path }
       // no reader reads before that: beside another file SQLite could write a journal into it, or its log
-      if haveOneFile {
-        for connection in readerConnections {
-          let refused = connection.look { reader -> SQLiteError? in
-            do throws(SQLiteError) { try reader.openLog() } catch {
-              return reader.refusalToOpen(path, for: error)
-            }
-            return nil
-          }
-          if let refusal = refused ?? nil { throw refusal }
-        }
-      }
-      let logs = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsLog } }
-      let haveOneLog = !haveOneFile || logs.allSatisfy { $0 == logs[0] }
+      let haveOneLog =
+        haveOneFile
+        ? try Self.openTheLog(of: readerConnections, beside: writerConnection, path: path) : true
       if !haveOneFile || !haveOneLog {
         guard
           let refusal = writerConnection.look({
@@ -114,6 +104,27 @@ public final class SQLiteDatabase: Sendable {
     }
     for lane in lanes { lane.begin() }
     (writer, readers) = (lanes[0], lanes[1])
+  }
+
+  /// Has each reader read once. False where the log at the path is another than the writer's, or none is there.
+  private static func openTheLog(
+    of readers: [Handover<Connection>], beside writer: Handover<Connection>, path: String
+  ) throws(SQLiteError) -> Bool {
+    for reader in readers {
+      let refused = reader.look { reader -> SQLiteError? in
+        do throws(SQLiteError) { try reader.openLog() } catch {
+          return reader.refusalToOpen(path, for: error)
+        }
+        return nil
+      }
+      guard let refusal = refused ?? nil else { continue }
+      // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows that
+      // its close would lose, and the refusal for a log that was lost saves them
+      if writer.look({ $0.itsLogIsStillThere }) == false { return false }
+      throw refusal
+    }
+    let logs = ([writer] + readers).compactMap { $0.look { $0.itsLog } }
+    return logs.allSatisfy { $0 == logs[0] }
   }
 
   var readerCount: Int { readers.threadCount }
