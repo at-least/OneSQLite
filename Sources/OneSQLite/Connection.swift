@@ -829,15 +829,39 @@ final class ReadLimit: Sendable {
   /// files were lost would open another log then, or none, and could give no row. So the open has each connection read once.
   func openLog() throws(SQLiteError) {
     _ = try pragma("PRAGMA schema_version", during: .open)
+    itsLog = FileIdentity(at: pathOfItsLog)
+  }
+
+  /// Its bytes and the 0 that ends them.
+  private var pathOfItsLog: [CChar] {
     let path: UnsafePointer<CChar> = unsafe sqlite3_filename_wal(
       sqlite3_db_filename(handle, "main"))
-    itsLog = FileIdentity(
-      at: unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0])
+    return unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0]
   }
 
   /// The log at its path right after this connection opened it: SQLite does not tell which file it has open as its log. Nil
   /// where none was there any more. Another put there between the two is taken for its own.
   private(set) var itsLog: FileIdentity?
+
+  /// Asks the system alone, and takes no lock. The database's file first.
+  func lostFiles() throws(SQLiteError) -> [SQLiteLostFile] {
+    var lost: [SQLiteLostFile] = []
+    let its = itsFile
+    if !its.isStillThere {
+      lost.append(
+        SQLiteLostFile(
+          path: Self.said(its.path),
+          loss: FileIdentity(at: its.path) == nil ? .missing : .replaced))
+    } else if try sizeOfItsFile() == 0 {
+      lost.append(SQLiteLostFile(path: Self.said(its.path), loss: .emptied))
+    }
+    let log = FileIdentity(at: pathOfItsLog)
+    if log == nil || log != itsLog {
+      lost.append(
+        SQLiteLostFile(path: Self.said(pathOfItsLog), loss: log == nil ? .missing : .replaced))
+    }
+    return lost
+  }
 
   /// For the writer of an open whose connections do not all have the file at `path`, or one log. The words say what was met,
   /// by one more look at the path, and what is safe whatever that was; the steps are README's alone.
@@ -1020,25 +1044,43 @@ final class ReadLimit: Sendable {
   /// connection of this process its locks on the file (https://sqlite.org/howtocorrupt.html, 2.2). For each that a
   /// shorter file has not a zero is given, which only the file's size tells from one of the file's own.
   private func firstBytes(_ count: Int) throws(SQLiteError) -> [UInt8] {
+    let (file, methods) = unsafe openFile
+    var bytes = [UInt8](repeating: 0, count: count)
+    let answer = unsafe methods.pointee.xRead(file, &bytes, Int32(count), 0)
+    guard answer == SQLITE_OK || answer == Self.shortRead else {
+      throw refusalOfTheFile(answer, during: .open)
+    }
+    return bytes
+  }
+
+  /// Of the file that SQLite has open, whatever is at its path. SQLite says 0 of a file of one byte too.
+  private func sizeOfItsFile() throws(SQLiteError) -> Int64 {
+    let (file, methods) = unsafe openFile
+    var size: Int64 = 0
+    let answer = unsafe methods.pointee.xFileSize(file, &size)
+    guard answer == SQLITE_OK else { throw refusalOfTheFile(answer, during: .lostFiles) }
+    return size
+  }
+
+  private var openFile: (UnsafeMutablePointer<sqlite3_file>, UnsafePointer<sqlite3_io_methods>) {
     var file: UnsafeMutablePointer<sqlite3_file>?
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_FILE_POINTER, &file)
-    guard code == SQLITE_OK, let file = unsafe file,
-      let read = unsafe file.pointee.pMethods?.pointee.xRead
+    guard code == SQLITE_OK, let file = unsafe file, let methods = unsafe file.pointee.pMethods
     else {
       fatalError(
         "a fault of OneSQLite: SQLite opened a database file and then gave no open file of it to read (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_FILE_POINTER"
       )
     }
-    var bytes = [UInt8](repeating: 0, count: count)
-    let answer = unsafe read(file, &bytes, Int32(count), 0)
-    guard answer == SQLITE_OK || answer == Self.shortRead else {
-      throw .failed(
-        SQLiteFailure(
-          code: answer & 0xff, extendedCode: answer,
-          message: unsafe String(cString: sqlite3_errstr(answer)), sql: "", step: .open,
-          busyTimeout: busyWait.timeout))
-    }
-    return bytes
+    return unsafe (file, methods)
+  }
+
+  /// `code` as a method of the open file gave it.
+  private func refusalOfTheFile(_ code: Int32, during step: SQLiteStep) -> SQLiteError {
+    .failed(
+      SQLiteFailure(
+        code: code & 0xff, extendedCode: code,
+        message: unsafe String(cString: sqlite3_errstr(code)), sql: "", step: step,
+        busyTimeout: busyWait.timeout))
   }
 
   /// Whether SQLite, as the last connection closes, copies the log into the file and deletes it: it does so also where

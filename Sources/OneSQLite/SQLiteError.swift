@@ -16,6 +16,8 @@ public enum SQLiteStep: Hashable, Sendable {
   /// SQLITE_MISUSE (21) for a path that is not taken, SQLITE_CANTOPEN (14) where the system refused the file or its folder, and
   /// SQLITE_IOERR (10), extended 522, where the database's file was emptied or cut and pages are gone.
   case writeCopy
+  /// The system did not say how large the database's file is.
+  case lostFiles
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
   /// file does not begin as a database does, SQLITE_CANTOPEN (14) where the system started no thread for a connection, and
@@ -35,6 +37,7 @@ public enum SQLiteStep: Hashable, Sendable {
     case .emptyWriteAheadLog:
       "in emptyWriteAheadLog(): the log and the file may still hold what writes removed"
     case .writeCopy: "in writeCopy(to:)"
+    case .lostFiles: "in lostFiles()"
     case .open, .openCheck: "while opening the file"
     }
   }

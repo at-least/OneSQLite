@@ -131,6 +131,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   open already, so a program can save its database with it when the file at the path was deleted, moved, replaced or emptied.
   It never writes over anything: a path where something is, an empty file too, is refused. It returns once the copy is synced,
   and until then the file at the path is no copy to use. Only its owner may read the file.
+- `db.lostFiles()` says which of the database's file and its log the path no longer leads to, and how each was lost: nothing
+  is at its path any more, another file is there, or it was emptied. It is empty where all is well. Reads and writes go on
+  without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It reads no row and waits for no write, and
+  looks only when it is called.
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
   program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:

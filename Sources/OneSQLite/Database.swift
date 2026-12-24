@@ -236,6 +236,35 @@ public final class SQLiteDatabase: Sendable {
     try await readers.perform { connection in try connection.writeCopy(to: path) }
   }
 
+  /// Whether the files at the path are still those that are open here: each of the database's file and its log (`-wal`) that
+  /// is not, the file first, and none where all is well.
+  ///
+  /// It is for a program that watches its own database, as another program can delete, move, replace or empty the files at any
+  /// time, and this one's reads and writes go on without an error; of an emptied file they can fail with `isCorrupt`. A program that opens the path then does not get this
+  /// database, and what is written here can be gone with the end of this program: it takes no more work, and calls
+  /// `writeCopy(to:)`.
+  ///
+  /// It asks the system about the files, reads no row and waits for no write and no lock, so it can be called each second. It
+  /// waits where all four readers have a read under way. Nothing is looked at by itself, between two calls or before the first.
+  ///
+  /// The files are told by their numbers, so one that was moved and put back is not lost. The log cannot be missing by a close
+  /// of another program, which leaves it while this one has the database open. These are not told:
+  /// - a file, or a log, that was written over in its place, as by `cp`, or that was cut and has bytes left;
+  /// - a file that was emptied, where a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log into it
+  ///   since: it has bytes again, and pages may be missing;
+  /// - a log that was cut to no bytes by something else than SQLite, as `emptyWriteAheadLog()` leaves one so too;
+  /// - a log that was put in the other's place in the moment between SQLite's open of it and the look at its number, both
+  ///   while the database was opened: it is taken for its own. The database's file has no such moment;
+  /// - the `-shm` file, which holds no row. Where it was deleted while the database is open, a program that opens the path
+  ///   makes another and does not know of this one, and each of the two can write over the other's commits;
+  /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves;
+  /// - a file with the same number on another volume that was mounted there.
+  ///
+  /// Cancelled before a reader is free for it, it throws `CancellationError`.
+  public func lostFiles() async throws -> [SQLiteLostFile] {
+    try await readers.perform { connection in try connection.lostFiles() }
+  }
+
   /// Copies the write-ahead log (the `-wal` file) into the database file and cuts the log to no bytes: neither file
   /// holds after it what the writes called before it deleted or replaced (a full-text index apart). It returns once
   /// that is done and synced, and throws where it is not.
