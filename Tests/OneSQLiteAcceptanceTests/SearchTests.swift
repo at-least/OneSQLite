@@ -50,7 +50,7 @@ import Testing
   }
 
   private static let wayOfAnIndexThatDoesNotFit =
-    "; a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where it answers ok alone, the file is whole: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': write every text into it again, and drop it only where the program can. Where the check answers anything else, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Take out what can be read with .recover of the sqlite3 program, and make the index again in the new file, or restore a copy, which lacks each write since"
+    "; a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Take out what can be read with .recover of the sqlite3 program, and make the index again in the new file, or restore a copy, which lacks each write since"
   private static let search: SQL =
     "SELECT \"title\" FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'"
   private static let check: SQL = "PRAGMA integrity_check"
@@ -92,6 +92,101 @@ import Testing
       #expect(titles == ["A blue boat"])
       let kept: Int = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"keep\"") }
       #expect(kept == 2000)
+    }
+  }
+
+  /// An index whose own tables lack something: SQLite answers its search with 267, as it does one whose table lost a row.
+  struct BrokenIndex: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let options: String
+    let breaking: SQL
+    let foundOnceWrittenAnew: [String]
+  }
+
+  @Test(arguments: [
+    BrokenIndex(
+      testDescription: "its own texts, of which one is gone", options: "",
+      breaking: "DELETE FROM \"notes_fts_content\" WHERE \"id\" = 1",
+      foundOnceWrittenAnew: ["A blue boat"]),
+    BrokenIndex(
+      testDescription: "its own texts, and its words are gone", options: "",
+      breaking: "DELETE FROM \"notes_fts_data\" WHERE \"id\" > 10",
+      foundOnceWrittenAnew: ["Blue whale", "A blue boat"]),
+    BrokenIndex(
+      testDescription: "the texts of a content= table, and its words are gone",
+      options: ", content='notes', content_rowid='id'",
+      breaking: "DELETE FROM \"notes_fts_data\" WHERE \"id\" > 10",
+      foundOnceWrittenAnew: ["Blue whale", "A blue boat"]),
+    BrokenIndex(
+      testDescription: "its own texts, and all that its words are kept in is gone", options: "",
+      breaking: "DELETE FROM \"notes_fts_data\"",
+      foundOnceWrittenAnew: ["Blue whale", "A blue boat"]),
+    BrokenIndex(
+      testDescription: "its own texts, and the list of its segments is gone", options: "",
+      breaking: "DELETE FROM \"notes_fts_data\" WHERE \"id\" = 10",
+      foundOnceWrittenAnew: ["Blue whale", "A blue boat"]),
+  ])
+  func anIndexThatIsBrokenInItselfIsNoDamagedFileAndTheWordsMendIt(_ broken: BrokenIndex)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"notes\" (\"id\" INTEGER PRIMARY KEY, \"title\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale'), ('A blue boat')")
+        try tx.execute(
+          "CREATE VIRTUAL TABLE \"notes_fts\" USING fts5(\"title\"\(sql: SQL(trusted: broken.options)))"
+        )
+        try tx.execute(
+          "INSERT INTO \"notes_fts\" (rowid, \"title\") SELECT \"id\", \"title\" FROM \"notes\"")
+      }
+      // the index writes its words into its own tables as the write before this one ends
+      try await db.write { tx in try tx.execute(broken.breaking) }
+      let words = try await wordsOfTheSearch(in: db)
+      #expect(words.hasPrefix("SQLite failed (267)"), "\(words)")
+      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
+      let ofTheIndex = ["malformed inverted index for FTS5 table", "fts5: "]
+      #expect(
+        answers.allSatisfy { line in ofTheIndex.contains { line.hasPrefix($0) } }, "\(answers)")
+      for beginning in ofTheIndex {
+        #expect(Self.wayOfAnIndexThatDoesNotFit.contains("\"\(beginning)\""))
+      }
+      try await db.write { tx in try tx.execute(Self.rebuild) }
+      let titles: [String] = try await db.read { tx in try tx.values(Self.search) }
+      #expect(titles == broken.foundOnceWrittenAnew)
+      #expect(try await db.read { tx in try tx.values(Self.check) } == ["ok"])
+    }
+  }
+
+  @Test func anIndexThatKeepsNoTextsFindsNoOldWordOnceItIsEmptiedAndGivenItsTextsAgain()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let give: SQL = "INSERT INTO \"notes_fts\" (rowid, \"title\") VALUES (1, 'red'), (2, 'green')"
+      try await db.write { tx in
+        try tx.execute("CREATE VIRTUAL TABLE \"notes_fts\" USING fts5(\"title\", content='')")
+        try tx.execute("INSERT INTO \"notes_fts\" (rowid, \"title\") VALUES (1, 'blue')")
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(Self.rebuild) }
+      }
+      #expect(
+        refused?.description.contains("'rebuild' may not be used") == true, "\(refused as Any)")
+      func found() async throws -> [Int] {
+        try await db.read { tx in
+          try tx.values("SELECT rowid FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'")
+        }
+      }
+      try await db.write { tx in try tx.execute(give) }
+      #expect(try await found() == [1], "the old word is found still")
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"notes_fts\" (\"notes_fts\") VALUES ('delete-all')")
+        try tx.execute(give)
+      }
+      #expect(try await found() == [])
     }
   }
 
