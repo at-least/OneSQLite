@@ -525,9 +525,11 @@ no other way. From then on, and not before, you may also look at it with `sqlite
    - Run `sudo lsof 'L'` on the machine itself, with the path in single quotes. It names the programs that have the log open,
      each with its PID. Without the quotes it finds nobody for a path with a space in it, without root it leaves out the
      programs of other users, and in a container those outside it. It does not say so.
-   - A program that has opened the file and read nothing yet has no log open. So look at each other program that uses this
-     database with `sudo lsof -p <pid>`. Where the file of the database is in that list, under its old name or a new one, the
-     program has the database open.
+   - Run `sudo lsof +L1` too, which lists the open files of every program that were deleted. Where the name of `F` or of `L` is
+     in it, that program still has the lost file or its log, also where another one is at that path now.
+   - Neither names a program that has opened the file and read nothing yet, nor one whose file and log were renamed. So look at
+     each other program that uses this database with `sudo lsof -p <pid>`. Where the file of the database or its log is in that
+     list, under its old name or a new one, the program has the database open.
    - Where you cannot run `lsof` so, take every running program that uses this database as one that has it open.
    - End no program that has the database open. Where the file was deleted, those programs alone still have it. Where it was
      emptied, the end of one may copy the log into the empty file, and delete the log.
@@ -539,8 +541,8 @@ no other way. From then on, and not before, you may also look at it with `sqlite
      that has the database open.
    - Do not look at the database with `sqlite3` or another tool before a step has said to open it again. It refuses nothing:
      it takes the path for a new database, and deletes the log.
-   - Copy `L` to a new folder, also where you copied it before you came here, as programs may have written since. Each later
-     step can change the log or delete it.
+   - Copy `L` to a new folder, where a log is there, also where you copied it before you came here, as programs may have written
+     since. Each later step can change the log or delete it.
 
 2. **Save what the programs that have the database open still have, and then end them.** Where there is none, go on to step
    3.
@@ -550,14 +552,25 @@ no other way. From then on, and not before, you may also look at it with `sqlite
      `sudo lsof -p <pid>` gives the file a number under `NODE`. Where `ls -i 'F'` gives the same one, the file was emptied.
      Otherwise `sudo find <volume> -xdev -inum <number>`, with the folder at which the volume is mounted, names the file
      where it was renamed, and nothing where it was deleted.
-   - *The file was renamed, or moved within its volume.* End the programs. No row is lost by that: the log stays where it is,
-     also one that was renamed with the file, and the file is the very file of step 4.
-   - *The file was deleted, or moved to another volume, which deletes it here.* On Linux, take it out as "Take a deleted file
-     out of a program on Linux" below says, and then run `sudo kill -KILL <pid>` for every program that you stopped there, as
-     what they would write now is not in your copy. That copy counts as the very file of step 4. On macOS no way is known to
-     take it out, and on Linux you cannot where `/proc/<pid>/fd` is refused to you, as without root for the program of another
-     user: take "Have a running program give its rows" below.
-   - *The file was emptied.* Take "Have a running program give its rows" below.
+   - **Look what happened to the log that each program has open: the one at `L` need not be its own.** `/proc/<pid>/fd` shows it
+     in the same way, with `-wal` in its name. It is the one at `L` only where that name is shown there without `(deleted)`. On
+     macOS compare the number of the program's log under `NODE` with that of `ls -i 'L'`.
+   - **Take out what was deleted, the file, the log or both, before any program ends, and before you ask one for its rows.** The
+     last writes may be in the log alone, and what was deleted is gone with the end of the last program that has it open. On
+     Linux "Take a deleted file out of a program on Linux" below says how, and leaves the programs stopped. On macOS no way is
+     known, and on Linux you cannot where `/proc/<pid>/fd` is refused to you, as without root for the program of another user:
+     take "Have a running program give its rows" below then, whatever happened to the file, in place of the next three points.
+   - *The file was renamed, or moved within its volume.* It is the very file of step 4.
+     - Where the program's log was not deleted, end the programs. No row is lost by that: the log stays where it is, also one
+       that was renamed with the file.
+     - Where you took its log out, copy the file from where it is now to the folder of that log, under the name of `F`, and
+       compare the copy with it by `sudo cmp`. The two are one thing, and that copy counts as the very file. Then run
+       `sudo kill -KILL <pid>` for every program that you stopped.
+   - *The file was deleted, or moved to another volume, which deletes it here.* The copy that you took out counts as the very
+     file of step 4. Run `sudo kill -KILL <pid>` for every program that you stopped, as what they would write now is not in it.
+   - *The file was emptied.* The programs alone can still give its rows. Where you stopped them to take a log out, run
+     `sudo kill -CONT <pid>` for each, keep that log, and put it beside no file. Take "Have a running program give its rows"
+     below.
    - End a program by its own way or by `sudo kill <pid>`, and where a supervisor starts it again, through the supervisor. Go
      on only when every program that had the database open is ended. While one runs, the open of a file that you put at `F`
      can fail with a disk I/O error, or the program's end writes its log over that file.
@@ -582,11 +595,12 @@ no other way. From then on, and not before, you may also look at it with `sqlite
      the log can damage it. Take step 5 with it.
 
    With the very file in hand, do this in this order:
-   1. Look whether there is still a file with bytes in it at `L`. Where the log is gone or has no bytes, and no program wrote
-      to the database after you copied it in step 1, copy that copy to `L`. Without the log the file opens as a sound
-      database that lacks the last writes. Where the log is gone or has no bytes, and a program did write after that, or you
-      do not know, go on to step 5 with this file. Do this before the file is at `F`: an old log that is put under a database
-      in use damages it.
+   1. Where you took a log out of the program that had this file open, that one is the file's own: move what is at `L` to a
+      new folder, copy the one that you took out to `L`, and go on with 2. Otherwise look whether there is still a file with
+      bytes in it at `L`. Where the log is gone or has no bytes, and no program wrote to the database after you copied it in
+      step 1, copy that copy to `L`. Without the log the file opens as a sound database that lacks the last writes. Where
+      the log is gone or has no bytes, and a program did write after that, or you do not know, go on to step 5 with this
+      file. Do this before the file is at `F`: an old log that is put under a database in use damages it.
    2. Copy the file to `F`.
    3. Open the database again. The open reads the file and the log. You are done, and do not take step 5.
 
@@ -623,46 +637,20 @@ section, take it as it stands there, with what is said here for it.
      program has made there meanwhile. You are done, and do not take step 2.
    - Where one was there, or you cannot find it out, go on to step 2.
 
-2. **Look whether there is a log with bytes by now**, with `ls -l 'L'`. A program that still has the database open may have
-   written since. Where there is one, leave this section, and take the steps of "A log without its database" from its first
-   on. Look again before each step here and before the first read of step 5, until every program that had the database open
-   is ended.
-
-3. **Take step 1 of "A log without its database": find the programs that have the database open, and keep every other one
-   out.** There is no log to copy, and `lsof 'L'` names a program only where a log of no bytes is there. So do this too:
-   - Run `sudo lsof +L1`, which lists the open files of every program that were deleted. Where the name of `F` or of `L` is
-     in it, that program still has the lost file or its log.
-   - It names no program whose file was renamed or emptied. In `sudo lsof -p <pid>` of each program that uses this database,
-     look for the log too: a file with the name of `L`, also a deleted one, or the log of a file that was renamed.
+2. **Take steps 1 and 2 of "A log without its database".** They hold here too, though no log is at `L`: there is none to copy
+   in step 1, and `lsof 'L'` names a program only where a log of no bytes is there.
+   - A program that still has the database open can have written a log at `L` since. Look with `ls -l 'L'` again before you ask
+     a program for its rows and before you end one, and where one with bytes is there, copy it to a new folder.
    - Where the file was renamed or moved, look beside it for its log, which may have been renamed or moved with it. The two
-     belong together: note where both are, for step 6. Where no log is beside it, step 4 tells whether the log was deleted.
+     belong together: note where both are, for step 3.
 
-4. **Take a deleted log out of the programs before you ask one for its rows, and before any of them ends.** The last writes
-   may be in it alone, and it is gone with the end of the last program that has it open. Where `lsof +L1` names no log of
-   this database, or you cannot take it out, as on macOS and without root on Linux, go on to step 5. Otherwise take it out as
-   "Take a deleted file out of a program on Linux" below says, and the file with it where that was deleted too. Then
-   `sudo ls -l /proc/<pid>/fd` shows what to do with the programs, which are stopped:
-   - *The file was deleted too: it has `(deleted)` after its name.* You have both now, with every write that was committed.
-     Run `sudo kill -KILL <pid>` for every program that you stopped, and go on to step 6.
-   - *The file was renamed: it has a new name.* Copy it from there to the folder of the log, under the name of `F`, and
-     compare the copy with it by `sudo cmp`. Then run `sudo kill -KILL <pid>` for every program that you stopped, and go on
-     to step 6.
-   - *The file was emptied: it has its old name alone.* The programs alone can still give rows: run `sudo kill -CONT <pid>`
-     for each that you stopped, and go on to step 5. Keep the log that you took out, and put it beside no file.
-
-5. **Save what the programs that still run and have the database open have, and then end them.** Where there is none, go on
-   to step 6.
-   - Where the file was emptied, or a program has a deleted log open, take "Have a running program give its rows" below.
-   - Otherwise take step 2 of "A log without its database". Go on to step 6 here afterwards, also where that step names
-     another.
-
-6. **Take step 3 of "A log without its database", which moves a journal away, and then its step 5.** Its step 4 is not for
-   you, also where the file was renamed, as there is no log at `L`. For its step 5:
+3. **Take step 3 of "A log without its database", which moves a journal away.** Where a log with bytes is at `L` now, go on
+   with step 4 there. Otherwise take its step 5, also where you have the very file:
    - Take the newest file that you have. One that you took from a program, that it wrote by `db.writeCopy(to:)`, or that was
      renamed, is newer than every backup. With an emptied file, no such copy and no backup you have none.
-   - Where you took a log out together with that file in step 4, or found it beside the file in step 3, copy that log back
-     too: first the log to `L`, then the file to `F`. Without it the last writes are missing. The log that would damage the
-     file is one of another moment, and this one is of the same.
+   - Where you took a log out together with that file, or found it beside the file, copy that log back too: first the log to
+     `L`, then the file to `F`. Without it the last writes are missing. The log that would damage the file is one of another
+     moment, and this one is of the same.
 
 ## A file that was replaced during the open
 
@@ -876,10 +864,10 @@ without one. Then ask it for its rows as any other.
    which rows are missing in all that the program gave**, by a database of the rows alone as step 1 of "Write copied rows
    into a backup" below makes it. Do not ask for those that the backup has. What the program still has can be asked for
    now alone. Where its file was emptied, cut or written over, have it write its copy now. Where that fails, or gives
-   without an error no more than the backup has, the rows that you read are all that it gives. **Then end the program**,
-   by its own way or by `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it
-   before, take that log out once more, to another new folder, as the program may have written since, and then run
-   `sudo kill -KILL <pid>`.
+   without an error no more than the backup has, the rows that you read are all that it gives. **Then end the program**:
+   what it writes after your reads is lost. Where you took a deleted log out of it before, do not end it yet: take that log
+   out once more, in the same way and to another new folder, as the program may have written since, and then run
+   `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
 
 ## Write copied rows into a backup
 

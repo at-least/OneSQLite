@@ -886,7 +886,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
     }
 
-    /// As README says under "An empty file without a log", from another process as above. The row 2 is in the log alone.
+    /// As README says under "A log without its database", from another process as above. The row 2 is in the log alone.
     @Test(arguments: ["deleted", "renamed"])
     func aDeletedLogTakenFromTheProgramThatHasItOpenHasTheRowsThatItsFileLacks(_ fileWas: String)
       async throws
