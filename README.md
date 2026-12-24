@@ -432,6 +432,9 @@ of "A log without its database" below.
    nothing is at that path. Do not leave the file there: opened once more, it is an empty database that looks sound.
 
    Then take the first of these that is so:
+   - *No program has the database open, as the one that said so has ended, and a file with bytes is at `F` that was damaged,
+     cut or written over.* The rows are in the files alone. Take "Read the rows out of a damaged file" below, in place of
+     steps 3 to 5 here, as one whom the words of an error sent there.
    - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: "A log without its
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
      meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
@@ -967,6 +970,21 @@ This is for a file that something emptied, cut, wrote over or damaged, with the 
 file is lost, **once no program has the database open**. One that has it open gives its rows first, as "Have a running program
 give its rows" above says. The file and the log can hold every row still, also where an open refuses the file.
 
+`L`, `F`, the three rules, and what the owner of the data is told before the database is opened again, are those of "A log
+without its database" above. **Where a step of another section sent you here**, it says with which file and log you begin,
+and you go back to it with the file that you end with. **Where the words of an error sent you here**, nothing is kept yet,
+and there is no such step:
+
+- Before the steps below, take step 1 of "A log without its database", which finds the programs that have the database open,
+  keeps every other one out, and copies the log. Where a program has it open, do not go on here, but take "Watch the files
+  of an open database" above, from its step 1. Find what damaged the file too. Where nobody finds it, the disk can be at
+  fault: have it looked at before the new file is put on it, or put that on another one. Where you can do neither, tell the
+  owner so before the database is opened again. Then copy the file at `F` and the log at `L` together into one new folder.
+  The steps below take their copies from there.
+- After the steps below, take step 3 there, and of its step 5 the first point, which moves away what is at `F` and at `L`.
+  The old log is not to stay at `L`: SQLite would read it as that of the new file, and damage that. Then copy the file that
+  you ended with to `F`, and take the last two points of that step 5, of which the last opens the database again.
+
 Never do it at `F`. The program `sqlite3` writes into the file that it opens, and deletes the log at its end. So each step
 below begins with a new copy of the folder in which the file and its log are kept together: under the names of `F` and of
 `L`, and without a journal. The steps write `copy/app.db` for the file in that copy.
@@ -991,7 +1009,7 @@ are, and they say whether they want them.
    - Where the check says `ok`, show the owner of the data how many rows there are, which is the last, and how they differ
      from a backup, by the `EXCEPT` of "Write copied rows into a backup" below. The `ok` proves nothing alone.
    - Where the owner says that the rows are right, end `sqlite3`, and look that no log with bytes is beside the file. That
-     file is what you end with. It goes to `F` without a log: go back to the step that sent you.
+     file is what you end with. It goes to `F` without a log, as is said above these steps.
    - Where it answers with an error or anything else, or the owner misses a row, go on to step 2.
 2. **Take the rows out by `.recover`**, in another new copy, as the open of step 1 can have deleted the log in the first. It
    reads the log beside the file too, and does not say so:
@@ -1051,8 +1069,8 @@ are, and they say whether they want them.
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
-   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. Then go back
-   to the step that sent you.
+   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. Then go on
+   as is said above these steps.
 
 ## Write copied rows into a backup
 
