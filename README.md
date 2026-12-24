@@ -1188,9 +1188,15 @@ whose the log is. The rows do, each compared whole.
    SELECT * FROM "alone"."t" EXCEPT SELECT * FROM "main"."t"; -- what the log takes away, or changes
    ```
 
+   **Of a table without any key count the rows too**, as both statements show equal rows as one, and say nothing where the log
+   brings one more of them or takes one away. With the columns `"a"` and `"b"` for all that it has, put
+   `"a", "b", count(*)` in the place of each `*`, and `GROUP BY "a", "b"` after each `"t"`. Show the owner the two numbers.
+
 3. **Show the owner of the data each row that differs, before anybody says whose the log is.**
    - *The log is the file's own* where they know every row that it brings as one of this database, and every row that it
-     takes away or changes as one that was deleted or changed by the last writes.
+     takes away or changes as one that was deleted or changed by the writes that this log has. None of these may be a row,
+     or a value, that a program wrote to the file since. That the file has such ones besides, which the log leaves as they
+     are, says nothing against it.
    - *It is another database's, or fits the file no longer,* where one row that it brings is of another one, or one that it
      takes away was never deleted. Then never put the two together, also where most of what it brings looks right. Its rows
      can be of this database all the same, as where a program wrote to the file without its log: step 4 has them read out and
