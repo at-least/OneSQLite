@@ -1,26 +1,23 @@
-/// Elements given back in the order they came. Each stands in a node of its own, so that taking the first moves no other:
-/// `removeFirst()` of an Array moves all that follow. It has no bound of its own: who appends says what bounds it.
+/// Elements given back in the order they came. Taking one moves no other but where the taken places are half of the array:
+/// what is left moves to its front then, which is one move for each element taken since the last time. `removeFirst()` of an
+/// Array moves all that follow at every call. It has no bound of its own: who appends says what bounds it.
 struct FirstInFirstOut<Element> {
-  private final class Node {
-    let element: Element
-    var next: Node?
-    init(_ element: Element) { self.element = element }
-  }
+  /// Nil in the places before `front`, whose elements were taken.
+  private var places: [Element?] = []
+  private var front = 0
 
-  private var first: Node?
-  private var last: Node?
-
-  mutating func append(_ element: Element) {
-    let node = Node(element)
-    if let last { last.next = node } else { first = node }
-    last = node
-  }
+  mutating func append(_ element: Element) { places.append(element) }
 
   /// Nil where none is left.
   mutating func takeFirst() -> Element? {
-    guard let taken = first else { return nil }
-    first = taken.next
-    if first == nil { last = nil }
-    return taken.element
+    guard front < places.count else { return nil }
+    let taken = places[front]
+    places[front] = nil
+    front += 1
+    if front * 2 >= places.count {
+      places.removeFirst(front)
+      front = 0
+    }
+    return taken
   }
 }
