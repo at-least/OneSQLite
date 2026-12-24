@@ -377,6 +377,7 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
+  /// SQLite can open no file by any of these, but where the superuser asks it for one in the folder that nobody may look into.
   @Test(arguments: [
     "", ":memory:", "a\0.db", "loop.db", "missing/new.db", "file.txt/new.db", "shut/new.db",
   ])
