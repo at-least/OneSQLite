@@ -315,6 +315,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
+  /// The step is `openCheck` too where another program took the file out of WAL in the moment after the open had put it there:
+  /// the words name the journal mode, no row is lost, and the file can be opened again once that program leaves the mode alone.
+  ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
   /// none was. The next open must be allowed to write both.

@@ -1148,6 +1148,17 @@ final class ReadLimit: Sendable {
             busyTimeout: busyTimeout)
         }
         try openLog()
+        // SQLite has held no lock since its answer above, and another program can have changed the mode in that moment. From its
+        // first read on the writer holds the lock on the file that a change of the mode needs for itself alone, so it cannot
+        // change for a reader. No reader asks: this PRAGMA alone would have it read the schema, by which SQLite answers others
+        let modeOnceRead = try pragma("PRAGMA journal_mode", during: .open)
+        guard modeOnceRead == "wal" else {
+          throw Self.refusedToOpen(
+            path, log: ownLog,
+            saying:
+              "another program put the file into journal mode \(modeOnceRead) while this open was under way, after it had put it into WAL: have every program that uses the file leave it in WAL, and open it again",
+            busyTimeout: busyTimeout)
+        }
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
@@ -1586,7 +1597,7 @@ final class ReadLimit: Sendable {
     // -1 where this connection has no log open, in which case SQLite copies nothing and answers SQLITE_OK
     guard frames == 0 else {
       fatalError(
-        "a fault of OneSQLite: db.emptyWriteAheadLog() found \(frames) as the frames left in the log, wanted 0: every open reads by its log, after which no program can take the file out of WAL mode; look at Connection.openLog()"
+        "a fault of OneSQLite: db.emptyWriteAheadLog() found \(frames) as the frames left in the log, wanted 0: the open refuses a file that is not in WAL once its writer has read, which holds the lock from then on that keeps the mode; look in Connection.init at what the SQLite carried does with that lock"
       )
     }
     let synced = syncLog()

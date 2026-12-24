@@ -68,6 +68,7 @@ enum VFSByFileName {
   }
 
   static func once(in folder: URL, _ act: @escaping Act) {
+    _ = foldersWhoseJournalIsDeleted.withLock { $0.remove(folder.lastPathComponent) }
     acts.withLock { $0[folder.lastPathComponent] = act }
   }
 
@@ -118,6 +119,16 @@ enum VFSByFileName {
 
   fileprivate static func takeAct(for path: String) -> Act? {
     acts.withLock { $0.removeValue(forKey: folderName(path)) }
+  }
+
+  /// On a file opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right before SQLite asks
+  /// for the first lock on the file after it has deleted its journal. As a file is put into WAL its journal is deleted last.
+  static let actedOnOnceItIsInWAL = "acted-on-once-it-is-in-wal.db"
+  private static let foldersWhoseJournalIsDeleted = Mutex<Set<String>>([])
+
+  fileprivate static func actOnceItIsInWAL(_ path: String) -> Int32 {
+    let isInWAL = foldersWhoseJournalIsDeleted.withLock { $0.contains(folderName(path)) }
+    return isInWAL ? takeAct(for: path)?() ?? SQLITE_OK : SQLITE_OK
   }
 
   /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT or exFAT
@@ -283,6 +294,14 @@ enum VFSByFileName {
         unsafe file.pointee.pMethods = unsafe methodsActingAroundTheQuestionsWhetherItMoved(
           as: methods)
       }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItIsInWAL),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingOnceItIsInWAL(as: methods)
+      }
       let isActedOnAtAWrite = path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstWrite)
       if code == SQLITE_OK,
         isActedOnAtAWrite || path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
@@ -314,6 +333,9 @@ enum VFSByFileName {
       }
       let code = unsafe delete(vfs, name, syncsFolder)
       VFSByFileName.noteAMoment(after: "the deletion of", of: path)
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItIsInWAL + "-journal") {
+        _ = VFSByFileName.foldersWhoseJournalIsDeleted.withLock { $0.insert(folderName(path)) }
+      }
       return code
     }
     unsafe byName.pointee.xAccess = { _, name, question, answer in
@@ -413,6 +435,20 @@ private func methodsActingAroundTheQuestionsWhetherItMoved(
     return VFSByFileName.aroundAQuestionWhetherItMoved(watched.path) {
       unsafe watched.methods.pointee.xFileControl(file, question, answer)
     }
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the lock before which an act of `VFSByFileName.once(in:_:)` is run.
+private func methodsActingOnceItIsInWAL(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xLock = { file, level in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let answer = VFSByFileName.actOnceItIsInWAL(watched.path)
+    return answer == SQLITE_OK ? unsafe watched.methods.pointee.xLock(file, level) : answer
   }
   return unsafe UnsafePointer(acting)
 }
