@@ -308,14 +308,26 @@ public class SQLiteReadTx: ~Sendable {
   /// SQLite has then made every change before the first row comes, and keeps the rows in a temporary file where they are many.
   ///
   /// What `body` throws leaves the call, and no further row is read; the transaction goes on where that error is caught.
-  /// `body` may call the transaction: another statement, the same one again, and a `forEachRow` inside. It may write to any
-  /// table but one that this statement reads (`SQLiteError.writeOfWhatIsRead`), itself or by a trigger or a foreign key's
-  /// action, as SQLite does not say whether a row so written comes. An ALTER TABLE of it is refused too, and so is a write
-  /// through a view that this statement reads, whatever table its trigger writes to. While tables are read SQLite itself
-  /// refuses to drop any table, index or column, as locked. What a virtual table reads of its own is not known: a write to the
-  /// `content=` table of an FTS5 index that is read, or to a table that the index keeps for itself, is not refused, and rows
-  /// so inserted may come, without an end where each brings one more. A statement that writes and returns rows has read all it
-  /// reads by then, so `body` may write to every table.
+  /// `body` may call the transaction: another statement, the same one again, and a `forEachRow` inside.
+  ///
+  /// It may write to any table but one that this statement reads (`SQLiteError.writeOfWhatIsRead`), itself or by a trigger or
+  /// a foreign key's action, as SQLite does not say whether a row so written comes. Refused so are also:
+  /// - an ALTER TABLE of a table that is read;
+  /// - a write through a view that this statement reads, whatever table its trigger writes to;
+  /// - a write to a table whose name this statement gives to a CTE that is `MATERIALIZED` and of which it uses no column, as in
+  ///   `SELECT count(*)`, though it reads the CTE alone: give the CTE another name;
+  /// - every write where this statement is a PRAGMA, as `PRAGMA foreign_key_check` is: SQLite does not say which tables it reads.
+  ///   Take its rows with `rows`, and write then.
+  ///
+  /// A statement that writes and returns rows has read all that it reads by its first row, so `body` may then write to every
+  /// table, also to the one that it changed. But until this call has returned SQLite itself refuses the DROP of any table,
+  /// index or column as locked, whichever statement gives the rows.
+  ///
+  /// Not known, and so not refused, is what a statement reads or changes with no word of SQLite's. Rows so inserted may come,
+  /// without an end where each brings one more:
+  /// - what a virtual table reads of its own: a write to the `content=` table of an FTS5 index that is read, to a table that
+  ///   the index keeps for itself, or to one that `pragma_foreign_key_check` and its like read in a SELECT;
+  /// - `sqlite_sequence`, which an INSERT into a table with AUTOINCREMENT changes.
   ///
   /// Where the limit of `read(within:)` passes between two rows, no further one comes: `SQLiteError.timedOut`.
   public func forEachRow(_ sql: SQL, _ body: (SQLiteRow) throws -> Void) throws {

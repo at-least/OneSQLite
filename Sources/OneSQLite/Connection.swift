@@ -457,6 +457,8 @@ private struct ParseReport {
   var writes: Set<AuthorizedWrite> = []
   /// The tables, and the views, that it reads anything of, by itself or through a view: where the parse was to keep them.
   var tablesRead: Set<FoldedName> = []
+  /// It is a PRAGMA, for which SQLite names no table that it reads.
+  var isPragma = false
 
   mutating func note(_ verdict: Verdict) {
     switch verdict {
@@ -550,6 +552,7 @@ private let authorize:
       schema: unsafe isPragma ? schema.map { unsafe String(cString: $0) } : nil,
       mode: authorizer.mode)
     authorizer.report.note(verdict)
+    if isPragma { authorizer.report.isPragma = true }
     if action == SQLITE_ALTER_TABLE {
       authorizer.report.alteredTable = unsafe argument.map { unsafe bytes(of: $0) } ?? []
     }
@@ -1627,16 +1630,17 @@ final class ReadLimit: Sendable {
   /// A `forEachRow` whose statement reads the tables as it gives their rows.
   private struct ReadUnderWay {
     let sql: String
-    /// Nil until its closure writes, and again once it changed the schema.
-    var tables: Set<FoldedName>?
-    /// The writes of its closure that were found to change none of `tables`, so that one in a loop is parsed for it once.
+    /// What its statement reads by its parse. Nil until its closure writes, and again once it changed the schema.
+    var parsed: ParseReport?
+    /// The writes of its closure that were found to change no table that it reads, so that one in a loop is parsed for it once.
     var writesElsewhere: Set<ExactText> = []
   }
   private var readsUnderWay: [ReadUnderWay] = []
 
   /// Whether SQLite gives a row that was written to a table while it reads the table is undefined (https://sqlite.org/isolation.html),
   /// and rows inserted at its end can come for ever. By the tables alone, the writes of triggers and of foreign keys' actions
-  /// included.
+  /// included. Every write where a PRAGMA gives the rows: `PRAGMA foreign_key_check` reads the tables as it goes, and SQLite
+  /// names none of them.
   private func refuseAWriteOfWhatIsRead(by parsed: Parsed, of sql: String, named: String)
     throws(SQLiteError)
   {
@@ -1645,19 +1649,17 @@ final class ReadLimit: Sendable {
     let exact = ExactText(sql)
     for n in readsUnderWay.indices where !readsUnderWay[n].writesElsewhere.contains(exact) {
       let reading = readsUnderWay[n]
-      let tables: Set<FoldedName>
-      if let known = reading.tables {
-        tables = known
-      } else {
-        tables = try touched(by: reading.sql).tablesRead
-      }
+      let reads: ParseReport
+      if let known = reading.parsed { reads = known } else { reads = try touched(by: reading.sql) }
       let report = try touched(by: sql)
       let changed = report.writes.map(\.table) + (report.alteredTable.map { [$0] } ?? [])
-      if let table = changed.first(where: { tables.contains(FoldedName($0)) }) {
+      if let table = changed.first(where: {
+        reads.isPragma || reads.tablesRead.contains(FoldedName($0))
+      }) {
         throw .writeOfWhatIsRead(
           sql: named, table: String(decoding: table, as: UTF8.self), readBy: reading.sql)
       }
-      readsUnderWay[n].tables = tables
+      readsUnderWay[n].parsed = reads
       if readsUnderWay[n].writesElsewhere.count >= Self.keptLimit {
         readsUnderWay[n].writesElsewhere = []
       }
@@ -1666,7 +1668,7 @@ final class ReadLimit: Sendable {
     guard Parsed.tablesOfTheSchema.contains(firstWrite.table) else { return }
     // it may give a view other tables, or a table a trigger
     for n in readsUnderWay.indices {
-      readsUnderWay[n].tables = nil
+      readsUnderWay[n].parsed = nil
       readsUnderWay[n].writesElsewhere = []
     }
   }

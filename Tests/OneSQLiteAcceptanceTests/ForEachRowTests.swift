@@ -52,6 +52,27 @@ import Testing
     }
   }
 
+  /// The statement has not ended, though it has made its changes.
+  @Test func aDropInTheClosureOfAReturningIsRefusedUntilTheCallHasReturned() async throws {
+    try await withScratch { folder in
+      let db = try await database(folder)
+      try await db.write { tx in
+        for drop: SQL in ["DROP TABLE \"log\"", "DROP TABLE \"t\""] {
+          let refused = #expect(throws: SQLiteError.self) {
+            try tx.forEachRow("INSERT INTO \"t\" (\"x\") VALUES (4), (5) RETURNING \"x\"") { _ in
+              try tx.execute(drop)
+            }
+          }
+          #expect(
+            refused?.description.hasSuffix(
+              "; a tx.forEachRow of this transaction still reads: run this statement once it has returned"
+            ) == true, "\(refused.map { "\($0)" } ?? "nothing")")
+          try tx.execute(drop)
+        }
+      }
+    }
+  }
+
   private struct Enough: Error {}
 
   /// SQLite drops no table while a statement still reads: the DROP shows that the statement was let go.
@@ -234,6 +255,58 @@ import Testing
         }
         try tx.execute(write)
       }
+    }
+  }
+
+  /// SQLite names no table that a PRAGMA reads. Each row that this one reports was moved behind the last here, and so came
+  /// again without an end.
+  @Test func everyWriteIsRefusedWhileAPragmaGivesTheRows() async throws {
+    try await withScratch { folder in
+      let db = try await database(folder)
+      try await db.writeWithoutForeignKeys { tx in
+        try tx.execute("CREATE TABLE \"parents\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+        try tx.execute(
+          "CREATE TABLE \"children\" (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER REFERENCES \"parents\") STRICT"
+        )
+        try tx.execute("INSERT INTO \"children\" (\"parent\") VALUES (7), (8)")
+        let check: SQL = "PRAGMA foreign_key_check"
+        var rows = 0
+        let move: SQL = "UPDATE \"children\" SET \"id\" = \"id\" + 10 WHERE \"id\" = 1"
+        #expect(
+          throws: SQLiteError.writeOfWhatIsRead(
+            sql: move.text, table: "children", readBy: check.text)
+        ) {
+          try tx.forEachRow(check) { _ in
+            rows += 1
+            try tx.execute(move)
+          }
+        }
+        #expect(rows == 1)
+        try tx.execute("DELETE FROM \"children\"")
+      }
+    }
+  }
+
+  /// By the parse alone it is the table's name: what the documentation names, with its way out.
+  @Test func aWriteToTheTableWhoseNameAMaterializedCTEHasIsRefusedAndRunsByAnotherName()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await database(folder)
+      try await db.write { tx in
+        func reading(_ name: SQL) -> SQL {
+          "WITH \(sql: name) AS MATERIALIZED (SELECT 1 AS \"x\" UNION ALL SELECT 2) SELECT 1 FROM \(sql: name)"
+        }
+        let write: SQL = "INSERT INTO \"t\" (\"x\") VALUES (4)"
+        #expect(
+          throws: SQLiteError.writeOfWhatIsRead(
+            sql: write.text, table: "t", readBy: reading("\"t\"").text)
+        ) {
+          try tx.forEachRow(reading("\"t\"")) { _ in try tx.execute(write) }
+        }
+        try tx.forEachRow(reading("\"other\"")) { _ in try tx.execute(write) }
+      }
+      #expect(try await rowCountOfT(in: db) == 5)
     }
   }
 
