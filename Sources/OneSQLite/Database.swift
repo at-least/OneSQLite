@@ -136,7 +136,7 @@ public final class SQLiteDatabase: Sendable {
         return nil
       }
       guard let refusal = refused ?? nil else { continue }
-      // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows that
+      // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows
       // which this error says nothing of
       if writer.look({ $0.itsLogIsStillThere }) == false { return .log }
       throw refusal
