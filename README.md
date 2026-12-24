@@ -77,6 +77,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   INSERT … SELECT, is run with `value` and a RETURNING of the id, `let id: Int64? = try
   tx.value("INSERT … ON CONFLICT DO NOTHING RETURNING \"id\"")`, which gives nil where no row was inserted), and
   everything a read has.
+- Any number of calls may wait for the writer, or for one of the four readers: none is refused for their count. Each
+  waiting call is kept in memory with what its body captured, and its caller waits for it, so the program's own callers
+  bound them. The caller of one that is cancelled goes on at once, and what its body captured is let go then. A program that
+  starts writes faster than the writer ends them, such as one that makes a task for each message it receives, awaits each
+  write before it starts the next, or keeps a fixed number under way: otherwise its memory grows with what waits. Many small
+  writes that belong together are one `write`, which also syncs once.
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows

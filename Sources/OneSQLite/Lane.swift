@@ -22,7 +22,10 @@ final class Handover<Value>: Sendable {
 
 final class Lane: Sendable {
   private struct State {
-    var jobs: [@Sendable (Connection) -> Void] = []
+    /// The calls that wait for a thread. No number bounds them and none is refused for their count: each has a caller that
+    /// waits for it, so there are as many as the program has calls under way. One whose caller was cancelled, or whose limit
+    /// passed, stays until its turn as an empty `Job`: its body went as its caller was told.
+    var jobs = FirstInFirstOut<@Sendable (Connection) -> Void>()
     var takesCalls = true
     var isClosed = false
     var openConnections: Int
@@ -124,7 +127,7 @@ final class Lane: Sendable {
     while true {
       ready.wait()
       let next: Next = queue.withLock {
-        if !$0.jobs.isEmpty { return .job($0.jobs.removeFirst()) }
+        if let job = $0.jobs.takeFirst() { return .job(job) }
         return $0.isClosed ? .closed : .nothing
       }
       switch next {
