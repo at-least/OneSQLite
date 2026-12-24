@@ -1392,12 +1392,15 @@ each have rows" below.
    ```sql
    SELECT "id" FROM "t" WHERE instr(CAST("x" AS BLOB), zeroblob(500));
    ```
+
+   **Where two programs with different `-shm` files wrote, or one wrote to the file while the log that was read was not
+   beside it, do not take the points below.** Both can have given one key to a row of their own, and one of the two would be
+   lost. Take the steps 2 to 5 of "Join two databases that each have rows" below in their place, with the backup as A, the
+   database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made, or
+   before the log was taken away, where there is one. Then go on to step 3.
+
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
-     as `"read"`. Write each row whose key the copy lacks. But where two programs with different `-shm` files wrote, or one
-     wrote to the file while the log that was read was not beside it, both can have given one key to a row of their own: take
-     the steps 2 to 5 of "Join two databases that each have rows" below then, in place of this step, with the backup as A,
-     the database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made,
-     or before the log was taken away, where there is one. Then go on to step 3.
+     as `"read"`. Then write each row whose key the copy lacks.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
      Give the owner each beside the backup's, to say which holds. Until then the backup's stays. Write the values that they
      choose, and delete a row of which they say that it was deleted. A change that a column's COLLATE does not see, as of
@@ -1426,8 +1429,10 @@ each have rows" below.
 ## Join two databases that each have rows
 
 This is for rows of two databases that the owner of the data wants in one, such as those of two programs that had different
-files. The one whose rows keep their keys is called A here, as the owner says which it is, and the other B. Do it in a new
-folder, never at `F`, with `sqlite3`. While you keep both files and their logs, you can begin again after a mistake.
+files. The one whose rows keep their keys is called A here, as the owner says which it is, or that of the more rows where the
+owner does not mind, and the other B. Where a step of another section sent you to step 2 here, it says which two files are A
+and B, and the steps below mean those by the A and the B of step 1. Do it in a new folder, never at `F`, with `sqlite3`.
+While you keep both files and their logs, you can begin again after a mistake.
 
 1. **Write each of the two into one file.** Copy each file with its own log to a new folder, the log under the name of that
    copy and `-wal` after it. Where no program was shown to have the two open together, and no step of "See whose a log is"
@@ -1444,7 +1449,8 @@ folder, never at `F`, with `sqlite3`. While you keep both files and their logs, 
      row, it was deleted there, and the owner says whether it stays deleted.
      - Which rows these are, a backup from before they parted shows: those whose key is in it. Where the two are one file
        with two logs, that is the file alone, without a log, unless it has rows that a program wrote since. Without such a
-       backup the owner says it of each.
+       backup the owner says it of each key that both have. Show them the rows that are the same in both to the letter as one
+       list, and each of the others beside that of the other side.
      - A row whose key is not in that backup, and that one side alone has, is that side's own, as one that stood in a log
        which the other side never had. Nobody deleted it: step 4 writes it, and the owner is not asked. Where there is no
        such backup, and one side lost a log, tell the owner so with each row that this side lacks.
