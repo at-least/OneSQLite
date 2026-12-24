@@ -217,11 +217,10 @@ import Testing
     }
   }
 
-  /// A program calls it after each open. The open leaves no log of a file just made or just put in WAL, so nothing is there
-  /// to empty: the call has SQLite make the log, finds it empty and throws nothing, and so again with the log there. That a
-  /// log with bytes is emptied, the tests above hold.
+  /// A program calls it after each open. The open leaves a log of no bytes beside a file just made or just put in WAL, so
+  /// nothing is there to empty: the call throws nothing. That a log with bytes is emptied, the tests above hold.
   @Test(arguments: [SQLiteFile.mustBeNew, .mustExist])
-  func aFileJustOpenedHasNoLogAndTheCallMakesAnEmptyOne(_ file: SQLiteFile) async throws {
+  func aFileJustOpenedHasAnEmptyLogAndTheCallLeavesItSo(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "opened.db").path
       if file == .mustExist {
@@ -233,50 +232,9 @@ import Testing
       }
       let db = try SQLiteDatabase(path: path, file: file)
       func log() -> Data? { FileManager.default.contents(atPath: path + "-wal") }
-      #expect(log() == nil, "the open left a log: it may have bytes to empty")
-      for call in 1...2 {
-        try await db.emptyWriteAheadLog()
-        #expect(log() == Data(), "after call \(call) of emptyWriteAheadLog()")
-      }
-      await db.close()
-    }
-  }
-
-  /// SQLite's own checkpoint copies nothing in these two and answers SQLITE_OK, as the log of a file just made is not
-  /// open yet.
-  @Test func aFileJustMadeThatAnotherConnectionHoldsLockedWholeIsToldSo() async throws {
-    try await withScratch { folder in
-      let path = folder.appending(path: "locked.db").path
-      let db = try SQLiteDatabase(
-        path: path, file: .mustBeNew, readers: 0, busyTimeout: .milliseconds(50))
-      let other = try unsafe otherConnection(
-        path, flags: SQLITE_OPEN_READWRITE,
-        running: "PRAGMA locking_mode = EXCLUSIVE; CREATE TABLE \"held\" (\"x\")")
-      await #expect(
-        throws: busy(
-          "another connection held the whole file locked for the whole wait of 0.05 seconds",
-          after: .milliseconds(50))
-      ) { try await db.emptyWriteAheadLog() }
-      unsafe sqlite3_close_v2(other)
+      #expect(log() == Data(), "the open left no log, or one with bytes to empty")
       try await db.emptyWriteAheadLog()
-      await db.close()
-    }
-  }
-
-  @Test func aFileAnotherProgramTookOutOfWALIsToldSoAndNeverThatItsLogIsEmpty() async throws {
-    try await withScratch { folder in
-      let path = folder.appending(path: "taken.db").path
-      let db = try SQLiteDatabase(
-        path: path, file: .mustBeNew, readers: 0, busyTimeout: .milliseconds(50))
-      unsafe sqlite3_close_v2(
-        try otherConnection(
-          path, flags: SQLITE_OPEN_READWRITE, running: "PRAGMA journal_mode = DELETE"))
-      let refused = await #expect(throws: SQLiteError.self) { try await db.emptyWriteAheadLog() }
-      let words = refused?.description ?? ""
-      #expect(
-        words
-          == "SQLite failed (1): another program took the file out of WAL mode, so there is no log to empty, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; end that program, then close this database and open it again",
-        "emptyWriteAheadLog() of a file that is no longer in WAL mode says: \(words)")
+      #expect(log() == Data(), "after emptyWriteAheadLog()")
       await db.close()
     }
   }

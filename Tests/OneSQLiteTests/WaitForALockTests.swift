@@ -92,11 +92,39 @@ import Testing
     }
   }
 
-  /// A database that no statement of the readers' has read yet: another connection can lock its file whole.
-  private func lockedWhole(_ path: String) throws -> OpaquePointer {
-    try unsafe otherConnection(
-      path, flags: SQLITE_OPEN_READWRITE,
-      running: "PRAGMA locking_mode = EXCLUSIVE; CREATE TABLE \"held\" (\"x\")")
+  /// Another connection that is in the middle of its recovery of the log, as one is that opens the database after a program
+  /// was killed: the one thing that a read waits for once the database is open. It holds the locks that SQLite takes for it,
+  /// and has written the first of the two copies of the index's header (https://sqlite.org/walformat.html, 2.1).
+  @safe private struct Recovery {
+    private let connection: OpaquePointer
+    private let file: UnsafeMutablePointer<sqlite3_file>
+    private let methods: UnsafePointer<sqlite3_io_methods>
+    /// Those of the writer, the checkpoint and the recovery stand first.
+    private static let lockCount: Int32 = 3
+
+    init(ofTheLogOf path: String) throws {
+      unsafe connection = try unsafe otherConnection(
+        path, flags: SQLITE_OPEN_READWRITE, running: "SELECT count(*) FROM \"sqlite_schema\"")
+      var open: UnsafeMutablePointer<sqlite3_file>?
+      unsafe sqlite3_file_control(connection, "main", SQLITE_FCNTL_FILE_POINTER, &open)
+      unsafe file = try #require(unsafe open)
+      unsafe methods = try #require(unsafe file.pointee.pMethods)
+      try #require(
+        unsafe methods.pointee.xShmLock(
+          file, 0, Self.lockCount, SQLITE_SHM_LOCK | SQLITE_SHM_EXCLUSIVE) == SQLITE_OK)
+      var index: UnsafeMutableRawPointer?
+      try #require(unsafe methods.pointee.xShmMap(file, 0, 32768, 0, &index) == SQLITE_OK)
+      let counterOfChanges = unsafe try #require(unsafe index) + 8
+      unsafe counterOfChanges.storeBytes(
+        of: counterOfChanges.load(as: UInt32.self) &+ 1, as: UInt32.self)
+    }
+
+    /// As by the end of its program: the next connection to need the index recovers it.
+    func end() {
+      _ = unsafe methods.pointee.xShmLock(
+        file, 0, Self.lockCount, SQLITE_SHM_UNLOCK | SQLITE_SHM_EXCLUSIVE)
+      unsafe sqlite3_close_v2(connection)
+    }
   }
 
   @Test func aReadWhoseLimitPassesWhileItWaitsForTheLockIsToldThenAndItsBodyNeverRuns()
@@ -104,7 +132,7 @@ import Testing
   {
     try await withScratch { folder in
       let (db, path) = try database(folder)
-      let holder = try unsafe lockedWhole(path)
+      let recovery = try Recovery(ofTheLogOf: path)
       let ran = Counter()
       // `waiting` throws where the read does not reach the lock within it, and the wait for its end lasts longer
       let limit = Duration.seconds(12)
@@ -115,7 +143,7 @@ import Testing
         try await waitOffPool(
           for: ended, awaiting: "the end of a read past its limit whose lock is still held")
       }
-      unsafe sqlite3_close_v2(holder)
+      recovery.end()
       await #expect(throws: SQLiteError.timedOut(sql: nil, limit: limit)) {
         try await limited.value
       }
@@ -123,7 +151,7 @@ import Testing
       let tables: [String] = try await db.read { tx in
         try tx.values("SELECT \"name\" FROM \"sqlite_schema\"")
       }
-      #expect(tables == ["held"])
+      #expect(tables == [])
       #expect(ran.now == 0, "the read's body ran \(ran.now) times, want 0")
       await db.close()
     }
@@ -132,7 +160,7 @@ import Testing
   @Test func aReadCancelledWhileItWaitsForTheLockIsToldAtOnceAndItsBodyNeverRuns() async throws {
     try await withScratch { folder in
       let (db, path) = try database(folder)
-      let holder = try unsafe lockedWhole(path)
+      let recovery = try Recovery(ofTheLogOf: path)
       let ran = Counter()
       let (cancelled, ended) = try await waiting(in: folder) {
         try await db.read { _ in ran.add() }
@@ -142,12 +170,12 @@ import Testing
         try await waitOffPool(
           for: ended, awaiting: "the end of a cancelled read whose lock is still held")
       }
-      unsafe sqlite3_close_v2(holder)
+      recovery.end()
       await #expect(throws: CancellationError.self) { try await cancelled.value }
       let tables: [String] = try await db.read { tx in
         try tx.values("SELECT \"name\" FROM \"sqlite_schema\"")
       }
-      #expect(tables == ["held"])
+      #expect(tables == [])
       #expect(ran.now == 0, "the read's body ran \(ran.now) times, want 0")
       await db.close()
     }

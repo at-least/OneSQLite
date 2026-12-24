@@ -294,8 +294,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Two causes are not in the file, and the failure's step is `openCheck` for both. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
-  /// path elsewhere: the words say which it was, and what is done then README says under "A file that was replaced during the
-  /// open". For both, the close of the refused open copies no log into a file and deletes none.
+  /// path elsewhere, or deleted the log or put another in its place: the words say which it was, and what is done then README
+  /// says under "A file that was replaced during the open". For both, the close of the refused open copies no log into a file
+  /// and deletes none. Where the log alone was lost, the open has copied the writes of the one from before into the file, as
+  /// they may be in no other place any more, and the words say so, also where a read of another connection held some back.
+  /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
+  /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
@@ -526,9 +530,6 @@ extension SQLiteFailure {
       "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
     case SQLITE_NOTADB:
       "something wrote over the file since it was opened: restore it from a copy"
-    // the package's own finding: SQLite's checkpoint gives no such code
-    case SQLITE_ERROR where step == .emptyWriteAheadLog:
-      "end that program, then close this database and open it again"
     // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
     case SQLITE_PROTOCOL:
       "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"

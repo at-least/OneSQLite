@@ -124,6 +124,10 @@ enum VFSByFileName {
   /// Its file takes no write, as on a full disk: in WAL SQLite writes there as it copies the log into it.
   static let refusesTheCopyOfItsLog = "refuses-the-copy-of-its-log.db"
 
+  /// Both: acted on before its second open, and its file takes no write.
+  static let actedOnBeforeItsSecondOpenAndRefusesTheCopyOfItsLog =
+    "acted-on-before-its-second-open-and-" + refusesTheCopyOfItsLog
+
   /// The sizes of the file and of its log after each call that changed one of the two or its journal, for one test alone.
   static let watchedStart = "watched-start.db"
   private static let moments = Mutex<[Moment]>([])
@@ -200,7 +204,8 @@ enum VFSByFileName {
       }
       let isActedOnAfterItToo = path.hasSuffix(VFSByFileName.actedOnAroundItsSecondOpen)
       var actAfterTheOpen: Act?
-      if isActedOnAfterItToo || path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpen),
+      if isActedOnAfterItToo || path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpen)
+        || path.hasSuffix(VFSByFileName.actedOnBeforeItsSecondOpenAndRefusesTheCopyOfItsLog),
         VFSByFileName.isSecondOpen(of: path), let act = VFSByFileName.takeAct(for: path)
       {
         if isActedOnAfterItToo { actAfterTheOpen = act }

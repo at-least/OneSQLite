@@ -823,9 +823,23 @@ final class ReadLimit: Sendable {
       isStillThere: hasMoved == 0)
   }
 
-  /// For the writer of an open whose connections do not all have the file at `path`. The words say what was met, by one more
-  /// look at the path, and what is safe whatever that was; the steps are README's alone.
-  func refusalAsItsFileWasReplaced(_ path: String) -> SQLiteError {
+  /// SQLite opens the log (`-wal`) by its path, and does so at a connection's first read: one that had read nothing when the
+  /// files were lost would open another log then, or none, and could give no row. So the open has each connection read once.
+  func openLog() throws(SQLiteError) {
+    _ = try pragma("PRAGMA schema_version", during: .open)
+    let path: UnsafePointer<CChar> = unsafe sqlite3_filename_wal(
+      sqlite3_db_filename(handle, "main"))
+    itsLog = FileIdentity(
+      at: unsafe Array(UnsafeBufferPointer(start: path, count: strlen(path))) + [0])
+  }
+
+  /// The log at its path right after this connection opened it: SQLite does not tell which file it has open as its log. Nil
+  /// where none was there any more. Another put there between the two is taken for its own.
+  private(set) var itsLog: FileIdentity?
+
+  /// For the writer of an open whose connections do not all have the file at `path`, or one log. The words say what was met,
+  /// by one more look at the path, and what is safe whatever that was; the steps are README's alone.
+  func refusalAsItsFileWasReplaced(_ path: String, haveOneLog: Bool) -> SQLiteError {
     let resolved = FileLayer.resolved(path)
     var found = stat()
     let isAFileThere = unsafe stat(path, &found) == 0
@@ -836,6 +850,8 @@ final class ReadLimit: Sendable {
         "the file was moved or deleted, and none is at the path"
       } else if resolved != its.path {
         "a link in the path was pointed to another file"
+      } else if its.isStillThere, !haveOneLog {
+        "the log beside the file was deleted, or another was put in its place, \(whatBecameOfItsLog())"
       } else if its.isStillThere {
         "another file or none was at the path for a time, and the one from before is there again"
       } else {
@@ -846,6 +862,25 @@ final class ReadLimit: Sendable {
       saying:
         "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open",
       busyTimeout: busyTimeout)
+  }
+
+  /// Copies the log that this connection has open into the file, and says what came of it. For a log that is gone from its
+  /// path while the file is there still: this connection may be the last to have it, and its writes would go with the close.
+  private func whatBecameOfItsLog() -> String {
+    var (pages, copied) = (Int32(0), Int32(0))
+    let code = unsafe sqlite3_wal_checkpoint_v2(
+      handle, "main", SQLITE_CHECKPOINT_PASSIVE, &pages, &copied)
+    guard code == SQLITE_OK else {
+      return
+        "and SQLite could not copy the writes of the log from before into the file: \(unsafe String(cString: sqlite3_errmsg(handle))) (\(code)); they are lost where no other program has that log open"
+    }
+    // SQLite answers SQLITE_OK also where a read that began before the last writes holds them back
+    guard copied == pages else {
+      return
+        "and of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
+    }
+    return
+      "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
   }
 
   /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.
@@ -1067,20 +1102,23 @@ final class ReadLimit: Sendable {
               "the file stays in journal mode \(mode) after asking for WAL: give a writable file on a local disk",
             busyTimeout: busyTimeout)
         }
+        try openLog()
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
-      let log = ownLog
+      let refusal = refusalToOpen(path, for: error)
       close()
-      // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
-      switch error {
-      case .failed(let cause), .busy(let cause):
-        throw .cannotOpen(path: path, log: log, cause)
-      default: break
-      }
-      throw error
+      throw refusal
     }
     setCopiesLogOnClose(true)
+  }
+
+  /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's.
+  func refusalToOpen(_ path: String, for error: SQLiteError) -> SQLiteError {
+    switch error {
+    case .failed(let cause), .busy(let cause): .cannotOpen(path: path, log: ownLog, cause)
+    default: error
+    }
   }
 
   func close() {
@@ -1388,16 +1426,6 @@ final class ReadLimit: Sendable {
         busyTimeout: busyWait.timeout)
     }
     let wait = "for the whole wait of \(busyWait.timeout)"
-    do throws(SQLiteError) {
-      // SQLite opens the log of a file just made, or just put in WAL, at its first transaction: where that one fails
-      // inside the checkpoint below, SQLite copies nothing and answers SQLITE_OK
-      _ = try answerOfOwn("PRAGMA schema_version")
-    } catch .busy(let cause) {
-      throw .busy(
-        notEmptied(cause.extendedCode, "another connection held the whole file locked \(wait)"))
-    } catch {
-      throw Self.naming(.emptyWriteAheadLog, in: error)
-    }
     var frames: Int32 = 0
     let code = unsafe sqlite3_wal_checkpoint_v2(
       handle, "main", SQLITE_CHECKPOINT_TRUNCATE, &frames, nil)
@@ -1412,12 +1440,11 @@ final class ReadLimit: Sendable {
     guard code == SQLITE_OK else {
       throw Self.naming(.emptyWriteAheadLog, in: failure(code, for: ""))
     }
+    // -1 where this connection has no log open, in which case SQLite copies nothing and answers SQLITE_OK
     guard frames == 0 else {
-      throw .failed(
-        notEmptied(
-          SQLITE_ERROR,
-          "another program took the file out of WAL mode, so there is no log to empty"
-        ))
+      fatalError(
+        "a fault of OneSQLite: db.emptyWriteAheadLog() found \(frames) as the frames left in the log, wanted 0: every open reads by its log, after which no program can take the file out of WAL mode; look at Connection.openLog()"
+      )
     }
     let synced = syncLog()
     guard synced == SQLITE_OK else {

@@ -66,8 +66,27 @@ public final class SQLiteDatabase: Sendable {
       // each opened the file by the path, one after the other. Asked of all once the last has: a file put there meanwhile, and
       // one that was there for a time only, is then another than some connection's
       let files = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsFile } }
-      if !files.allSatisfy({ $0.isStillThere && $0.path == files[0].path }) {
-        guard let refusal = writerConnection.look({ $0.refusalAsItsFileWasReplaced(path) }) else {
+      let haveOneFile = files.allSatisfy { $0.isStillThere && $0.path == files[0].path }
+      // no reader reads before that: beside another file SQLite could write a journal into it, or its log
+      if haveOneFile {
+        for connection in readerConnections {
+          let refused = connection.look { reader -> SQLiteError? in
+            do throws(SQLiteError) { try reader.openLog() } catch {
+              return reader.refusalToOpen(path, for: error)
+            }
+            return nil
+          }
+          if let refusal = refused ?? nil { throw refusal }
+        }
+      }
+      let logs = ([writerConnection] + readerConnections).compactMap { $0.look { $0.itsLog } }
+      let haveOneLog = !haveOneFile || logs.allSatisfy { $0 == logs[0] }
+      if !haveOneFile || !haveOneLog {
+        guard
+          let refusal = writerConnection.look({
+            $0.refusalAsItsFileWasReplaced(path, haveOneLog: haveOneLog)
+          })
+        else {
           fatalError(
             "a fault of OneSQLite: the open found its writer's connection taken before its lane began; look at who else calls take() on the Handover in SQLiteDatabase.init"
           )
@@ -84,7 +103,8 @@ public final class SQLiteDatabase: Sendable {
     } catch {
       for lane in lanes { lane.abandon() }
       // the writer's close would copy its log into the file and delete the log by its path, and what is there by now can be the
-      // log of another file, with the only copy of its last writes. The readers have read nothing, and so have no log open.
+      // log of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
+      // does either.
       // What it costs: where the writer's own log was deleted and the writer has the last hold on it, the rows of that log go
       // with it. Its close would have written them into the file, and deleted whoever's log is at the path
       _ = writerConnection.look { $0.setCopiesLogOnClose(false) }

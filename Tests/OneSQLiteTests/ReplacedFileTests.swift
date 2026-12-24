@@ -228,6 +228,103 @@ import Testing
     }
   }
 
+  /// The writer has its log open by then, and each reader opens what is there: a reader would give rows by another log, or
+  /// fail at each read. The writer may be the last to have the log from before, whose row is in no other place.
+  @Test(arguments: [false, true])
+  func anOpenWhoseLogIsLostBeforeItsReadersOpenItIsRefused(_ isReplaced: Bool) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let other = try await killed("other.db", holding: 2, in: folder)
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
+      let log = try Data(contentsOf: URL(filePath: other + "-wal"))
+      VFSByFileName.once(in: folder) {
+        let isLost =
+          unsafe isReplaced
+          ? rename(other + "-wal", path + "-wal") == 0 : unlink(path + "-wal") == 0
+        return isLost ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(
+        refusal(of: path)
+          == words(
+            Self.logIsLost
+              + "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+          ))
+      if isReplaced {
+        #expect(
+          try Data(contentsOf: URL(filePath: path + "-wal")) == log,
+          "the other's log is left as it was")
+        try FileManager.default.removeItem(atPath: path + "-wal")
+      }
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+  private static let logIsLost =
+    "the log beside the file was deleted, or another was put in its place, "
+
+  /// SQLite answers SQLITE_OK to that copy. The words would send a person to end the program that has the row alone.
+  @Test func anOpenWhoseLogWasDeletedSaysThatAReadElsewhereHeldItsLastWritesBack() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let first = try await killed("first.db", holding: 1, in: folder)
+      let db = try SQLiteDatabase(
+        path: first, file: .mustExist, readers: 1, busyTimeout: .seconds(5))
+      let latch = Latch()
+      let read = Task {
+        try await db.read { tx in
+          let _: Int64 = try tx.oneValue("SELECT count(*) FROM \"t\"")
+          try latch.hold()
+        }
+      }
+      defer { latch.release() }
+      try await latch.waitEntered()
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      // its opens are not among those that the name counts
+      let path = folder.appending(path: VFSByFileName.actedOnBeforeItsSecondOpen).path
+      for end in ["", "-wal", "-shm"] {
+        try FileManager.default.moveItem(atPath: first + end, toPath: path + end)
+      }
+      VFSByFileName.once(in: folder) {
+        unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let refused = refusal(of: path)
+      let found = try #require(
+        refused?.firstMatch(of: #/of the ([0-9]+) pages .* could copy ([0-9]+) into/#),
+        "the words name no pages held back: \(refused ?? "the open was not refused")")
+      let (pages, copied) = (try #require(Int(found.1)), try #require(Int(found.2)))
+      #expect(copied < pages)
+      #expect(
+        refused
+          == words(
+            Self.logIsLost
+              + "and of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
+          ))
+      latch.release()
+      try await read.value
+      #expect(try await rowCountOfT(in: db) == 2)
+      await db.close()
+    }
+  }
+
+  @Test func anOpenThatCannotSaveTheLogThatWasDeletedMeanwhileSaysThatItsWritesAreLost()
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpenAndRefusesTheCopyOfItsLog, holding: 1, in: folder)
+      VFSByFileName.once(in: folder) {
+        unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(
+        refusal(of: path)
+          == words(
+            Self.logIsLost
+              + "and SQLite could not copy the writes of the log from before into the file: database or disk is full (13); they are lost where no other program has that log open"
+          ))
+    }
+  }
+
   /// A reader finds no file where the file is away at its open, and not at the look at the files: the refusal has other words.
   @Test func anOpenThatIsRefusedForAReaderLeavesTheLogAsItWas() async throws {
     try await withScratch { folder in

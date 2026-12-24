@@ -63,8 +63,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
   left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
   says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile, moves or deletes the one
-  that is there, or points a link in the path elsewhere: the writer and the readers open the file one after the other, and
-  would have two. The words say which of these it was, the end of the refused open leaves the log at the path as it is, and
+  that is there, points a link in the path elsewhere, or deletes or replaces the log: the writer and the readers open both files
+  one after the other, and would have two. The words say which of these it was, the end of the refused open leaves the log at the path as it is, and
   "A file that was replaced during the open" below has the steps. So a program that puts a database in another's place has
   every program close that one first.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
@@ -480,8 +480,8 @@ section, take it as it stands there, with what is said here for it.
 
 ## A file that was replaced during the open
 
-An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path was not the
-same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first
+An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, or its log,
+was not the same for all of its connections. `L`, `F` and the three rules are those of "A log without its database" above. Find first
 what put, moved or deleted the file, or changed the link, and see that it does not do so again. Then look with `ls -l 'F'`
 what is there now:
 
