@@ -115,6 +115,9 @@ public final class SQLiteDatabase: Sendable {
   /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before `body` starts, also while the write
   /// waits for another program's lock: `CancellationError` at once, and `body` never runs. Once started, it runs to its end.
   ///
+  /// A cancelled write whose caller has gone on may hold the writer still: until its wait for another program's lock is over,
+  /// by the lock or by the end of the `busyTimeout`, the writes called after it wait behind it.
+  ///
   /// `body` runs on the writer's thread, outside the caller's task: a `@TaskLocal` has its default value there and
   /// `Task.isCancelled` is false. Read either before the call, into a constant `body` captures.
   @discardableResult
