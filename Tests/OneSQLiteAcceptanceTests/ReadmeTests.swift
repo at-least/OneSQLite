@@ -13,9 +13,13 @@ import Testing
     let code: String
   }
 
+  private func lines() throws -> [Substring] {
+    try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+      .split(separator: "\n", omittingEmptySubsequences: false)
+  }
+
   private func blocks() throws -> [Block] {
-    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    let lines = readme.split(separator: "\n", omittingEmptySubsequences: false)
+    let lines = try lines()
     var blocks: [Block] = []
     var next = 0
     while let start = lines[next...].firstIndex(where: { $0.drop { $0 == " " }.hasPrefix("```") }) {
@@ -40,6 +44,16 @@ import Testing
       #expect(
         ["swift", "sql", "sh"].contains(block.language),
         "README's block at line \(block.line) says \"\(block.language)\" as its language, wanted swift, sql or sh after its ```: one of Swift is compiled by this suite, and the others are not"
+      )
+    }
+  }
+
+  /// Markdown has two ways to write a block, and `blocks()` finds the one.
+  @Test func noBlockOfREADMEBeginsWithTildes() throws {
+    for (index, line) in try lines().enumerated() {
+      #expect(
+        !line.drop { $0 == " " }.hasPrefix("~~~"),
+        "README's line \(index + 1) begins with ~~~, as a block that no test looks at does: write ``` in its place, and in the line that ends the block"
       )
     }
   }

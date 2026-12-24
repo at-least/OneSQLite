@@ -10,6 +10,10 @@ import Testing
   private static let words = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
   ]
+  private static let ordinals = [
+    "zeroth", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+    "tenth",
+  ]
 
   /// Its lines joined, as a sentence goes on over several.
   private func readme() throws -> String {
@@ -38,29 +42,33 @@ import Testing
     let readme = try readme()
     let readers = SQLiteDatabase.readersOfEachOpen
     let seconds = try secondsOfSQLitesOwnTries()
-    let sentences = [
-      (
-        "one file, one writer connection and \(Self.words[readers]) readers",
-        "SQLiteDatabase.readersOfEachOpen"
-      ),
-      (
-        "\(Self.words[readers].capitalized) reads run side by side",
-        "SQLiteDatabase.readersOfEachOpen"
-      ),
-      (
-        "gives no thread for one of the \(Self.words[1 + readers]) throws",
-        "SQLiteDatabase.readersOfEachOpen and the writer"
-      ),
-      ("up to \(Connection.keptLimit) on each connection", "Connection.keptLimit"),
-      (
-        "the permissions SQLite gives it, 0\(String(Connection.permissionsOfANewFile, radix: 8)) less the process's umask",
-        "Connection.permissionsOfANewFile"
-      ),
-      (
-        "SQLite tries for some \(Self.words[Int(seconds.rounded())]) seconds",
-        "walTryBeginRead of sqlite3.c, whose pauses are \(seconds) s together"
-      ),
-    ]
+    let number = Self.words[readers]
+    let ofTheReaders = [
+      "one file, one writer connection and \(number) readers",
+      "wait for the writer, or for one of the \(number) readers: none is refused",
+      "\(number.capitalized) reads run side by side (`db.readerCount`), and a \(Self.ordinals[1 + readers]) waits for one of them.",
+      "It waits where all \(number) readers have a read under way.",
+      "Past it a read still waiting for one of the \(number) readers, or for another program's lock",
+      "ask each of the \(number) readers too,",
+      "as all \(number) were asked then.",
+      "does not prove that all \(number) were asked:",
+    ].map { ($0, "SQLiteDatabase.readersOfEachOpen") }
+    let sentences =
+      ofTheReaders + [
+        (
+          "gives no thread for one of the \(Self.words[1 + readers]) throws",
+          "SQLiteDatabase.readersOfEachOpen and the writer"
+        ),
+        ("up to \(Connection.keptLimit) on each connection", "Connection.keptLimit"),
+        (
+          "the permissions SQLite gives it, 0\(String(Connection.permissionsOfANewFile, radix: 8)) less the process's umask",
+          "Connection.permissionsOfANewFile"
+        ),
+        (
+          "SQLite tries for some \(Self.words[Int(seconds.rounded())]) seconds",
+          "walTryBeginRead of sqlite3.c, whose pauses are \(seconds) s together"
+        ),
+      ]
     let sqlite = try String(
       contentsOf: packageRoot.appending(path: "Sources/CSQLite/sqlite3.c"), encoding: .utf8)
     #expect(
@@ -76,8 +84,9 @@ import Testing
         "README does not say \"\(sentence)\", whose number is that of \(constant): correct README's number, or the sentence here where README has other words for it"
       )
     }
+    // and in a sentence that is not among those above
     for said in readme.matches(of: /(\w+) readers/).map({ String($0.1) })
-    where Self.words.contains(said) {
+    where Self.words.contains(said) || Int(said) != nil {
       #expect(
         said == Self.words[readers],
         "README says \"\(said) readers\", and SQLiteDatabase.readersOfEachOpen is \(readers)")
