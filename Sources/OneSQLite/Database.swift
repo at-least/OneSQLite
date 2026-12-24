@@ -125,16 +125,16 @@ public final class SQLiteDatabase: Sendable {
     _ path: String, for refused: Refused, closing writer: Connection, and readers: [Connection]
   ) -> SQLiteError {
     // on every way out: the writer may be the last to have a log that is gone from its path, and its close copies none
-    let ofItsLog = writer.saveItsLogIfLost()
+    let lostLog = writer.saveItsLogIfLost()
     // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
     // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
     // does either
     writer.setCopiesLogOnClose(false)
     let refusal =
       switch refused {
-      case .by(let error): writer.refusal(path, by: error, ofItsLog: ofItsLog)
+      case .by(let error): writer.refusal(path, by: error, lostLog: lostLog)
       case .asItWasReplaced(let lost):
-        writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, ofItsLog: ofItsLog)
+        writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, lostLog: lostLog)
       }
     for reader in readers { reader.close() }
     writer.close()

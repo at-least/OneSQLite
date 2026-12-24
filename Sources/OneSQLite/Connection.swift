@@ -703,13 +703,13 @@ struct ReadLimit: Sendable {
 
   private static func refusedToOpen(
     _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: String,
-    busyTimeout: Duration
+    busyTimeout: Duration, lostLog: SQLiteLostLog? = nil
   ) -> SQLiteError {
     .cannotOpen(
       path: path, log: log,
       SQLiteFailure(
         code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
-        busyTimeout: busyTimeout))
+        busyTimeout: busyTimeout, lostLog: lostLog))
   }
 
   private static let whatLimitsThreads: String = {
@@ -879,9 +879,9 @@ struct ReadLimit: Sendable {
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
   /// `lost`. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
-  /// README's alone. `ofItsLog` is what `saveItsLogIfLost()` said.
+  /// README's alone. `lostLog` is what `saveItsLogIfLost()` said.
   func refusalAsItsFileWasReplaced(
-    _ path: String, orWhatIsBeside lost: LostBeside?, ofItsLog: String?
+    _ path: String, orWhatIsBeside lost: LostBeside?, lostLog: SQLiteLostLog?
   ) -> SQLiteError {
     let resolved = FileLayer.resolved(path)
     var found = stat()
@@ -896,7 +896,7 @@ struct ReadLimit: Sendable {
       } else if !its.isStillThere {
         "another file was put at the path"
       } else if lost == .log {
-        ofItsLog != nil
+        lostLog != nil
           ? nil
           : "another log or none was beside the file for a time, and the one from before is there again"
       } else if lost == .sharedMemory {
@@ -906,45 +906,41 @@ struct ReadLimit: Sendable {
       }
     return Self.refusedToOpen(
       path, log: resolved.map { Self.said(Self.log(beside: $0)) },
-      saying: Self.words(ofWhatWasMet: [met, ofItsLog].compactMap(\.self).joined(separator: "; ")),
-      busyTimeout: busyTimeout)
-  }
-
-  private static func words(ofWhatWasMet met: String) -> String {
-    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
+      saying: SQLiteLostLog.words(
+        ofWhatWasMet: [met, lostLog?.met].compactMap(\.self).joined(separator: "; ")),
+      busyTimeout: busyTimeout, lostLog: lostLog)
   }
 
   /// The refusal of an open that `error` ended, for its writer: `error` itself, with what became of a log that was lost.
-  func refusal(_ path: String, by error: SQLiteError, ofItsLog: String?) -> SQLiteError {
-    guard let ofItsLog else { return error }
+  func refusal(_ path: String, by error: SQLiteError, lostLog: SQLiteLostLog?)
+    -> SQLiteError
+  {
+    guard let lostLog else { return error }
     guard case .cannotOpen(let path, let log, let failure) = error else {
       // a reader met no file or an empty one, and the one from before is there
-      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, ofItsLog: ofItsLog)
+      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, lostLog: lostLog)
     }
-    return .cannotOpen(
-      path: path, log: log, failure.adding("; " + Self.words(ofWhatWasMet: ofItsLog)))
+    return .cannotOpen(path: path, log: log, failure.adding(lostLog))
   }
 
   /// Copies the log that this connection has open into the file, where that log is gone from its path and the file is there
   /// still, and says what came of it: this connection may be the last to have it, and its writes would go with a close that
   /// copies none. Nil where nothing was to be saved.
-  func saveItsLogIfLost() -> String? {
+  func saveItsLogIfLost() -> SQLiteLostLog? {
     guard !itsLogIsStillThere, itsFile.isStillThere else { return nil }
-    let met = "the log beside the file was deleted, or another was put in its place, "
     var (pages, copied) = (Int32(0), Int32(0))
     let code = unsafe sqlite3_wal_checkpoint_v2(
       handle, "main", SQLITE_CHECKPOINT_PASSIVE, &pages, &copied)
-    guard code == SQLITE_OK else {
-      return met
-        + "and SQLite could not copy the writes of the log from before into the file: \(unsafe String(cString: sqlite3_errmsg(handle))) (\(code)); they are lost where no other program has that log open"
-    }
-    // SQLite answers SQLITE_OK also where a read that began before the last writes holds them back
-    guard copied == pages else {
-      return met
-        + "and of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
-    }
-    return met
-      + "and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+    let writes: SQLiteLostLog.Writes =
+      if code != SQLITE_OK {
+        .notCopied(code: code, message: unsafe String(cString: sqlite3_errmsg(handle)))
+      } else if copied != pages {
+        // SQLite answers SQLITE_OK also where a read that began before the last writes holds them back
+        .copiedInPart(pages: Int(pages), copied: Int(copied))
+      } else {
+        .copied
+      }
+    return SQLiteLostLog(path: Self.said(pathOfItsLog), writes: writes)
   }
 
   /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.

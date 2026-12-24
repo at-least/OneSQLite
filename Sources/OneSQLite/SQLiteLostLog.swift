@@ -1,0 +1,48 @@
+/// The log (`-wal`) that a database lost while it was being opened, and what became of the writes in it: see
+/// `SQLiteFailure.lostLog`.
+public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
+  public enum Writes: Hashable, Sendable {
+    /// Each is in the database's file now. Where another database had been written over that file before the open, as by a
+    /// backup that `cp` put there, the file is a mix of the two.
+    case copied
+    /// A read under way in another connection held the rest back. The programs that have that log open are the only ones to have it
+    /// still.
+    case copiedInPart(pages: Int, copied: Int)
+    /// SQLite could not copy them, by this code and these words of it. They are lost where no other program has that log
+    /// open.
+    case notCopied(code: Int32, message: String)
+  }
+
+  /// The whole path of the log as SQLite opened it. Another file can be there now, one of another database or an empty one
+  /// that SQLite made as the open went on. Where the path is not UTF-8 it cannot name the file, as a String cannot.
+  public let path: String
+  public let writes: Writes
+
+  /// For a test of the program that acts on one: the refused open makes those that are true.
+  public init(path: String, writes: Writes) {
+    self.path = path
+    self.writes = writes
+  }
+
+  var met: String {
+    let became =
+      switch writes {
+      case .copied:
+        "this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+      case .copiedInPart(let pages, let copied):
+        "of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
+      case .notCopied(let code, let message):
+        "SQLite could not copy the writes of the log from before into the file: \(message) (\(code)); they are lost where no other program has that log open"
+      }
+    return "the log beside the file was deleted, or another was put in its place, and \(became)"
+  }
+
+  /// What was met, what is safe, and where the steps are: the whole of what a person has to be told of it. The refused open's
+  /// own message has these words too.
+  public var description: String { Self.words(ofWhatWasMet: met) }
+
+  /// Of every open that found not the same files for all its connections.
+  static func words(ofWhatWasMet met: String) -> String {
+    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
+  }
+}

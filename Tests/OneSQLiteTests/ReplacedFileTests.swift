@@ -64,15 +64,25 @@ import Testing
   /// The package's words for the open it refused: nil where it opened. With one reader an act around the second open is the
   /// last before the look at the files.
   private func refusal(of path: String, readers: Int = 4) -> String? {
+    refusalAndLostLog(of: path, readers: readers).words
+  }
+
+  private func refusalAndLostLog(of path: String, readers: Int = 4)
+    -> (words: String?, lostLog: SQLiteLostLog?)
+  {
     do throws(SQLiteError) {
       _ = try SQLiteDatabase(
         path: path, file: .mustExist, readers: readers,
         busyTimeout: SQLiteDatabase.busyTimeoutLeftOut)
-      return nil
+      return (nil, nil)
     } catch {
-      guard case .cannotOpen(path, _, let failure) = error else { return "\(error)" }
-      return failure.message
+      guard case .cannotOpen(path, _, let failure) = error else { return ("\(error)", nil) }
+      return (failure.message, failure.lostLog)
     }
+  }
+
+  private func lost(_ path: String, _ writes: SQLiteLostLog.Writes) throws -> SQLiteLostLog {
+    SQLiteLostLog(path: try realPath(URL(filePath: path)) + "-wal", writes: writes)
   }
 
   /// What was met, what is safe whatever that was, and where README has the steps: no step stands in the error.
@@ -221,7 +231,9 @@ import Testing
         let isMoved = unsafe acts.now == 1 ? rename(path, away) == 0 : rename(away, path) == 0
         return isMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      #expect(refusal(of: path, readers: 1) == words(Self.isBack))
+      let refused = refusalAndLostLog(of: path, readers: 1)
+      #expect(refused.words == words(Self.isBack))
+      #expect(refused.lostLog == nil)
       #expect(acts.now == 2)
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
       #expect(try await rows(at: path) == [1])
@@ -271,11 +283,10 @@ import Testing
           ? rename(other + "-wal", path + "-wal") == 0 : unlink(path + "-wal") == 0
         return isLost ? SQLITE_OK : SQLITE_IOERR
       }
-      #expect(
-        refusal(of: path)
-          == words(
-            Self.logIsLost + Self.itsLogIsInTheFile
-          ))
+      let refused = refusalAndLostLog(of: path)
+      #expect(refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile))
+      #expect(try refused.lostLog == lost(path, .copied))
+      #expect(refused.lostLog?.description == refused.words)
       if isReplaced {
         #expect(
           try Data(contentsOf: URL(filePath: path + "-wal")) == log,
@@ -350,11 +361,13 @@ import Testing
         return unsafe rename(path, away) == 0 ? SQLITE_OK : SQLITE_IOERR
       }
       let ofTheLog = Self.logIsLost + Self.itsLogIsInTheFile
+      let refused = refusalAndLostLog(of: path, readers: 1)
       #expect(
-        refusal(of: path, readers: 1)
+        refused.words
           == (way == .aReaderIsRefused
             ? "unable to open database file; " + words(ofTheLog)
             : words(Self.isBack + "; " + ofTheLog)))
+      #expect(try refused.lostLog == lost(path, .copied))
       #expect(acts.now == (way == .aReaderIsRefused ? 1 : 2))
       #expect(try await rows(at: path) == [1, 100, 101])
     }
@@ -375,8 +388,10 @@ import Testing
           !isReplaced || FileManager.default.createFile(atPath: path + "-shm", contents: nil)
         return isThere ? SQLITE_OK : SQLITE_IOERR
       }
+      let refused = refusalAndLostLog(of: path)
+      #expect(refused.lostLog == nil)
       #expect(
-        refusal(of: path)
+        refused.words
           == words(
             "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
           ))
@@ -410,12 +425,13 @@ import Testing
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusal(of: path)
+      let (refused, lostLog) = refusalAndLostLog(of: path)
       let found = try #require(
         refused?.firstMatch(of: #/of the ([0-9]+) pages .* could copy ([0-9]+) into/#),
         "the words name no pages held back: \(refused ?? "the open was not refused")")
       let (pages, copied) = (try #require(Int(found.1)), try #require(Int(found.2)))
       #expect(copied < pages)
+      #expect(try lostLog == lost(path, .copiedInPart(pages: pages, copied: copied)))
       #expect(
         refused
           == words(
@@ -439,8 +455,12 @@ import Testing
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
       }
+      let refused = refusalAndLostLog(of: path)
       #expect(
-        refusal(of: path)
+        try refused.lostLog
+          == lost(path, .notCopied(code: 13, message: "database or disk is full")))
+      #expect(
+        refused.words
           == words(
             Self.logIsLost
               + "and SQLite could not copy the writes of the log from before into the file: database or disk is full (13); they are lost where no other program has that log open"

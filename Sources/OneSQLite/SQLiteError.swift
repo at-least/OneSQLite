@@ -55,6 +55,11 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// stands here also for the one lock SQLite does not wait for: that of another connection's copy of the log, met by
   /// `emptyWriteAheadLog()`. Nil in any other failure.
   public let busyTimeout: Duration?
+  /// Of an open that is refused (`SQLiteError.cannotOpen`): that the log beside the file was deleted meanwhile, or another put in
+  /// its place, and what became of the writes in it, which may be in no other place. It stands here whatever else the open is
+  /// refused for, `isNotADatabase` and `isCorrupt` among it. The words of the failure tell it too, so only a program with
+  /// words of its own for one of these looks here, and says this one's `description` with them. Nil in any other failure.
+  public private(set) var lostLog: SQLiteLostLog?
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
   /// can be missing, and one that no row broke may stand among them. Often one is named. README says how to learn which
@@ -105,7 +110,7 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// `busyTimeout` is the connection's wait, whatever the code, so that none of the code SQLITE_BUSY is made without it.
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
-    busyTimeout: Duration
+    busyTimeout: Duration, lostLog: SQLiteLostLog? = nil
   ) {
     self.code = code
     self.extendedCode = extendedCode
@@ -113,6 +118,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.sql = sql
     self.step = step
     self.busyTimeout = code == SQLITE_BUSY ? busyTimeout : nil
+    self.lostLog = lostLog
   }
 
   /// How long the lock was held at least, to stand after what held it.
@@ -127,6 +133,12 @@ public struct SQLiteFailure: Hashable, Sendable {
     var told = self
     told.step = step
     told.sql = sql
+    return told
+  }
+
+  func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
+    var told = adding("; \(lostLog)")
+    told.lostLog = lostLog
     return told
   }
 
@@ -314,8 +326,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
-  /// into the file, as they may be in no other place any more, and the words say so, also where a read of another connection held
-  /// some back. It does so on every way out once the writer is open, also where the words begin with another failure.
+  /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
+  /// a read of another connection held some back. It does so on every way out once the writer is open, also where the words begin with another failure.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
