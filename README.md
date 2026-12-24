@@ -50,23 +50,23 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   itself on a file that imports a module built on OneSQLite gives it
   `-Xcc -fmodule-map-file=.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap`; without it `swiftc` says
   "missing required module 'CSQLite'".
-- An open says what is expected at the path, so a path written wrong is never taken for an empty database:
-  `.mustExist` throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes
-  the file and throws `.fileExists` where anything is, also when another process made it a moment before, but
-  `.logWithoutDatabase` where a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the
-  database that is there, and makes one where no file is or an empty one. An empty file is a database whose file was
-  emptied, a file that a program made and stopped before it wrote a database into it, or one in which another process
-  is making a database now, and nothing tells the three apart. The words of `.emptyFile` say what to do at once, and
-  "An empty file without a log" below has the steps. So a program that catches it stops and tells its user: it does not
-  delete the file, and opens it as `.madeIfMissing` by itself only where it is sure that no database it needs was at that
-  path. A new file has the permissions SQLite gives it, 0644 less the process's umask. A
-  journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there, and otherwise
-  left as it is, but for that of a first start that was cut short, as the documentation of `SQLiteError.emptyFile`
-  says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile, moves or deletes the one
-  that is there, points a link in the path elsewhere, or deletes or replaces the log: the writer and the readers open both files
-  one after the other, and would have two. The words say which of these it was, the end of the refused open leaves the log at the path as it is, and
-  "A file that was replaced during the open" below has the steps. So a program that puts a database in another's place has
-  every program close that one first.
+- An open says what is expected at the path, so a path written wrong is never taken for an empty database: `.mustExist`
+  throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes the file and
+  throws `.fileExists` where anything is, also when another process made it a moment before, but `.logWithoutDatabase` where
+  a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the database that is there, and makes one
+  where no file is or an empty one. An empty file is a database whose file was emptied, a file that a program made and
+  stopped before it wrote a database into it, or one in which another process is making a database now, and nothing tells
+  the three apart. The words of `.emptyFile` say what to do at once, and "An empty file without a log" below has the steps.
+  So a program that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by
+  itself only where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it,
+  0644 less the process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database
+  is made there, and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
+  `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile,
+  moves or deletes the one that is there, points a link in the path elsewhere, or deletes or replaces the log or the `-shm`
+  file: the writer and the readers open these one after the other, and would have two. The words say which of these it was,
+  the end of the refused open leaves the log at the path as it is, and "A file that was replaced during the open" below has
+  the steps. Where another program takes the file out of WAL meanwhile, the words say that, and the file can be opened again
+  once it leaves it alone. So a program that puts a database in another's place has every program close that one first.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
@@ -133,10 +133,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   and until then the file at the path is no copy to use. Only its owner may read the file.
 - `db.lostFiles()` says which of the database's file, its log and its `-shm` file the path no longer leads to, and how each
   was lost: nothing is at its path any more, another file is there, or it was emptied. It is empty where all is well, but
-  also where the file or its log was written over in its place, as by `cp`, and where a file that was emptied or cut has
-  bytes again, as an ordinary write can copy the log into it within a tenth of a second. Reads and writes go on without an
-  error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It reads no row and
-  waits for no write, and looks only when it is called.
+  also where the file or its log was written over in its place, as by `cp`, where the log was cut, and where a file that was
+  emptied or cut has bytes again, as an ordinary write can copy the log into it within a tenth of a second. Reads and writes
+  go on without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It
+  reads no row and waits for no write, and looks only when it is called.
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
   program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
@@ -353,21 +353,23 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
 - The program runs on after that, and calls neither `db.close()` nor `db.vacuum()` nor `db.emptyWriteAheadLog()`: each can
   write the log into a file that was emptied, and the close can delete a log at the path, also one of another program. It does
   not end itself: a supervisor would start it again, and it would open what is at the path now.
-- **`db.lostFiles()` does not see everything.** It stays empty where the file or its log was written over in its place, as by
-  `cp`, and where a file that was emptied or cut has bytes again, as an ordinary write can copy the log into it within a tenth
-  of a second. So never copy a backup over the file of a database that a program has open, but end every program that has it
-  open first. And where a read, a write or `writeCopy(to:)` fails with "malformed" or "not a database" (the error's `isCorrupt`
-  or `isNotADatabase`), let the program do what it does for a lost file: stop its work, write a copy, tell a person, and not
-  end. Nor does a program see a loss from before it opened the database.
-- Give the program a way to be told three things by a person while it runs, before that is needed, as the code above gives it
-  none: to stop its work, to write another copy to a new path, and to do the reads of "Have a running program give its rows"
-  below. The first copy lacks what another program wrote after it, one fails where a disk is full, and one of a file that was
-  emptied, cut or written over can fail or lack rows, which reads alone still give. Without a way, what only the program has
-  is gone with its end.
+- **`db.lostFiles()` does not see everything.** It stays empty where the file or its log was written over in its place, as
+  by `cp`, where the log was cut or emptied, and where a file that was emptied or cut has bytes again, as an ordinary write
+  can copy the log into it within a tenth of a second. So never copy a backup over the file of a database that a program has
+  open, but end every program that has it open first. And where a read, a write or `writeCopy(to:)` fails with "malformed",
+  with "not a database" or with a disk I/O error of the code 522 (the error's `isCorrupt`, its `isNotADatabase` or its
+  `extendedCode`), let the program do what it does for a lost file: stop its work, write a copy, tell a person, and not end.
+  Nor does a program see a loss from before it opened the database.
+- Give the program a way to be told three things by a person while it runs, before that is needed, as the code above gives
+  it none: to stop its work, to write another copy to a new path, and to do the reads of "Have a running program give its
+  rows" below. The first copy lacks what another program wrote after it, one fails where a disk is full, and one of a file
+  or a log that was emptied, cut or written over can fail or lack rows, which reads alone still give. Without a way, what
+  only the program has is gone with its end.
 
-These steps are for the person who is told. They are also for one who finds that a program says "malformed" or "not a
-database", or that something emptied, cut or wrote over the file of a database in use, though no program said a word. `L`,
-`F` and the three rules are those of "A log without its database" below.
+These steps are for the person who is told. They are also for one who finds that a program says "malformed", "not a
+database" or a disk I/O error of the code 522, or that something emptied, cut or wrote over the file or the log of a
+database in use, though no program said a word. `L`, `F` and the three rules are those of "A log without its database"
+below.
 
 1. **Stop the work first, and end nothing.** Two programs that write on can write over each other's rows, so each second can
    lose more.
@@ -383,9 +385,10 @@ database", or that something emptied, cut or wrote over the file of a database i
 2. **Find out who has the rows.** Write down three numbers of each program that has the database open, those of its file, of
    its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path. Then take
    the first of these that is so:
-   - *The file that the program has open is at `F`, and it was emptied, cut or written over*: the program told that it was
-     emptied, or says "malformed" or "not a database", or something was copied over it. Its numbers are those at the path, and
-     yet it alone has the rows. That the file is small beside its log is no sign of it. End nothing.
+   - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: the program told
+     that it was emptied, or says "malformed", "not a database" or a disk I/O error of the code 522, or something was copied
+     over it. What a program with another `-shm` file wrote into the log is not meant, but the third case. Its numbers are
+     those at the path, and yet it alone has the rows. That the file is small beside its log is no sign of it. End nothing.
      - Where it told of a whole copy, and `F` is still empty, go on with the next case.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` to a new folder too, as the end of a
        program writes into it, and write down its owner and its permissions. Then take "Have a running program give its
@@ -396,14 +399,20 @@ database", or that something emptied, cut or wrote over the file of a database i
      - a program wrote one, and can be told to write another;
      - every other program that has the database open has the same three numbers as that one;
      - nothing is at `F`, or an empty file, or the program's own file where its `-shm` file alone is lost;
-     - nothing is at `L`, or the program's own log. Any other, an empty one too, is that of another program.
+     - nothing is at `L`, or the program's own log. Any other, an empty one too, is that of another program;
+     - nothing is at `F` with `-shm` after it, or the program's own. By any other, a program that may have ended since wrote
+       into the log, and the copy lacks that.
 
      The copy that the program told of lacks what the others wrote after it. So end the others first, each by its own way or
      by `sudo kill <pid>`, and through the supervisor where it has one. **After the last of them has ended, have the program
      write another copy, to a new path**, and go on to step 3 with that. Where no other had the database open since the
      program told of its copy, that copy will do, also of a program that cannot be told anything.
-   - *Programs have the file and the log at the path, and different `-shm` files.* They wrote over each other's rows in the one
-     log. So a copy of one can lack rows that it confirmed itself, which its memory alone still has.
+   - *A program has the file and the log at the path, and another `-shm` file than another program, or than the one at the
+     path.* The two wrote over each other's rows in the one log, also where the other has ended. So a copy of one can lack
+     rows that it confirmed itself, which its memory alone still has.
+     - Copy what is at `F` and at `L` together into a new folder, and look at it in a second copy of that folder, as
+       `sqlite3` can change it: where a program has ended, its rows are in no other place. It is one answer more, though it
+       can be damaged.
      - **Have each give both, before you end the first**: a copy to a new path, and every key by the steps 1 to 6 of "Have a
        running program give its rows" below. Keep all the answers, the copy that a program told of too. Ask the owner of the
        data now which rows are in none of them, as nobody can be asked for more once the programs are ended.
@@ -644,13 +653,13 @@ Then look with `ls -l 'F'` what is there now:
    - on Linux, those of each program that has one with another number, or one that is gone from the path. Take them out of
      each program apart, as "Take a deleted file out of a program on Linux" below says, and leave it stopped.
 4. **End the programs that have nothing of their own**: those whose numbers are all at the path, that of the `-shm` file too.
-   - None of them is a program whose file was emptied, cut or written over while it had it open, as by `cp` of a backup. Its
-     numbers are those at the path, and yet it alone has its rows. It is one that says "malformed" or "not a database", or
-     that somebody knows this of. Run `sudo kill -CONT <pid>`, and take "Have a running program give its rows" below with it
-     before anything else here is ended.
-   - Nor are programs that have the file and the log at the path and different `-shm` files. Run `sudo kill -CONT <pid>` for
-     each, and have each give both, a copy and every key, as step 2 of "Watch the files of an open database" above says of
-     them, before you end the first.
+   - None of them is a program whose file or log was emptied, cut or written over while it had it open, as by `cp` of a
+     backup. Its numbers are those at the path, and yet it alone has its rows. It is one that says "malformed", "not a
+     database" or a disk I/O error of the code 522, or that somebody knows this of. Run `sudo kill -CONT <pid>`, and take
+     "Have a running program give its rows" below with it before anything else here is ended.
+   - Nor is one that has the file and the log at the path, and another `-shm` file than another program or than the one at the
+     path. Run `sudo kill -CONT <pid>` for each, and have each give both, a copy and every key, as step 2 of "Watch the files
+     of an open database" above says of them, before you end the first.
    - Leave one stopped where a program with another number has the file, the log or the `-shm` file at the path open, as its
      end can take rows from that program.
    - Where a log that is not empty, or a journal, is at the path: leave those of them stopped that have neither a log nor a
@@ -711,24 +720,25 @@ its rows runs on as long as there is a chance that it will. Without one, end it:
 of its rows is then in the log that you copied at most, out of which no step here takes it.
 
 **A program that can call `db.writeCopy(to:)` of this package gives all of them by it**, in one new file, and that stands in
-the place of all the steps below. Where its file was emptied, cut or written over, or programs with different `-shm` files
-wrote into its log, take the steps below as well: a copy is one answer more there. It may have written one by itself, as
-"Watch the files of an open database" above says, and then it told where. What it wrote after that call is not in the copy:
-have it write another, to a new path, where it has.
+the place of all the steps below. But take them as well, and keep the copy as one answer more, where a program with another
+`-shm` file wrote into its log, and where its file or its log was emptied, cut or written over. There a whole copy that was
+made while the file was empty still is enough. It may have written one by itself, as "Watch the files of an open database"
+above says, and then it told where. What it wrote after that call is not in the copy: have it write another, to a new path,
+where it has.
 
 - Look at it in a new folder: copy it there, open that with `sqlite3`, and have the owner of the data say whether a row is
   missing, by the keys or the counts of all rows and not by the newest alone. An `ok` of `PRAGMA integrity_check` proves
   nothing alone. Where the program had met the log or the `-shm` file of another database beside its file, the copy can have
   rows of both. Where the log or the `-shm` file was deleted under the program, and another one has opened the path since,
   the copy can lack what that one wrote, also where it has ended.
-- Where the file was written over, or was emptied or cut and has bytes again since, the copy can have what those bytes say in
-  place of the program's own rows, lack rows, or hold a wrong long value, each without an error. So keep it, and take the steps
-  below too before you end the program, where the owner misses a row or cannot say. Show the owner how it differs from the
-  backup, by the `EXCEPT` of "Write copied rows into a backup" below.
+- Where the file was written over, or was emptied or cut and has bytes again since, the copy can have what those bytes say
+  in place of the program's own rows, lack rows, or hold a wrong long value, each without an error. Show the owner how it
+  differs from the backup, by the `EXCEPT` of "Write copied rows into a backup" below.
 - Where the call throws, for a page that is gone or a read that fails, or the copy has rows of another database, it is of no
   use: take the steps below for this program.
-- Otherwise write down the owner and the permissions of the program's files, where the third rule asks for them, end the
-  program, and go back to the step that sent you. The copy is a whole file: put no log beside it.
+- Where none of the steps below is to be taken as well, write down the owner and the permissions of the program's files,
+  where the third rule asks for them, end the program, and go back to the step that sent you. The copy is a whole file: put
+  no log beside it.
 
 A program that has the file open and not the log has read nothing yet. Where the file was emptied, end it, and ask it for no
 rows, as its first statement can delete the log. Where the file was deleted, it has all of it, and may be the last that has.
@@ -759,16 +769,16 @@ without one. Then ask it for its rows as any other.
    - Where the file was deleted or renamed, the program has all of it: leave the `WHERE` out, read each table whole, and go
      on to step 7.
    - Where programs with different `-shm` files wrote into one log, read one key at a time as well.
-   - Where the file was emptied, cut or written over, it has only the pages in the log and in its memory, and a read of a whole
-     table fails at the first that is missing, or gives there what was written over it. Read one key at a time, or a few
-     where they are too many, and then each key of a read that failed alone.
+   - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
+     read of a whole table fails at the first that is missing, or gives there what was written over it. Read one key at a
+     time, or a few where they are too many, and then each key of a read that failed alone.
    - The error does not name the key, so have the program print it before each read, as `SELECT 1000;` does.
    - After a disk I/O error SQLite has ended the transaction: give `BEGIN IMMEDIATE` again before the next read. After any
      other error it is still open.
    - With this package read each key in a `write` of its own, from the highest key down, and catch the error outside of it: a
      `write` in which a read failed throws at its end.
-4. **Of a file that was emptied, cut or written over, or a log that programs with different `-shm` files wrote into, read
-   every key that there can be.** To learn those of the backup, open a copy of it in a new folder with `sqlite3`.
+4. **Of a file or a log that was emptied, cut or written over, or a log that programs with different `-shm` files wrote
+   into, read every key that there can be.** To learn those of the backup, open a copy of it in a new folder with `sqlite3`.
    - In a table with an INTEGER PRIMARY KEY, read each number from `SELECT max("id") FROM "t"` down to the `min`, which can
      be below 0, and each key of the backup. Where one of the two fails, or the last key that anybody knows of is past it,
      as it can be that of the file that was copied over yours, begin or end past that key, by a thousand or more, and tell
@@ -788,10 +798,11 @@ without one. Then ask it for its rows as any other.
    - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
      each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
 7. **Look that each answer is one line that ends in `);`, and ask the owner of the data which rows are missing in all that
-   the program gave**, by a database of the rows alone as step 1 of "Write copied rows into a backup" below makes it. Leave
-   out those that the backup has. What it still has can be asked for now alone. **Then end the program**, by its own way or
-   by `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it before, take that
-   log out once more, to another new folder, as the program may have written since, and then run `sudo kill -KILL <pid>`.
+   the program gave**, by a database of the rows alone as step 1 of "Write copied rows into a backup" below makes it. Do not
+   ask for those that the backup has. What the program still has can be asked for now alone. **Then end the program**, by
+   its own way or by `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it
+   before, take that log out once more, to another new folder, as the program may have written since, and then run `sudo
+   kill -KILL <pid>`.
 
 ## Write copied rows into a backup
 
@@ -803,10 +814,11 @@ mistake.
    the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last, as they act
    on each row written. Where the file was deleted or renamed, the rows are whole, and a backup would bring back deleted
    ones: go on to step 3 with this database.
-2. **Of a file that was emptied, cut or written over, add to a copy of the backup the rows that it lacks, and change no
-   other row there.** SQLite can read a missing page as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT
-   ROWID (with the usual pages of 4096), a number, a text or a blob can then be wrong without an error, and nothing shows
-   it. So what was read never takes the place of a row of the backup by itself.
+2. **Of a file or a log that was emptied, cut or written over, or that programs with different `-shm` files wrote into, add
+   to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page as zeros.
+   In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of 4096), a number, a text or a
+   blob can then be wrong without an error, and nothing shows it. So what was read never takes the place of a row of the
+   backup by itself.
    - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
      as `"read"`. Write each row whose key the copy lacks.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
