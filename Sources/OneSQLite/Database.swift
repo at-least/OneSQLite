@@ -84,7 +84,9 @@ public final class SQLiteDatabase: Sendable {
     } catch {
       for lane in lanes { lane.abandon() }
       // the writer's close would copy its log into the file and delete the log by its path, and what is there by now can be the
-      // log of another file, with the only copy of its last writes. The readers have read nothing, and so have no log open
+      // log of another file, with the only copy of its last writes. The readers have read nothing, and so have no log open.
+      // What it costs: where the writer's own log was deleted and the writer has the last hold on it, the rows of that log go
+      // with it. Its close would have written them into the file, and deleted whoever's log is at the path
       _ = writerConnection.look { $0.setCopiesLogOnClose(false) }
       for connection in readerConnections { connection.take()?.close() }
       writerConnection.take()?.close()
