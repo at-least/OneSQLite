@@ -154,7 +154,7 @@ public final class SQLiteDatabase: Sendable {
   /// another `SQLiteDatabase` of this one, and where the copy can be made. Otherwise, as on a full disk, the log stays and may
   /// hold the last committed writes, and nothing tells the caller; none is lost, as the next open reads both. Before a copy of
   /// the file alone, call `emptyWriteAheadLog()`, which throws where it cannot copy the log, and then this, with no write of
-  /// any program from the first until the copy is made.
+  /// any program from the first until the copy is made: one may be in the log alone again.
   public func close() async {
     writer.stopTakingCalls()
     await readers.closeAndWait()

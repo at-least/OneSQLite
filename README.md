@@ -57,21 +57,20 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   throws `SQLiteError.noFile` where no file is and `.emptyFile` where an empty one is; `.mustBeNew` makes the file and
   throws `.fileExists` where anything is, also when another process made it a moment before, but `.logWithoutDatabase` where
   a file of no bytes is beside a log that is not empty; `.madeIfMissing` opens the database that is there, and makes one
-  where no file is or an empty one. An empty file is a database whose file was emptied, a file that a program made and
-  stopped before it wrote a database into it, or one in which another process is making a database now, and nothing tells
-  the three apart. The words of `.emptyFile` and of `.noFile` say what to do at once, and "An empty file without a log"
-  below has the steps. So a program that catches it stops and tells its user: it does not delete the file, and opens it as
-  `.madeIfMissing` by itself only where it is sure that no database it needs was at that path. A new file has the
-  permissions SQLite gives it, 0644 less the process's umask. A journal (`-journal`) left beside a missing or an empty file
-  is deleted where a database is made there, and otherwise left as it is, but for that of a first start that was cut short,
-  as the documentation of `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file
-  at the path meanwhile, moves or deletes the one that is there, points a link in the path elsewhere, or deletes or replaces
-  the log or the `-shm` file: the writer and the readers open these one after the other, and would have two. The words say
-  which of these it was, the end of the refused open leaves the log at the path as it is, and "A file that was replaced
-  during the open" below has the steps. Where another program takes the file out of WAL meanwhile, the words say that, and
-  the file can be opened again once it leaves it alone. So a program that puts a database in another's place has every
-  program close that one first. Where a database was moved or renamed, take the steps of "Before you open a database that was
-  moved" below before a program is given its new path.
+  where no file is or an empty one. An empty file can be what is left of a database: "An empty file without a log" below
+  lists what it can be, and has the steps. The words of `.emptyFile` and of `.noFile` say what to do at once. So a program
+  that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
+  where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the
+  process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there,
+  and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
+  `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile,
+  moves or deletes the one that is there, points a link in the path elsewhere, or deletes or replaces the log or the `-shm`
+  file: the writer and the readers open these one after the other, and would have two. The words say which of these it was,
+  the end of the refused open leaves the log at the path as it is, and "A file that was replaced during the open" below has
+  the steps. Where another program takes the file out of WAL meanwhile, the words say that, and the file can be opened again
+  once it leaves it alone. So a program that puts a database in another's place has every program close that one first.
+  Where a database was moved or renamed, take the steps of "Before you open a database that was moved" below before a
+  program is given its new path.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
@@ -164,14 +163,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A
   test opens, runs, closes and deletes the file in one async function that takes the test as a closure.
 - Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log
-  together: a copy of the file without its log lacks those writes, a new table included. `close()` copies the
-  log into the file and removes it, and then the file alone is the whole database. It does so only where nothing else has
-  the file open, neither another program nor another `SQLiteDatabase` of this one, and where the copy can be made.
-  Otherwise, as on a full disk, the log stays and may hold the last committed writes, and `close()` tells nobody. So before
-  a copy of the file alone, call `try await db.emptyWriteAheadLog()`, which throws where it cannot copy the log, and then
-  `close()`. Any write after the first of the two may be in the log alone again, one of another program too, so none may
-  come until the copy is made. A program that ends without `close()` (a migration that
-  runs and exits) leaves the log beside the file; nothing is lost, and the next open reads both.
+  together: a copy of the file without its log lacks those writes, a new table included. `close()` can leave the log
+  there too, and tells nobody: its documentation says when it copies the log into the file and removes it, and what to
+  call before a copy of the file alone. A program that ends without `close()` (a migration that runs and exits) leaves
+  the log beside the file; nothing is lost, and the next open reads both.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
@@ -850,10 +845,18 @@ for it:
 An open as `.mustExist` throws `SQLiteError.emptyFile` where the file is empty and no log with bytes is beside it, and
 `SQLiteError.noFile` where no file is there and no such log. Every open by a relative path throws `SQLiteError.cannotOpen`,
 which says so, where the folder that the program runs in was deleted, as one that a deployment replaced: the program is given
-an absolute path once the steps are taken. The steps are for all three. Nothing in the folder tells which of these is so:
-another program is making its database in the empty file now; no database was there yet; or one was there, and its file was
-emptied, or was renamed or deleted, with an empty one made in its place or none. A step that is taken wrong, or before its
-turn, can lose rows.
+an absolute path once the steps are taken. The steps are for all three. A step that is taken wrong, or before its turn, can
+lose rows.
+
+An empty file is one of these, and nothing in the folder tells which:
+
+- A database was there, and its file was emptied, or was renamed or deleted and an empty one made in its place.
+- A program made the file for a database, and stopped before it had written one into it, or while it did. The open itself
+  takes a file of the latter back to no bytes, by the journal beside it, which it deletes.
+- Another program is making its database in the file now.
+
+Where no file is, no database was there yet, or one was, and its file was renamed or deleted. Nothing in the folder tells that
+either.
 
 **Do not try the open again until the steps are taken**, and end each program that goes on trying it by itself and does not
 have the database open, as step 1 of "A log without its database" says. `lsof` seldom shows such a program, which has the
