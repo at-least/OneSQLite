@@ -1486,7 +1486,7 @@ final class ReadLimit: Sendable {
   func writeCopy(to path: String) throws(SQLiteError) {
     func refused(_ refusal: NewCopy.Refusal) -> SQLiteFailure {
       SQLiteFailure(
-        code: refusal.code, extendedCode: refusal.code, message: refusal.words, sql: "",
+        code: refusal.code & 0xff, extendedCode: refusal.code, message: refusal.words, sql: "",
         step: .writeCopy, busyTimeout: busyWait.timeout)
     }
     if let words = Self.wordsOfNoFile(path) {
@@ -1496,12 +1496,13 @@ final class ReadLimit: Sendable {
     do throws(NewCopy.Refusal) { copy = try NewCopy.make(at: path) } catch {
       throw .cannotWriteCopy(path: path, refused(error))
     }
-    var failure = vacuum(into: path)
-    if failure == nil {
-      do throws(NewCopy.Refusal) { try copy.syncFolder() } catch { failure = refused(error) }
+    if let failure = vacuum(into: path) {
+      throw .cannotWriteCopy(path: path, failure.adding(copy.remove() ?? ""))
     }
-    guard let failure else { return }
-    throw .cannotWriteCopy(path: path, failure.adding(copy.remove() ?? ""))
+    // this program may be the last to have the rows: from here on the copy is whole, and stays
+    do throws(NewCopy.Refusal) { try copy.syncFolder() } catch {
+      throw .cannotWriteCopy(path: path, refused(error))
+    }
   }
 
   /// SQLite refuses the statement under `query_only`, which this connection has where it is a reader's. No statement of a

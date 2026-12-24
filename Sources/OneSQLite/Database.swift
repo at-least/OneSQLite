@@ -227,7 +227,9 @@ public final class SQLiteDatabase: Sendable {
   ///
   /// It returns once the copy and its entry in the folder are synced, as a commit is. **A file at `path` is a whole copy only
   /// once the call has returned**: a program killed meanwhile leaves a part of one there, which may open. Where the call throws
-  /// `SQLiteError.cannotWriteCopy` it has taken away what it made.
+  /// `SQLiteError.cannotWriteCopy` it has taken away what it made, but for a copy that is whole and whose folder the system
+  /// could not sync: that one stays, and the words say so. Some file systems, as of a network folder, sync no folder at all:
+  /// the call returns there, and when the entry is safe is the file system's own affair.
   ///
   /// Where the file was emptied, or cut short, and the log does not hold every page that is gone, there is no whole copy to
   /// make, and the call throws. It throws too where SQLite cannot make a table or an index again by its definition, as of one

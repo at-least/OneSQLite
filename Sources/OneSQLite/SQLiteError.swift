@@ -14,7 +14,8 @@ public enum SQLiteStep: Hashable, Sendable {
   case emptyWriteAheadLog
   /// Inside `SQLiteError.cannotWriteCopy`. `SQLiteFailure.message` is SQLite's words, or the package's own with the code
   /// SQLITE_MISUSE (21) for a path that is not taken, SQLITE_CANTOPEN (14) where the system refused the file or its folder, and
-  /// SQLITE_IOERR (10), extended 522, where the database's file was emptied or cut and pages are gone.
+  /// SQLITE_IOERR (10): extended 522 where the database's file was emptied or cut and pages are gone, and 1290 where the copy is
+  /// whole and stays, and its folder could not be synced.
   case writeCopy
   /// The system did not say how large the database's file is.
   case lostFiles
@@ -337,9 +338,13 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// system refuses to look at a part, as it leads through a file or through a folder that this process may not search.
   case cannotOpen(path: String, log: String?, SQLiteFailure)
 
-  /// `db.writeCopy(to:)` wrote no copy, and the database goes on as before. Nothing of the copy is left at `path`, unless the
-  /// words name what the system did not let the package delete. What was at the path before is as it was: the call refuses a
-  /// path where anything is.
+  /// `db.writeCopy(to:)` wrote no copy that a program may count on, and the database goes on as before. What was at the path
+  /// before is as it was: the call refuses a path where anything is.
+  ///
+  /// Where the `extendedCode` is 1290 **a whole copy is at `path`, and stays**: the system could not sync its folder, so a power
+  /// cut may take the file away. The program may be the last to have the rows, so the package does not delete it.
+  /// Everywhere else nothing of the copy is left at `path`, unless the words name what the system did not let the package
+  /// delete.
   case cannotWriteCopy(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
@@ -477,6 +482,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
+    case .cannotWriteCopy(let path, let failure)
+    where failure.extendedCode == SQLiteFailure.folderNotSynced:
+      "a whole copy of the database is at \(quoted(path)), and may be gone after a power cut (\(failure.extendedCode)): \(failure.message); look at the disk of that folder, and write another copy to another disk before you count on this one"
     case .cannotWriteCopy(let path, let failure):
       "no copy of the database was written to \(quoted(path)) (\(failure.extendedCode)): \(failure.message)\(failure.adviceOnCopying)"
     }
@@ -576,6 +584,9 @@ extension SQLiteFailure {
       "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
     }
   }
+
+  /// SQLITE_IOERR_DIR_FSYNC, a macro Swift is not given.
+  static let folderNotSynced = SQLITE_IOERR | (5 << 8)
 
   fileprivate var adviceOnCopying: String {
     switch code {

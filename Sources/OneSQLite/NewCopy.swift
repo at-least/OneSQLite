@@ -19,6 +19,12 @@ struct NewCopy: ~Copyable {
       self.words = words
     }
 
+    /// The one refusal of a copy that is written and synced, and stays: `SQLiteError.description` begins with other words for it.
+    init(folderNotSynced reason: Int32) {
+      code = SQLiteFailure.folderNotSynced
+      words = "the system could not sync its folder: \(unsafe String(cString: strerror(reason)))"
+    }
+
     static func taken(_ path: String) -> Refusal {
       Refusal(
         "something is at `\(path)` already, and a copy is never written over a file: give a path where nothing is, nor at it with -journal, -wal or -shm after it"
@@ -95,19 +101,22 @@ struct NewCopy: ~Copyable {
   }
 
   /// Once SQLite has written and synced the copy, and has deleted its journal. It leaves that deletion to no sync: after a
-  /// power cut the journal could be back, and the next open would take the copy back to empty by it.
+  /// power cut the journal could be back, and the next open would take the copy back to empty by it. Nothing is deleted
+  /// where it throws: the copy is whole.
   func syncFolder() throws(Refusal) {
     guard isAtItsPath else {
       throw Refusal(
-        "the file was moved, deleted or replaced while the copy was written: see that nothing else uses the path, and call again"
+        "the file was moved, deleted or replaced while the copy was written, and what is at the path now was left: see that nothing else uses the path, and call again"
       )
     }
-    guard fsync(folder) == 0 else {
-      throw Refusal("the copy was written, and its folder cannot be synced", errno: errno)
-    }
+    guard fsync(folder) != 0 else { return }
+    let reason = errno
+    // a file system that syncs no folder answers so, and SQLite goes on by it for the same reason
+    if reason == EINVAL || reason == ENOTSUP { return }
+    throw Refusal(folderNotSynced: reason)
   }
 
-  /// With a journal beside it, which SQLite made for it: none was there. Returns the words for what could not be deleted.
+  /// Deletes what is no whole copy, with a journal beside it, which SQLite made for it: none was there. Returns the words for what could not be deleted.
   func remove() -> String? {
     guard isAtItsPath else { return nil }
     let left = [path + "-journal", path].compactMap { file -> String? in

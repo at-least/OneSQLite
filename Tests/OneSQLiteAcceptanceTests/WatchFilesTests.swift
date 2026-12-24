@@ -31,7 +31,7 @@ import Testing
         )
       } catch {
         await tellAPerson(
-          "\(lost). No copy was written: \(error). Do not end this program: it alone may have the rows."
+          "\(lost). The copy failed: \(error). Do not end this program: it alone may have the rows."
         )
       }
       return true

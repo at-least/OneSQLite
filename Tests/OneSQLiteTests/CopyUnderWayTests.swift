@@ -152,7 +152,7 @@ import Testing
       let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
       #expect(
         refused?.description
-          == "no copy of the database was written to `\(copy)` (21): the file was moved, deleted or replaced while the copy was written: see that nothing else uses the path, and call again"
+          == "no copy of the database was written to `\(copy)` (21): the file was moved, deleted or replaced while the copy was written, and what is at the path now was left: see that nothing else uses the path, and call again"
       )
       #expect(FileManager.default.contents(atPath: copy) == Data("mine".utf8))
       await db.close()
@@ -171,6 +171,58 @@ import Testing
       for end in ["", "-journal"] {
         #expect(!FileManager.default.fileExists(atPath: copy + end), "\(end) is left")
       }
+      await db.close()
+    }
+  }
+
+  private func home(in folder: URL) throws -> URL {
+    let home = folder.appending(path: "home")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    return home
+  }
+
+  /// SQLite syncs the folder with the copy's journal in it, and not the deletion of that: one brought back by a power cut takes
+  /// the copy to no bytes at its next open.
+  @Test func theFolderIsSyncedOnceTheCopysJournalIsGone() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let home = try home(in: folder)
+      FolderSyncs.watch(home)
+      try await db.writeCopy(to: home.appending(path: "copy.db").path)
+      let found = FolderSyncs.namesFoundAtEach(of: home)
+      #expect(found.last == ["copy.db"], "found at each sync: \(found)")
+      await db.close()
+    }
+  }
+
+  /// Some file systems, as of a network, sync no folder, and SQLite goes on by them: each commit's own journal is no safer.
+  @Test(arguments: [EINVAL, ENOTSUP])
+  func aCopyInAFolderThatItsFileSystemDoesNotSyncIsWritten(_ reason: Int32) async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let home = try home(in: folder)
+      FolderSyncs.watch(home, refusing: reason)
+      let copy = home.appending(path: "copy.db").path
+      try await db.writeCopy(to: copy)
+      #expect(FolderSyncs.namesFoundAtEach(of: home).last == ["copy.db"])
+      #expect(try await rows(at: copy) == [1])
+      await db.close()
+    }
+  }
+
+  /// The program may be the last to have the rows, and its caller may end it.
+  @Test func aWholeCopyStaysWhereItsFolderCannotBeSyncedAndTheWordsSayBoth() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let home = try home(in: folder)
+      FolderSyncs.watch(home, refusing: EIO)
+      let copy = home.appending(path: "copy.db").path
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "a whole copy of the database is at `\(copy)`, and may be gone after a power cut (1290): the system could not sync its folder: Input/output error; look at the disk of that folder, and write another copy to another disk before you count on this one"
+      )
+      #expect(try await rows(at: copy) == [1])
       await db.close()
     }
   }
