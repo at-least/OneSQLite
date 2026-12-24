@@ -555,19 +555,23 @@ no other way. From then on, and not before, you may also look at it with `sqlite
    - **Look what happened to the log that each program has open: the one at `L` need not be its own.** `/proc/<pid>/fd` shows it
      in the same way, with `-wal` in its name. It is the one at `L` only where that name is shown there without `(deleted)`. On
      macOS compare the number of the program's log under `NODE` with that of `ls -i 'L'`.
-   - **Take out what was deleted, the file, the log or both, before any program ends, and before you ask one for its rows.** The
-     last writes may be in the log alone, and what was deleted is gone with the end of the last program that has it open. On
-     Linux "Take a deleted file out of a program on Linux" below says how, and leaves the programs stopped. On macOS no way is
-     known, and on Linux you cannot where `/proc/<pid>/fd` is refused to you, as without root for the program of another user:
-     take "Have a running program give its rows" below then, whatever happened to the file, in place of the next three points.
+   - **Take out what was deleted, the file, the log or both, before any program ends, and before you ask one for its rows.**
+     The last writes may be in the log alone, and what was deleted is gone with the end of the last program that has it
+     open. On Linux "Take a deleted file out of a program on Linux" below says how, and leaves the programs stopped. On
+     macOS no way is known, and on Linux you cannot where `/proc/<pid>/fd` is refused to you, as without root for the
+     program of another user: take "Have a running program give its rows" below then, whatever happened to the file, in
+     place of the points on the file that follow.
+   - Go by what happened to the file of each program: two programs can have different files open. For each of them, take the
+     one of the next three points that is so of its own file.
    - *The file was renamed, or moved within its volume.* It is the very file of step 4.
      - Where the program's log was not deleted, end the programs. No row is lost by that: the log stays where it is, also one
        that was renamed with the file.
      - Where you took its log out, copy the file from where it is now to the folder of that log, under the name of `F`, and
        compare the copy with it by `sudo cmp`. The two are one thing, and that copy counts as the very file. Then run
-       `sudo kill -KILL <pid>` for every program that you stopped.
+       `sudo kill -KILL <pid>` for every program that has this file open.
    - *The file was deleted, or moved to another volume, which deletes it here.* The copy that you took out counts as the very
-     file of step 4. Run `sudo kill -KILL <pid>` for every program that you stopped, as what they would write now is not in it.
+     file of step 4. Run `sudo kill -KILL <pid>` for every program that has this file open, as what they would write now is
+     not in it.
    - *The file was emptied.* The programs alone can still give its rows. Where you stopped them to take a log out, run
      `sudo kill -CONT <pid>` for each, keep that log, and put it beside no file. Take "Have a running program give its rows"
      below.
@@ -591,30 +595,43 @@ no other way. From then on, and not before, you may also look at it with `sqlite
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
      program wrote to the database after the copy was begun. After such a write, rows can be missing from both your copy and
      the log.
+   - Where two programs had different files open, each file goes with the log that the same program had, as that log is once the
+     program is stopped or ended: the copy of step 1 can lack its last writes. Copy each pair to a folder of its own, and have
+     the owner of the data say which goes to `F`. The other is kept.
+   - Where no program had the database open, look for the file yourself, as it can have another name or be in another folder: in
+     the folder of `F` and in those around it, and ask the owner of the data and whoever works on the machine.
    - A copy made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts, however new it is, and
      the log can damage it. Take step 5 with it.
 
    With the very file in hand, do this in this order:
-   1. Where you took a log out of the program that had this file open, that one is the file's own: move what is at `L` to a
-      new folder, copy the one that you took out to `L`, and go on with 2. Otherwise look whether there is still a file with
-      bytes in it at `L`. Where the log is gone or has no bytes, and no program wrote to the database after you copied it in
-      step 1, copy that copy to `L`. Without the log the file opens as a sound database that lacks the last writes. Where
-      the log is gone or has no bytes, and a program did write after that, or you do not know, go on to step 5 with this
-      file. Do this before the file is at `F`: an old log that is put under a database in use damages it.
-   2. Copy the file to `F`.
+   1. **See that the file's own log is at `L`.** The log of another database can open with the file as a sound database, which
+      has rows of the other and lacks its own. Its own is the first of these that there is:
+      - the log that you took out of the program that had this file open;
+      - the log that this program was shown to have open under another name, or that stands beside the file where you found it,
+        with that file's name and `-wal` after it. Look there also where no program had the database open: a log is often moved
+        or renamed together with its file;
+      - the log at `L`, where the program had it open together with this file. Where no program had the database open, it is this
+        one too, but not where another database was at `F` after this file, whose log it would be.
+
+      Where it is one of the first two, move the log that is at `L`, if one is there, to a new folder, and copy the file's own
+      log to `L`, also one of no bytes. Where it is the third, and is gone by now or has no bytes, and no program wrote to the
+      database after you copied it in step 1, copy that copy to `L`. Where a program did write after that, or you do not know,
+      or there is none of the three, go on to step 5 with this file: without its log it opens as a sound database that lacks
+      the last writes. Do all this before the file is at `F`: an old log that is put under a database in use damages it.
+   2. Copy the file to `F`. Where one is there by now, such as an empty one, move that to a new folder first.
    3. Open the database again. The open reads the file and the log. You are done, and do not take step 5.
 
-5. **With any other file, or with none, move the log away first.** Such a file is a backup, or any copy that does not count
-   in step 4. The log would damage it.
+5. **With any other file, or with none, move the log away first.** Such a file is a backup, any copy that does not count in
+   step 4, or the very file where its own log is gone. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
    - Where a program gave rows by reads, take "Write copied rows into a backup" below, also where it gave a copy too, and copy
      the file that you have then to `F`.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
      have: copy it to `F`.
-   - Where none gave a copy or rows and you have a file, copy that to `F`. Where a log and a journal were kept together with
-     it, copy them before it, to `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone.
-     In this order an open between the two is refused. In the other it would find a sound database that lacks the last
-     writes.
+   - Where none gave a copy or rows and you have a file, copy the newest to `F`: one that was renamed, or that you took out
+     of a program, is newer than every backup. Where a log and a journal were kept together with it, copy them before it, to
+     `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this order an open between
+     the two is refused. In the other it would find a sound database that lacks the last writes.
    - Open the database again. Where nobody found what took the file or the log, tell the owner of the data so first. Where
      you have neither rows nor a file, open it as `.madeIfMissing`, which makes a new, empty database at `F`.
    - What was written after your file was made, or was written over, and that no program gave, is missing from the database
@@ -637,20 +654,11 @@ section, take it as it stands there, with what is said here for it.
      program has made there meanwhile. You are done, and do not take step 2.
    - Where one was there, or you cannot find it out, go on to step 2.
 
-2. **Take steps 1 and 2 of "A log without its database".** They hold here too, though no log is at `L`: there is none to copy
-   in step 1, and `lsof 'L'` names a program only where a log of no bytes is there.
-   - A program that still has the database open can have written a log at `L` since. Look with `ls -l 'L'` again before you ask
-     a program for its rows and before you end one, and where one with bytes is there, copy it to a new folder.
-   - Where the file was renamed or moved, look beside it for its log, which may have been renamed or moved with it. The two
-     belong together: note where both are, for step 3.
-
-3. **Take step 3 of "A log without its database", which moves a journal away.** Where a log with bytes is at `L` now, go on
-   with step 4 there. Otherwise take its step 5, also where you have the very file:
-   - Take the newest file that you have. One that you took from a program, that it wrote by `db.writeCopy(to:)`, or that was
-     renamed, is newer than every backup. With an emptied file, no such copy and no backup you have none.
-   - Where you took a log out together with that file, or found it beside the file, copy that log back too: first the log to
-     `L`, then the file to `F`. Without it the last writes are missing. The log that would damage the file is one of another
-     moment, and this one is of the same.
+2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
+   none to copy in its step 1, and `lsof 'L'` names a program only where a log of no bytes is there. A program can still have
+   the log, deleted, or it was renamed with the file: steps 2 and 4 there look for it. A program that has the database open can
+   also have written a log at `L` since. So look with `ls -l 'L'` again before you ask a program for its rows and before you end
+   one, and where one with bytes is there, copy it to a new folder.
 
 ## A file that was replaced during the open
 

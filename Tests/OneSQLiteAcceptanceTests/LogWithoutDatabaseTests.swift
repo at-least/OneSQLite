@@ -706,7 +706,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// As README says under "An empty file without a log": the end of the program copies no log into a file that has another name
+  /// As README says under "A log without its database": the end of the program copies no log into a file that has another name
   /// now, and leaves the two together.
   @Test func aLogMovedTogetherWithItsFileStaysBesideItAtTheProgramsEndAndHasTheLastWrites()
     async throws
