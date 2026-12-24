@@ -546,8 +546,9 @@ of "A log without its database" below.
 
 An open throws `SQLiteError.logWithoutDatabase` where the file of a database is missing or empty, and its log is still there
 with bytes in it. Something deleted, renamed, moved or emptied the file. The log may hold the last writes, which may be in no
-other file, and the open left it as it was. These steps save what can still be had. What a running program has is gone with
-its end, so a step that is taken wrong, or before its turn, loses rows.
+other file, and the open left it as it was. The open is not tried again before the steps are taken, for the reason that
+stands above those of "An empty file without a log" below. These steps save what can still be had. What a running program has
+is gone with its end, so a step that is taken wrong, or before its turn, loses rows.
 
 Where the database was deleted on purpose, and nobody needs its rows, the steps are not for you. End the programs that use
 it, and then delete the log.
@@ -758,6 +759,12 @@ which says so, where the folder that the program runs in was deleted, as one tha
 an absolute path. The steps are for all three. Nothing in the folder tells which of these is so: another program is making
 its database in the empty file now; no database was there yet; or one was there, and its file was emptied, or was renamed or
 deleted, with an empty one made in its place or none. A step that is taken wrong, or before its turn, can lose rows.
+
+**Do not try the open again until the steps are taken**, and have no program try it until it is let in: a refusal can end by
+itself, and an open that goes through then is no sign that the rows are safe. It is so where a program still has the database
+open whose file was emptied. Its next write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`. Once
+SQLite has copied that log into the file, an open can go through, and finds what was written since. The rest may be in the
+memory of that program alone: a read of it fails as "malformed", at the first such row and not before.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.

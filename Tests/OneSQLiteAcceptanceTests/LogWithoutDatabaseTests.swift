@@ -996,6 +996,55 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }.printed
   }
 
+  /// As a program that opens again and again until it is let in. SQLite copies the pages that were written since into the empty
+  /// file, and the first page with them where a write made the database longer: the file is then a database again, and those
+  /// pages that no write touched are zeros. The copy is asked for here; SQLite makes it by itself once the log is long.
+  @Test func theRefusalOfAnEmptiedFileEndsByItselfAndTheOpenThatGoesThroughLacksRows() async throws
+  {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let program = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await program.write { tx in
+        for table in ["t", "u"] {
+          try tx.execute("CREATE TABLE \(identifier: table) (\"x\" INTEGER NOT NULL) STRICT")
+        }
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      }
+      try await program.emptyWriteAheadLog()
+      let emptied = unsafe truncate(path, 0)
+      try #require(emptied == 0, "errno \(errno)")
+      let open = { try SQLiteDatabase(path: path, file: .mustExist) }
+      #expect(throws: SQLiteError.emptyFile(path: path, log: path + "-wal")) { _ = try open() }
+
+      try await program.write { tx in
+        for x in 1...2000 { try tx.execute("INSERT INTO \"u\" (\"x\") VALUES (\(x))") }
+      }
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try open()
+      }
+
+      try await program.emptyWriteAheadLog()
+      let second = try open()
+      let ofU: Int64 = try await second.read { tx in try tx.oneValue("SELECT count(*) FROM \"u\"") }
+      #expect(ofU == 2000)
+      let refused = await #expect(throws: SQLiteError.self) { try await rowCountOfT(in: second) }
+      guard case .failed(let failure) = refused else {
+        Issue.record(
+          "a read of the lost page threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
+        return
+      }
+      #expect(failure.isCorrupt)
+      let stillThere: [Int64] = try await program.write { tx in
+        try tx.values("SELECT \"x\" FROM \"t\"")
+      }
+      #expect(stillThere == [1], "the program has the row in the memory of its writer")
+      #expect(try await program.lostFiles().isEmpty)
+      await second.close()
+      await program.close()
+    }
+  }
+
   /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
   /// is in the log alone. The close copies the log into the emptied file and deletes the log, but not where the database is
   /// more than 64 KiB larger than the two: SQLite then takes the log for damaged and leaves both.

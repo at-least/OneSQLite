@@ -282,11 +282,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///   itself takes the file back to no bytes, by the journal (`-journal`) beside it, which it deletes;
   /// - a file in which another process is making a database now.
   ///
-  /// So a program that catches this stops and tells its user. It does not delete the file, which can be the one that the
-  /// other process is making its database in. It opens the file as `.madeIfMissing` by itself only where it is sure that no
-  /// database it needs was at that path: that open makes a new, empty database there and deletes a journal beside it. This
-  /// refusal leaves the journal as it is where the file had no bytes; where it took the file back to none, SQLite has deleted
-  /// it, and a log that stood there.
+  /// So a program that catches this stops and tells its user, and tries the open again only once the steps are taken: the
+  /// refusal can end by itself, with rows lost, as README says above the steps. It does not delete the file, which can be
+  /// the one that the other process is making its database in. It opens the file as `.madeIfMissing` by itself only where it
+  /// is sure that no database it needs was at that path: that open makes a new, empty database there and deletes a journal
+  /// beside it. This refusal leaves the journal as it is where the file had no bytes; where it took the file back to none,
+  /// SQLite has deleted it, and a log that stood there.
   ///
   /// The journal beside a file with no bytes holds no row of a database written in WAL alone, as each of this package's is: only
   /// the making of the file and its change to WAL are journaled. Of one that another program writes in another journal mode it
@@ -313,10 +314,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `path` would replace the link, and be opened without the log and its writes. Where the path is not UTF-8, by a
   /// link or by the working folder, `log` cannot name the file, as a String cannot.
   ///
-  /// A program that catches this stops and tells its user. The steps by which the rows are brought back, each with its reason,
-  /// stand in README alone, under "A log without its database", which the error's words link to. By itself, only a program
-  /// whose database can be made anew from elsewhere, a cache, deletes the file at `log` and opens again, and only where no other
-  /// program and no second run of it opens that path: one that has opened it since has its live log there.
+  /// A program that catches this stops and tells its user. This refusal can end by itself too, as that of `emptyFile`. The
+  /// steps by which the rows are brought back, each with its reason, stand in README alone, under "A log without its
+  /// database", which the error's words link to. By itself, only a program whose database can be made anew from elsewhere, a
+  /// cache, deletes the file at `log` and opens again, and only where no other program and no second run of it opens that
+  /// path: one that has opened it since has its live log there.
   ///
   /// A log of no bytes holds nothing and is no reason to refuse, nor is a journal, nor a folder at the log's path.
   ///
