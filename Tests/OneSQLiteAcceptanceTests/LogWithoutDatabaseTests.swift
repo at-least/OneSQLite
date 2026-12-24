@@ -560,20 +560,54 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// The encoding of a database's texts, which stands in the first 100 bytes of its file and nowhere else.
+  enum TextEncoding: String, CaseIterable, CustomTestStringConvertible {
+    case utf8 = "UTF-8"
+    case utf16le = "UTF-16le"
+    case utf16be = "UTF-16be"
+    var testDescription: String { rawValue }
+  }
+
+  /// The line of README that writes the encoding into a file that lost it, of which README gives the one for UTF-16le whole.
+  private func lineOfREADMEThatWrites(_ encoding: TextEncoding) throws -> String? {
+    let ofUTF16le = try commandOfREADME(
+      "printf '\\002' | dd of=copy/app.db bs=1 seek=59 conv=notrunc")
+    switch encoding {
+    case .utf8: return nil
+    case .utf16le: return ofUTF16le
+    case .utf16be:
+      _ = try commandOfREADME("For `UTF-16be` it has `'\\003'` in place of `'\\002'`")
+      return ofUTF16le.replacing("\\002", with: "\\003")
+    }
+  }
+
   /// By the very commands of README, under "Read the rows out of a damaged file", in the order in which its step 2 gives them.
-  @Test(arguments: Harm.allCases)
-  func theCommandsOfREADMEReadEveryRowOutOfADamagedFileAndItsLog(_ harm: Harm) async throws {
-    let makeAFileOfTheLog = try Self.makeAFileOfTheLog.map(commandOfREADME)
+  @Test(arguments: Harm.allCases, TextEncoding.allCases)
+  func theCommandsOfREADMEReadEveryRowOutOfADamagedFileAndItsLog(
+    _ harm: Harm, _ encoding: TextEncoding
+  ) async throws {
+    var makeAFileOfTheLog = try Self.makeAFileOfTheLog.map(commandOfREADME)
+    let writeTheEncoding = try lineOfREADMEThatWrites(encoding)
+    if let writeTheEncoding { makeAFileOfTheLog.insert(writeTheEncoding, at: 3) }
     let recover = try commandOfREADME(Self.takeTheRowsOut)
     let write = try commandOfREADME(Self.writeTheRows)
     let beginningOfZeros = try commandOfREADME(
       "dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc")
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
-      let made = try await freshDatabase(folder)
-      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let begun = try await shell(
+        "sqlite3 test.db \"PRAGMA encoding = '\(encoding.rawValue)'; CREATE TABLE first (x); DROP TABLE first\"",
+        in: folder)
+      try #require(begun == "")
+      let made = try SQLiteDatabase(path: path, file: .mustExist)
+      try await made.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL, \"text\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\", \"text\") VALUES (1, 'the é of 𝄞')")
+      }
       if !harm.needsTheWholeLog { try await made.emptyWriteAheadLog() }
-      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      try await made.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\", \"text\") VALUES (2, 'a later one')")
+      }
       let file = try harm.harm(Data(contentsOf: URL(filePath: path)))
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       await made.close()
@@ -605,6 +639,16 @@ private let refusedForTheLog = everyKind.flatMap { file in
         if harm.isRefusedAtFirst {
           try makeTheCopy()
           _ = try await shell(beginningOfZeros, in: folder)
+          if let writeTheEncoding { _ = try await shell(writeTheEncoding, in: folder) }
+          said = try await shell(recover, in: folder)
+        } else if harm == .zeros, let writeTheEncoding {
+          _ = try await shell(write, in: folder)
+          #expect(
+            try await shell("sqlite3 rows.db .tables", in: folder) == "",
+            "without its encoding the file gives no table, of which README tells")
+          try FileManager.default.removeItem(at: folder.appending(path: "rows.db"))
+          try makeTheCopy()
+          _ = try await shell(writeTheEncoding, in: folder)
           said = try await shell(recover, in: folder)
         }
       }
@@ -617,12 +661,13 @@ private let refusedForTheLog = everyKind.flatMap { file in
       if harm.leavesALogWithoutTheFirstPage {
         #expect(
           try await shell(
-            "sqlite3 rows.db 'SELECT \"c0\" FROM \"lost_and_found\" ORDER BY 1' .tables", in: folder
-          )
-            == "1\n2\nlost_and_found\n")
+            "sqlite3 rows.db 'SELECT \"c0\", \"c1\" FROM \"lost_and_found\" ORDER BY 1' .tables",
+            in: folder) == "1|the é of 𝄞\n2|a later one\nlost_and_found\n")
       } else {
-        let found = folder.appending(path: "rows.db").path
-        #expect(try await rows(ofDatabaseAt: found, .mustExist) == [1, 2])
+        #expect(
+          try await shell(
+            "sqlite3 rows.db 'SELECT \"x\", \"text\" FROM \"t\" ORDER BY 1' .tables", in: folder)
+            == "1|the é of 𝄞\n2|a later one\nt\n")
       }
     }
   }

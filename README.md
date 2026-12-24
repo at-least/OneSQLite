@@ -1118,6 +1118,8 @@ row after the last one that you have can be missing.
        "malformed", the database was larger: begin again with a larger number after `seek=`. It is right where it prints
        three numbers, of which the first is 0 and the other two are the same. The file then has the length of the lost one,
        with the pages of the log in it, and zeros for every other.
+     - For a database in UTF-16 one more line goes after the third, that of the point on the encoding below. Without it the
+       texts of a log that has no first page are lost, and nothing says so.
      - Make no table in that file, as its page can be one that the log has, whose rows would then be read as those of that
        table.
 
@@ -1125,10 +1127,27 @@ row after the last one that you have can be missing.
      in `lost_and_found`, of which a point below speaks. They are those on the pages that were written since, old rows among
      them. Every other row of the lost file is in no place but a backup.
    - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes
-     of its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. Then give the commands
-     again, with new names for all that they write. Where it says so again, as of a file of a few bytes, nothing of the
-     database is left in the file: count it as lost, and take the point before this one with the log. Without a log it gives
-     no row.
+     of its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. They hold the encoding of
+     the texts: for a database in UTF-16 give the line of the next point after this one. Then give the commands again, with new
+     names for all that they write. Where the first says so again, as of a file of a few bytes, nothing of the database is
+     left in the file: count it as lost, and take the point before this one with the log. Without a log it gives no row.
+   - **Write the encoding of a database in UTF-16 into the file** where the first 100 bytes were lost, by your zeros or by the
+     damage, and where you make the file out of a log. Where the log has the first page the line is not needed, and does no
+     harm. The encoding stands in the bytes 56 to 59, and SQLite reads zeros there as UTF-8. No command says an error then:
+     `rows.db` has no table and no row, though the file has pages, or the texts in `lost_and_found` are empty, cut after a
+     letter, or of wrong letters. `PRAGMA encoding` in the backup says the encoding, or whoever wrote the program knows it.
+     For `UTF-16le` give this line in a new copy, after the zeros where you write them, or after the third line of those that
+     make a file out of a log, and then the commands that follow:
+
+     ```
+     printf '\002' | dd of=copy/app.db bs=1 seek=59 conv=notrunc
+     ```
+
+     - For `UTF-16be` it has `'\003'` in place of `'\002'`. For `UTF-8` nothing is to be written.
+     - A `PRAGMA encoding` in the first line of those that make a file out of a log does not do it: SQLite writes the encoding
+       into a file with its first table.
+     - Where nobody knows the encoding, take the commands without the line, with `'\002'` and with `'\003'`, each in a new
+       copy and with new names. The right one is that with which the tables come, or the texts can be read.
    - The second and the third command print `defensive off`, which is no error. **Any other line of theirs says that a
      statement of `rows.sql` did not do its work**, which writes a row, or makes a table, an index or a trigger. The line
      names its first line, as `near line 689`, and `sed -n '689p' rows.sql` prints that one.
