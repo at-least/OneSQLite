@@ -551,20 +551,25 @@ that was moved or renamed without its log opens without a word and without them.
 joined with that log again: put beside the file after it, the log damages the database. So take these steps before a program
 is given the new path. Nothing is wrong yet, and where the two were moved together you are soon done.
 
-`F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where a link stands at the new path, `F` is the target
-of the link. The old path is the one by which programs had the database open last. Delete nothing in these steps.
+`F` is the new path of the file here, and `L` is `F` with `-wal` after it. Where a link stands at the new path, `F` is the
+target of the link. The old path is the one by which programs had the database open last. Where a step here sends you to
+another section, its `F` and its `L` are these two, those of the new path. Delete nothing in these steps.
 
-1. **See that no program runs on the database by its old path or by another than `F`, and start none before step 5.** Step 1
-   of "A log without its database" below says how such programs are found and kept out: take it with the old path as its `F`,
-   and then with the new one. `sudo lsof 'F'` names each program that has the moved file open too, by whatever path it opened
-   it, but for one whose file a move to another volume deleted.
-   - Where one has the database open that was not started with `F` since the move, step 2 there says how it is ended with no
-     row lost. Take it, and come back here where it finds that the file and the log of the program were moved or renamed
-     within their volume, or are where they were. Where it finds that one of the two was emptied or deleted, as a move to
-     another volume deletes it under a program that runs, take the steps there to their end, with the new path as `F`, and
-     none here.
+1. **End each program that has had the database open since before the move, and start none before step 5.**
+   - Run `sudo lsof 'F'`, with the path in single quotes. It names each program that has the file open, by whatever path it
+     opened it. Run `sudo lsof +L1` too, which lists the open files of every program that were deleted: the old path is in it
+     where a move to another volume deleted the file or the log under a program. Of the old path itself `lsof` says that
+     there is no such file, which is as it should be. Where a file is there again, a program made it since, as a new
+     database: end that program too. No other program need be looked for, as one that has the file not open has no row of it.
+     But see that none is started with the old path, by itself or by a supervisor: it could make a new database there.
    - Ask who moved the file, and who runs the programs, whether one was started with `F` as its path since the move, as steps
-     3 and 4 go by that. One that was may run on, but where step 3 ends it.
+     3 and 4 go by that. One that was may run on, but where step 3 ends it. The next two points are for each other one that
+     was named.
+   - *`sudo lsof +L1` names neither the file nor the log of the program, and nobody emptied one of the two or wrote over it.*
+     End the program by its own way or by `sudo kill <pid>`, and where a supervisor starts it again, through the supervisor.
+     See that `sudo lsof 'F'` names it no more, and only then go on. While it runs, move no log: it writes into it still.
+   - *In every other case* the program can be the only one that has the rows. End nothing, and take "A log without its
+     database" below to its end in place of the steps here.
 2. **Look for the log and the journal of the database**, with `ls -l` in the old folder and in the new one: each file with
    `-wal` or with `-journal` in its name.
    - One of 0 bytes holds nothing, and counts as none in what follows. One with `-shm` in its name holds no rows. Leave them
