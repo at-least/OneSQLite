@@ -878,7 +878,7 @@ without one. Then ask it for its rows as any other.
    - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
      read of a whole table fails at the first that is missing, or gives there what was written over it. Read one key at a
      time, or a few where they are too many, and then each key of a read that failed alone.
-   - The error does not name the key, so have the program print it before each read, as `SELECT '1000';` does. Where the
+   - The error does not name the key, so have the program print it before each read, as `SELECT '-- 1000';` does. Where the
      program takes a text alone for an answer, as with `[String]` in this package, a number is refused: write
      `CAST(max("id") AS TEXT)`, and read the version with `SELECT CAST("user_version" AS TEXT) FROM pragma_user_version`.
    - After a disk I/O error SQLite has ended the transaction: give `BEGIN IMMEDIATE` again before the next read. After any
