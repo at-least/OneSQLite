@@ -37,14 +37,14 @@ import Testing
     #expect(copy.takeFirst() == 2)
   }
 
-  /// Freed one inside another, a million elements take more stack than a thread has, and the program ends there. Nodes that
-  /// hold each other do so unless the compiler sees the chain, as it does where the link is a plain `Node?`.
-  @Test func aLongOneIsLetGoWithoutAStackThatGrowsWithIt() {
+  /// A burst of waiting calls gives its memory back, and not only what the calls held.
+  @Test func oneThatWasEmptiedHoldsNoMemory() {
     var queue = FirstInFirstOut<Int>()
-    for element in 0..<1_000_000 { queue.append(element) }
-    #expect(queue.takeFirst() == 0)
-    queue = FirstInFirstOut()
-    #expect(queue.takeFirst() == nil)
+    for element in 0..<10_000 { queue.append(element) }
+    for _ in 0..<9_000 { _ = queue.takeFirst() }
+    #expect(queue.places.capacity < 4_000, "1000 elements are left")
+    while queue.takeFirst() != nil {}
+    #expect(queue.places.capacity == 0)
   }
 
   /// What an element holds goes with it: a call that was run must not keep its body until the next one comes.
