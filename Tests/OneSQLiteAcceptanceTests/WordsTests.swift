@@ -297,7 +297,7 @@ private let checkTheStatement =
       let words = refused?.description ?? ""
       #expect(
         words
-          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database",
+          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database",
         "a file in a folder that is not there says: \(words)")
     }
   }

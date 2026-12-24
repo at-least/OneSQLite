@@ -90,20 +90,105 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
-  @Test func theLongestPathThatAnErrorNamesIsOpenedAndNoLongerOne() async throws {
+  /// A path of the length wanted in `folder`, which is made longer by folders that are made.
+  private func path(of length: Int, in folder: URL) throws -> String {
+    var home = try realPath(folder)
+    while home.utf8.count < length - 104 { home += "/" + String(repeating: "a", count: 49) }
+    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+    home += "/"
+    return home + String(repeating: "b", count: length - home.utf8.count)
+  }
+
+  @Test(arguments: [SQLiteFile.mustBeNew, .madeIfMissing])
+  func aPathOf504BytesIsOpened(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
-      var path = try realPath(folder)
-      while path.utf8.count < 400 { path += "/" + String(repeating: "a", count: 49) }
-      try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-      path += "/"
-      path += String(repeating: "b", count: 504 - path.utf8.count)
-      await (try SQLiteDatabase(path: path, file: .madeIfMissing)).close()
+      let path = try path(of: 504, in: folder)
+      await (try SQLiteDatabase(path: path, file: file)).close()
+      await (try SQLiteDatabase(path: path, file: .mustExist)).close()
+    }
+  }
+
+  /// SQLite writes out a path of 511 bytes and refuses to open it, and does not write out one of 512. No error may say to
+  /// make a file there, and none is made.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew], [505, 511, 512])
+  func aLongerPathIsRefusedForItsLengthAndNoFileIsMade(_ file: SQLiteFile, _ length: Int)
+    async throws
+  {
+    try await withScratch { folder in
+      let path = try path(of: length, in: folder)
       let refused = #expect(throws: SQLiteError.self) {
-        _ = try SQLiteDatabase(path: path + "b", file: .madeIfMissing)
+        _ = try SQLiteDatabase(path: path, file: file)
       }
       #expect(
-        refused?.description.contains(
-          "the path must have no more than 504 bytes once every link in it is followed") == true)
+        refused?.description
+          == "cannot open `\(path)`: written out from `/`, with every link in it followed, the path has \(length) bytes, and SQLite takes no more than 504: give one that is shorter from `/` on. Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved"
+      )
+      guard case .cannotOpen(path, nil, _) = refused else {
+        Issue.record("want SQLiteError.cannotOpen with the path and no log")
+        return
+      }
+      let home = URL(filePath: path).deletingLastPathComponent().path
+      #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
+    }
+  }
+
+  /// The longest name of a new file is one with room for `-journal` in the 255 bytes that the file systems of these machines
+  /// take of a name.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew], [248, 255])
+  func aNameWithNoRoomForTheFilesBesideItIsRefusedForThatAndNoFileIsMade(
+    _ file: SQLiteFile, _ length: Int
+  ) async throws {
+    try await withScratch { folder in
+      let home = try realPath(folder)
+      let fits = home + "/" + String(repeating: "n", count: 247)
+      await (try SQLiteDatabase(path: fits, file: .mustBeNew)).close()
+      try FileManager.default.removeItem(atPath: fits)
+      let path = home + "/" + String(repeating: "n", count: length)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      #expect(refused?.description == wordsOfTheName(path, of: length))
+      #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
+    }
+  }
+
+  private func wordsOfTheName(_ path: String, of length: Int) -> String {
+    "cannot open `\(path)`: the name of the file has \(length) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough. Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved"
+  }
+
+  /// One that was renamed. With 251 bytes there is room for `-wal`, and SQLite makes no journal for a database in WAL mode.
+  @Test func aDatabaseWithALongNameIsOpenedWhereItsLogHasRoomAndElseRefusedForTheName()
+    async throws
+  {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder)
+      try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      await made.close()
+      let home = try realPath(folder)
+      let fits = home + "/" + String(repeating: "n", count: 251)
+      try FileManager.default.moveItem(atPath: home + "/test.db", toPath: fits)
+      let db = try SQLiteDatabase(path: fits, file: .mustExist)
+      #expect(try await rowCountOfT(in: db) == 1)
+      await db.close()
+      let path = fits + "n"
+      try FileManager.default.moveItem(atPath: fits, toPath: path)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(refused?.description == wordsOfTheName(path, of: 252))
+    }
+  }
+
+  @Test func aNameThatNoFileCanHaveIsRefusedForItsLength() async throws {
+    try await withScratch { folder in
+      let path = folder.path + "/" + String(repeating: "n", count: 256)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(
+        refused?.description
+          == "cannot open `\(path)`: the path, or one name in it, is longer than the system takes: give a shorter one. Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved"
+      )
     }
   }
 
@@ -141,6 +226,31 @@ private func notADatabase(_ file: String) -> String {
             #expect(failure.step == .openCheck)
           }
           await (try SQLiteDatabase(path: app.path + "/app.db", file: .mustExist)).close()
+        }
+      }
+    }
+  #endif
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// In a process of its own, as it changes the working folder.
+    @Test func aShortPathInADeepWorkingFolderIsToldHowLongItIsWrittenOut() async {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          var home = try realPath(folder)
+          while home.utf8.count < 410 { home += "/" + String(repeating: "a", count: 49) }
+          home += "/"
+          home += String(repeating: "a", count: 516 - home.utf8.count)
+          try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+          #expect(FileManager.default.changeCurrentDirectoryPath(home))
+          let refused = #expect(throws: SQLiteError.self) {
+            _ = try SQLiteDatabase(path: "app.db", file: .mustBeNew)
+          }
+          #expect(
+            refused?.description.hasPrefix(
+              "cannot open `app.db`: written out from `/`, with every link in it followed, the path has 523 bytes, and SQLite takes no more than 504: "
+            ) == true)
+          #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
         }
       }
     }
@@ -190,7 +300,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
     }
   }
@@ -311,7 +421,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
     }
   }
@@ -338,7 +448,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): No such file or directory; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): No such file or directory; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
     }
   }

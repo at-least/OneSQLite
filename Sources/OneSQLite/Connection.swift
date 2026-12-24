@@ -771,6 +771,7 @@ struct ReadLimit: Sendable {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
+    try Self.refuseNameTooLongForANewFile(path, busyTimeout: busyTimeout)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -791,9 +792,34 @@ struct ReadLimit: Sendable {
       throw Self.refusedToOpen(
         path, log: nil,
         saying:
-          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
+          "\(FileLayer.wordsOfADeletedFolder). If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
         busyTimeout: busyTimeout)
     }
+    // before a file is made that no open would take
+    if let words = FileLayer.wordsOfAPathTooLong(path) {
+      throw Self.refusedAsTooLong(path, log: nil, saying: words, busyTimeout: busyTimeout)
+    }
+  }
+
+  /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log.
+  private static func refuseNameTooLongForANewFile(_ path: String, busyTimeout: Duration)
+    throws(SQLiteError)
+  {
+    guard let resolved = FileLayer.resolved(path), !FileLayer.holdsSomething(at: resolved),
+      let words = FileLayer.wordsOfANameTooLong(path)
+    else { return }
+    throw Self.refusedAsTooLong(
+      path, log: log(ofDatabaseAt: path), saying: words, busyTimeout: busyTimeout)
+  }
+
+  private static func refusedAsTooLong(
+    _ path: String, log: String?, saying words: String, busyTimeout: Duration
+  ) -> SQLiteError {
+    refusedToOpen(
+      path, log: log,
+      saying:
+        "\(words). Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved",
+      busyTimeout: busyTimeout)
   }
 
   /// Nil for a path that SQLite takes for that of a file.
@@ -1189,7 +1215,7 @@ struct ReadLimit: Sendable {
         unsafe opened.map { unsafe String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
       let reason = unsafe opened.map { unsafe sqlite3_system_errno($0) } ?? 0
       unsafe sqlite3_close_v2(opened)
-      // where SQLite takes the path itself for none, as too long or by a link to itself, ENOENT is of a folder on the way there
+      // where SQLite takes the path itself for none, as by a link to itself, ENOENT is of a folder on the way there
       let isMissing =
         file != .madeIfMissing && Self.isOfNoFile(reason)
         && (reason == ENOTDIR || FileLayer.resolved(path) != nil)
@@ -1251,7 +1277,12 @@ struct ReadLimit: Sendable {
   /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's.
   func refusalToOpen(_ path: String, for error: SQLiteError) -> SQLiteError {
     switch error {
-    case .failed(let cause), .busy(let cause): .cannotOpen(path: path, log: ownLog, cause)
+    case .failed(let cause), .busy(let cause):
+      if cause.code == SQLITE_CANTOPEN, let words = FileLayer.wordsOfANameTooLong(path) {
+        Self.refusedAsTooLong(path, log: ownLog, saying: words, busyTimeout: busyTimeout)
+      } else {
+        .cannotOpen(path: path, log: ownLog, cause)
+      }
     default: error
     }
   }

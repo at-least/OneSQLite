@@ -630,7 +630,7 @@ extension SQLiteFailure {
     case SQLITE_IOERR:
       "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
     default:
-      "its folder must exist, this process must be allowed to read and write there, the path must have no more than \(FileLayer.longestPath) bytes once every link in it is followed, and a file already there must be a SQLite database"
+      "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
     }
   }
 
