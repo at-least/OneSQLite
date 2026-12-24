@@ -535,6 +535,15 @@ Two things hold for every step of this section, and for those of the other secti
 Where a step says to open the database again, start a program that uses it, which opens it as `.mustExist` where a step names
 no other way. From then on, and not before, you may also look at it with `sqlite3`.
 
+**Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way that
+it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do three things
+for it:
+
+- See that nothing is at `F`. Move an empty file there to a new folder too, but only where `sudo lsof 'F'` names no program:
+  one that has it open can be making a database in it now, and that one is the database then.
+- Give the program `F` itself as the path of its database, and not that of a link: an open through a link to nothing is refused.
+- Once the database is there, end the program, and start it in its usual way, with its usual path.
+
 1. **Find the programs that have the database open, keep every other one out, and copy the log.**
    - Run `sudo lsof 'L'` on the machine itself, with the path in single quotes. It names the programs that have the log open,
      each with its PID. Without the quotes it finds nobody for a path with a space in it, without root it leaves out the
@@ -648,7 +657,7 @@ no other way. From then on, and not before, you may also look at it with `sqlite
      `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this order an open between
      the two is refused. In the other it would find a sound database that lacks the last writes.
    - Open the database again. Where nobody found what took the file or the log, tell the owner of the data so first. Where
-     you have neither rows nor a file, open it as `.madeIfMissing`, which makes a new, empty database at `F`.
+     you have neither rows nor a file, make a new, empty database, as it is said above these steps.
    - What was written after your file was made, or was written over, and that no program gave, is missing from the database
      now. The log of step
      1, or one that you took out of a program, may hold it, and so may a file that you moved away from `F`, but no step here
@@ -665,8 +674,8 @@ wrong, or before its turn, can lose rows.
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
 
 1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
-   - Where none was, open the path as `.madeIfMissing`. That makes a new, empty database, and opens the one that another
-     program has made there meanwhile. You are done, and do not take step 2.
+   - Where none was, make a new, empty database, as "A log without its database" says above its steps. You are done, and do not
+     take step 2.
    - Where one was there, or you cannot find it out, go on to step 2.
 
 2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
@@ -677,10 +686,12 @@ here sends you to a step of that section, take it as it stands there, with what 
 
 ## A file that is no database
 
-An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and does
-not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over the
-database or its beginning. Or the path is wrong: then give the right one, and leave the file as it is. Where a database was at
-the path, or you do not know, take these steps. One that is taken wrong, or before its turn, can lose rows.
+An open throws `SQLiteError.cannotOpen` with the words "file is not a database" where the file at the path has bytes and
+does not begin as a database does, with a log beside it or without. Something put another file at the path, or wrote over
+the database or its beginning. Or the path is wrong: then give the right one, and leave the file as it is. Where the owner
+of the data says that no database was ever at the path, move the file to a new folder, and make a new, empty database, as "A
+log without its database" says above its steps. Otherwise take these steps. One that is taken wrong, or before its turn, can
+lose rows.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above.
 
