@@ -133,8 +133,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   and until then the file at the path is no copy to use. Only its owner may read the file.
 - `db.lostFiles()` says which of the database's file and its log the path no longer leads to, and how each was lost: nothing
   is at its path any more, another file is there, or it was emptied. It is empty where all is well. Reads and writes go on
-  without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It reads no row and waits for no write, and
-  looks only when it is called.
+  without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It reads no
+  row and waits for no write, and looks only when it is called.
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
   program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
@@ -313,6 +313,82 @@ that reads a file and closes it gives up the locks its own SQLite holds on that 
 database open, no other process may. It does not show that a full-text index is clean: the index keeps each word apart, and
 of some only the end, until it is told not to, as said above.
 
+## Watch the files of an open database
+
+Another program, a script or a person can delete, move, replace or empty the files of a database while a program has it open.
+That program's reads and writes go on without an error, but for some of an emptied file. Who opens the path then does not get this database, and what is
+written can be gone with the end of the last program that has the lost file or log open. So a program that runs for long asks
+`db.lostFiles()`, each second for one, and saves its rows while it still has them:
+
+```swift
+/// Called until it returns true, each time a second after the last call has returned, and never twice at once: a file is
+/// lost then, and a person was told.
+func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throws -> Bool {
+  let lost = try await db.lostFiles()
+  if lost.isEmpty { return false }
+  // the program's own: it takes no more work, and this returns when no write is under way
+  await stopWork()
+  let copy = "\(folder)/saved-\(UUID().uuidString).db"
+  do {
+    try await db.writeCopy(to: copy)
+    await tellAPerson(
+      "\(lost). A whole copy is at \(copy). Do not end this program before you have looked at it."
+    )
+  } catch {
+    await tellAPerson(
+      "\(lost). No copy was written: \(error). Do not end this program: it alone may have the rows."
+    )
+  }
+  return true
+}
+```
+
+- The copy lacks what is written after the call, so the work stops first.
+- `folder` is another one than the database's, best on another disk: what took the files can take the copy too.
+- The program runs on after that, and calls neither `db.close()` nor `db.vacuum()` nor `db.emptyWriteAheadLog()`: each can
+  write the log into a file that was emptied, and the close can delete a log at the path, also one of another program. It does
+  not end itself: a supervisor would start it again, and it would open what is at the path now.
+- `writeCopy(to:)` throws where pages of an emptied file are in no log. What this program still has can then be read out of it
+  by the steps of "Have a running program give its rows" below alone. A copy that failed as a disk was full needs another
+  call. So give the program a way to be told either while it runs, before that is needed. Without one, what only the program
+  has is gone with its end.
+
+The person who is told takes these steps. `L`, `F` and the three rules are those of "A log without its database" below.
+
+1. **Keep every other program out, and copy the log**: take step 1 of "A log without its database". Where no log is at `L`,
+   leave out what it says of one. In both cases run `sudo lsof +L1` too, which lists the open files of every program that
+   were deleted. Meanwhile find out what took the file or the log, such as a script, a deploy, a restore or a job that cleans
+   up, and see that it does not do so again. Where nobody finds it, tell the owner of the data so before you open the database
+   again, on whichever way below: it can come back.
+2. **Find out whether the copy has everything.** It has where all of this is so:
+   - the program wrote one;
+   - no other program has the database open, neither the file at `F` nor one that was there before;
+   - nothing is at `F`, or an empty file;
+   - nothing is at `L`, or the program's own log. It is its own where `ls -i 'L'` prints the number that
+     `sudo lsof -p <pid>` has for the log under `NODE`. Any other, an empty one too, is that of another program.
+
+   Then go on to step 3. Otherwise another program can have rows that the copy lacks, or the rows are in the running program
+   alone. Go by what `ls -l` says is at the path now, and take the steps of another section to their end, in place of steps 3
+   to 5 here. The copy, where there is one, is what this program gave.
+   - A file with bytes is at `F`: take "A file that was replaced during the open" below, from its step 1. Its steps hold here
+     too, also where the file is the program's own and the log alone is lost, and though no open failed.
+   - No file is there, or an empty one, and a log with bytes is at `L`: take "A log without its database", from its step 2.
+   - Neither is there: take "An empty file without a log" below, from its step 2.
+
+   One thing comes before the step there that opens the database again. Two programs that had different files can each have
+   rows that the other lacks, also under the same keys, and a backup lacks what came after it. So compare what you are about to
+   open with each copy and with what the owner of the data knows of, and tell them which rows it lacks. Tell them too that a
+   log which you keep, or a file which the end of a program left, may still hold some, though no step here takes them out. Have
+   them say whether it is opened so: once it is open, new rows take the keys of those that are missing. No step here joins the
+   rows of two programs either: keep every file.
+3. **Look at the copy** as "Have a running program give its rows" below says. Where the owner of the data misses a row in it,
+   take the steps there before you end the program.
+4. **End the program**, by its own way or by `sudo kill <pid>`, and through the supervisor where it has one. Before that write
+   down the owner and the permissions of the lost file for the third rule, as the copy may be read by its own owner alone. On
+   Linux `sudo ls -lL /proc/<pid>/fd/<number>` shows them, and the program is not stopped for that.
+5. **Put the copy at `F`**: take step 3 of "A log without its database", and then its step 5, with the copy as the file that
+   you have.
+
 ## A log without its database
 
 An open throws `SQLiteError.logWithoutDatabase` where the file of a database is missing or empty, and its log is still there
@@ -405,8 +481,8 @@ no other way. From then on, and not before, you may also look at it with `sqlite
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
      program wrote to the database after the copy was begun. After such a write, rows can be missing from both your copy and
      the log.
-   - A copy made by `VACUUM INTO`, by `.backup` or from a dump never counts, however new it is, and the log can damage it.
-     Take step 5 with it.
+   - A copy made by `VACUUM INTO`, by `db.writeCopy(to:)`, by `.backup` or from a dump never counts, however new it is, and
+     the log can damage it. Take step 5 with it.
 
    With the very file in hand, do this in this order:
    1. Look whether there is still a file with bytes in it at `L`. Where the log is gone or has no bytes, and no program wrote
@@ -420,10 +496,11 @@ no other way. From then on, and not before, you may also look at it with `sqlite
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, or any copy that does not count
    in step 4. The log would damage it.
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
+   - Where a program gave a whole copy by `db.writeCopy(to:)`, that is the newest file that you have: copy it to `F`.
    - Where a program gave rows in step 2, take "Write copied rows into a backup" below, and copy the file that you have then
      to `F`.
-   - Where none gave any and you have a file, copy that to `F`. Where a log and a journal were kept together with it, copy
-     them before it, to `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this
+   - Where none gave a copy or rows and you have a file, copy that to `F`. Where a log and a journal were kept together with
+     it, copy them before it, to `L` and to `F` with `-journal` after its name, as SQLite finds them by these names alone. In this
      order an open between the two is refused. In the other it would find a sound database that lacks the last writes.
    - Open the database again. Where you have neither rows nor a file, open it as `.madeIfMissing`, which makes a new, empty
      database at `F`.
@@ -481,8 +558,8 @@ section, take it as it stands there, with what is said here for it.
 
 6. **Take step 3 of "A log without its database", which moves a journal away, and then its step 5.** Its step 4 is not for
    you, also where the file was renamed, as there is no log at `L`. For its step 5:
-   - Take the newest file that you have. One that you took from a program, or that was renamed, is newer than every backup.
-     With an emptied file and no backup you have none.
+   - Take the newest file that you have. One that you took from a program, that it wrote by `db.writeCopy(to:)`, or that was
+     renamed, is newer than every backup. With an emptied file, no such copy and no backup you have none.
    - Where you took a log out together with that file in step 4, or found it beside the file in step 3, copy that log back
      too: first the log to `L`, then the file to `F`. Without it the last writes are missing. The log that would damage the
      file is one of another moment, and this one is of the same.
@@ -528,6 +605,7 @@ what is there now:
    - For each different file that you copied make new folders to look into: the file alone, with each log that you copied,
      with each journal, and with the log and the journal of its own copy. Give them their names at the path, and open the
      file with `sqlite3` in these folders alone.
+   - A copy that a program wrote by `db.writeCopy(to:)` is one file more to look at, alone.
    - Show the owner the rows of each. An `ok` of `PRAGMA integrity_check` proves nothing: a mix gives it too, and a file that
      a journal has cut to no bytes. Any other answer says that the copy is wrong, but for lines that begin with
      `malformed inverted index for FTS5 table` or `fts5: `, which speak of a full-text index alone, and with
@@ -542,7 +620,8 @@ what is there now:
      there then.
    - Copy the right one to the path from step 3 or 4, as `sqlite3` changes the folders of step 5. Where the owner chose it
      with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
-     file that "Write copied rows into a backup" below makes of them. Open the database again.
+     file that "Write copied rows into a backup" below makes of them, or its copy by `db.writeCopy(to:)` as it is. Open the
+     database again.
    - Keep every folder and answer, and tell the owner which have rows of the other database.
 
 On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
@@ -570,7 +649,24 @@ programs are ended or run on.
 ## Have a running program give its rows
 
 Take these steps with each program that has the database open, and keep the answers in files elsewhere. One that cannot give
-its rows runs on as long as there is a chance that it will. Without one, end it: the rows are in a backup, or nowhere.
+its rows runs on as long as there is a chance that it will. Without one, end it: what no backup has
+of its rows is then in the log that you copied at most, out of which no step here takes it.
+
+**A program that can call `db.writeCopy(to:)` of this package gives all of them by it**, in one new file, and that stands in
+the place of all the steps below. It may have written one by itself, as "Watch the files of an open database" above says, and
+then it told where. What it wrote after that call is not in the copy: have it write another, to a new path, where it has.
+
+- Look at it in a new folder: copy it there, open that with `sqlite3`, and have the owner of the data say whether a row is
+  missing, by the keys or the counts of all rows and not by the newest alone. An `ok` of `PRAGMA integrity_check` proves
+  nothing alone. Where the program had met the log or the `-shm` file of another database beside its file, the copy can have
+  rows of both. Where the log or the `-shm` file was deleted under the program, and another one has opened the path since,
+  the copy can lack what that one wrote, also where it has ended.
+- Where the file was emptied, and has bytes again since, a long value can be wrong in the copy without an error. Show the
+  owner how it differs from the backup, by the `EXCEPT` of "Write copied rows into a backup" below.
+- Where the call throws, for a page that is gone or a read that fails, or the copy has rows of another database, it is of no
+  use: take the steps below for this program.
+- Otherwise write down the owner and the permissions of the program's files, where the third rule asks for them, end the
+  program, and go back to the step that sent you. The copy is a whole file: put no log beside it.
 
 A program that has the file open and not the log has read nothing yet. Where the file was emptied, end it, and ask it for no
 rows, as its first statement can delete the log. Where the file was deleted, it has all of it, and may be the last that has.

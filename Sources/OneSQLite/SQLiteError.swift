@@ -589,7 +589,7 @@ extension SQLiteFailure {
     // the last alone with the code SQLITE_IOERR_SHORT_READ: of the file, or of a log that was cut
     case SQLITE_CORRUPT, SQLITE_NOTADB,
       SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
-      "; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#have-a-running-program-give-its-rows; else look at the disks of the database and of the copy"
+      "; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
     default:
       "; look at the disks of the database and of the copy, and call again"
     }

@@ -1,0 +1,119 @@
+import Foundation
+import OneSQLite
+import TestSupport
+import Testing
+
+/// README's "Watch the files of an open database": its program, and then its person's steps where the copy has everything.
+@Suite struct WatchFilesTests {
+  private actor Seen {
+    private(set) var did: [String] = []
+    func add(_ deed: String) { did.append(deed) }
+  }
+
+  private struct Program {
+    let seen = Seen()
+
+    func stopWork() async { await seen.add("stopped the work") }
+    func tellAPerson(_ message: String) async { await seen.add("told: \(message)") }
+
+    /// Called until it returns true, each time a second after the last call has returned, and never twice at once: a file is
+    /// lost then, and a person was told.
+    func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throws -> Bool {
+      let lost = try await db.lostFiles()
+      if lost.isEmpty { return false }
+      // the program's own: it takes no more work, and this returns when no write is under way
+      await stopWork()
+      let copy = "\(folder)/saved-\(UUID().uuidString).db"
+      do {
+        try await db.writeCopy(to: copy)
+        await tellAPerson(
+          "\(lost). A whole copy is at \(copy). Do not end this program before you have looked at it."
+        )
+      } catch {
+        await tellAPerson(
+          "\(lost). No copy was written: \(error). Do not end this program: it alone may have the rows."
+        )
+      }
+      return true
+    }
+  }
+
+  private enum Fate: String, CaseIterable, CustomTestStringConvertible {
+    case fileDeleted = "the file was deleted"
+    case allDeleted = "the file, the log and the -shm file were deleted"
+    case renamed = "the file was renamed"
+    case emptied = "the file was emptied"
+    var testDescription: String { rawValue }
+
+    func befall(_ path: String) throws {
+      let files = FileManager.default
+      switch self {
+      case .fileDeleted: try files.removeItem(atPath: path)
+      case .allDeleted:
+        for end in ["", "-wal", "-shm"] { try files.removeItem(atPath: path + end) }
+      case .renamed: try files.moveItem(atPath: path, toPath: path + ".renamed")
+      case .emptied: try #require(unsafe truncate(path, 0) == 0)
+      }
+    }
+  }
+
+  @Test(arguments: Fate.allCases)
+  private func theCopyThatTheWatchingProgramWritesTakesThePlaceOfTheLostFiles(_ fate: Fate)
+    async throws
+  {
+    try await withScratch { folder in
+      let (path, saved) = (folder.appending(path: "test.db").path, folder.appending(path: "saved"))
+      let moved = folder.appending(path: "moved")
+      for new in [saved, moved] {
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: false)
+      }
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let program = Program()
+      #expect(try await !program.saveIfAFileIsLost(from: db, into: saved.path))
+      #expect(await program.seen.did == [])
+      try fate.befall(path)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+
+      #expect(try await program.saveIfAFileIsLost(from: db, into: saved.path))
+      let copies = try FileManager.default.contentsOfDirectory(atPath: saved.path)
+      let copy = saved.appending(path: try #require(copies.first)).path
+      #expect(copies.count == 1)
+      let did = await program.seen.did
+      try #require(did.count == 2)
+      #expect(did[0] == "stopped the work")
+      #expect(did[1].contains("A whole copy is at \(copy)."))
+
+      await db.close()
+      for end in ["", "-wal", "-journal"] where FileManager.default.fileExists(atPath: path + end) {
+        try FileManager.default.moveItem(
+          atPath: path + end, toPath: moved.appending(path: "test.db" + end).path)
+      }
+      try FileManager.default.copyItem(atPath: copy, toPath: path)
+      let again = try SQLiteDatabase(path: path, file: .mustExist)
+      #expect(try await again.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") } == [1, 2])
+      await again.close()
+    }
+  }
+
+  @Test func theProgramOfREADMEIsTheOneTestedHere() throws {
+    func program(in text: String) throws -> [String] {
+      let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+      let start = try #require(
+        lines.firstIndex { $0.contains("/// Called until it returns true") })
+      let margin = lines[start].prefix { $0 == " " }
+      let end = try #require(lines[start...].firstIndex { $0 == margin + "}" })
+      return lines[start...end].map { String($0.dropFirst(margin.count)) }
+    }
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    let tested = try program(in: String(contentsOfFile: #filePath, encoding: .utf8))
+    #expect(
+      readme.contains("\n## Watch the files of an open database\n"),
+      "the words of a copy that failed link to a heading of README that is gone: change adviceOnCopying in SQLiteError.swift with it"
+    )
+    #expect(
+      try program(in: readme) == tested,
+      "README's program under \"Watch the files of an open database\" is not the one of this file: write there what stands here"
+    )
+  }
+}
