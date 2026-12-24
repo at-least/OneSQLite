@@ -266,8 +266,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// a log", which the error's words link to.
   ///
   /// `log` is where the log of the database would stand, worked out as that of `logWithoutDatabase`: beside the target where
-  /// `path` is a link. It is what README's steps call `L`, and without its `-wal` it is the path that they call `F`. A log that
-  /// is there has no bytes. Nil where SQLite makes the name of no file of `path`: here that is a path which leads through a file,
+  /// `path` is a link. It is what README's steps call `L`, and without its `-wal` it is the path that they call `F`. The open
+  /// looked there once it had found no file, and saw no log with bytes, which is refused as `logWithoutDatabase`. A program that
+  /// has the database open can write one at any moment since, with rows that are in no other file: a log at `log` is never
+  /// deleted unread. Nil where SQLite makes the name of no file of `path`: here that is a path which leads through a file,
   /// where a folder has to be.
   case noFile(path: String, log: String?)
   /// A file with no bytes, opened as `.mustExist`, or with the one byte `S`, which SQLite writes into an empty file on a FAT
@@ -295,7 +297,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// An empty file beside a log with bytes is refused as `logWithoutDatabase`.
   ///
   /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
-  /// README's steps call `L`. It does not say that a log is there, and one that is there has no bytes.
+  /// README's steps call `L`. It does not say that a log is there. One with bytes can be there since, as beside no file
+  /// (`noFile`).
   case emptyFile(path: String, log: String)
   /// The file at `path` is missing or empty, and beside it stands a log (`-wal`) that is not empty. Every kind of open is
   /// refused so (`.mustExist`, `.mustBeNew` and `.madeIfMissing`), and leaves the log as it was. A database was there: none
@@ -315,11 +318,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// A log of no bytes holds nothing and is no reason to refuse, nor is a journal, nor a folder at the log's path.
   ///
-  /// Where another program deletes the file during the open itself, the log is kept: the open throws this, `noFile` or
-  /// `cannotOpen`, and as `.madeIfMissing` or `.mustBeNew` it may leave an empty file. The same holds of a file that is
-  /// emptied before the open's last look at it. But where, in the moment between that look and SQLite's first statement,
-  /// another program empties the file, or moves a database with its log to a path where nothing was, SQLite takes the
-  /// file it has opened for a new database, and deletes the log.
+  /// Where another program deletes the file during the open itself, the log is kept: the open throws this or `cannotOpen`,
+  /// or `noFile` where the log had no bytes yet as it was looked at, and as `.madeIfMissing` or `.mustBeNew` it may leave an
+  /// empty file. The same holds of a file that is emptied before the open's last look at it. But where, in the moment
+  /// between that look and SQLite's first statement, another program empties the file, or moves a database with its log to a
+  /// path where nothing was, SQLite takes the file it has opened for a new database, and deletes the log.
   case logWithoutDatabase(path: String, log: String)
   case fileExists(path: String)
   /// An open that is refused for what the file holds (the failure's `isNotADatabase` or `isCorrupt` is true) changes

@@ -805,7 +805,7 @@ struct ReadLimit: Sendable {
   /// after page 1 is in the file and synced. The fsync of Apple's systems may not keep that order through a power loss: what
   /// that leaves is refused too, and kept.
   ///
-  /// Before the open, which makes a missing file.
+  /// Before the open, which makes a missing file, and again where an open then finds none.
   private static func refuseLogWithoutDatabase(at path: String) throws(SQLiteError) {
     // where SQLite finds no file name in the path, its open says so
     guard let resolved = FileLayer.resolved(path) else { return }
@@ -818,6 +818,13 @@ struct ReadLimit: Sendable {
       !FileLayer.holdsSomething(at: resolved)
     else { return }
     throw .logWithoutDatabase(path: path, log: Self.said(log))
+  }
+
+  /// The error of an open that must find a file, and found none. The file can have been deleted since the first look for a log
+  /// without one.
+  private static func refusedAsNoFile(_ path: String) -> SQLiteError {
+    do throws(SQLiteError) { try refuseLogWithoutDatabase(at: path) } catch { return error }
+    return .noFile(path: path, log: log(ofDatabaseAt: path))
   }
 
   /// The path of the log beside the file at `resolved`, both as bytes and the 0 that ends them.
@@ -1067,7 +1074,7 @@ struct ReadLimit: Sendable {
     if file == .mustExist {
       guard answer == 0 else {
         // deleted since SQLite opened it, and the readers would find none
-        if Self.isOfNoFile(reason) { throw .noFile(path: path, log: ownLog) }
+        if Self.isOfNoFile(reason) { throw Self.refusedAsNoFile(path) }
         throw Self.refusedBySystem(
           path, log: ownLog, errno: reason, busyTimeout: busyWait.timeout)
       }
@@ -1177,7 +1184,7 @@ struct ReadLimit: Sendable {
         unsafe file != .madeIfMissing
         && opened.map { unsafe Self.isOfNoFile(sqlite3_system_errno($0)) } == true
       unsafe sqlite3_close_v2(opened)
-      if isMissing { throw .noFile(path: path, log: Self.log(ofDatabaseAt: path)) }
+      if isMissing { throw Self.refusedAsNoFile(path) }
       throw .cannotOpen(
         path: path, log: Self.log(ofDatabaseAt: path),
         SQLiteFailure(

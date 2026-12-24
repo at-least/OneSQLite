@@ -195,6 +195,26 @@ import Testing
     }
   }
 
+  /// The reader finds no file, after the writer had looked for a log without one and found the file there.
+  @Test func anOpenWhoseFileIsDeletedBeforeItsReadersOpenItNamesTheLogThatHasTheLastWrites()
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
+      let file = try Data(contentsOf: URL(filePath: path))
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      VFSByFileName.once(in: folder) { unsafe unlink(path) == 0 ? SQLITE_OK : SQLITE_IOERR }
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log, "the log is as it was")
+      try file.write(to: URL(filePath: path))
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
   @Test func anOpenThatMetAnotherFileForATimeIsRefusedAndTheOneFromBeforeKeepsItsLog()
     async throws
   {
