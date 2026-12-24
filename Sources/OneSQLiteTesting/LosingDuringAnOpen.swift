@@ -63,7 +63,7 @@ nonisolated(nonsending) public func losing<T>(
   case .refused(let reason):
     throw SQLiteTestingError(
       description:
-        "losing(_:duringTheOpenOf:) could not delete the file beside `\(path)`: \(unsafe String(cString: strerror(reason))): let this process delete in that folder, and nothing else delete the file while the body runs"
+        "losing(_:duringTheOpenOf:) could not delete the file beside `\(path)`: \(unsafe String(cString: strerror(reason))): let no other connection open the database in the body before that open, let this process delete in that folder, and let nothing else delete the file while the body runs"
     )
   case nil:
     let end =
