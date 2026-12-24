@@ -369,6 +369,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(said.contains("#watch-the-files-of-an-open-database"), "it says: \(said)")
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data())
       #expect(try Data(contentsOf: URL(filePath: path)).count == 4096)
+      #expect(try await tablesOfTheFileAlone(path, in: folder) == "")
       let rowsOfTheFirst: [Int64] = try await first.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         return try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
@@ -376,6 +377,33 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(rowsOfTheFirst == [1, 2])
       await first.close()
     }
+  }
+
+  /// So README has the log looked at before a file without a table is taken for one that a refused open left.
+  @Test func aYoungDatabaseHasNoTableInItsFileAloneAndItsRowsInItsLog() async throws {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let young = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      try await young.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      }
+      let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+      #expect(try Data(contentsOf: URL(filePath: path)).count == 4096)
+      #expect(try await tablesOfTheFileAlone(path, in: folder) == "")
+      #expect(!log.isEmpty)
+      let both = folder.appending(path: "both.db").path
+      try FileManager.default.copyItem(atPath: path, toPath: both)
+      try log.write(to: URL(filePath: both + "-wal"))
+      #expect(try await rows(ofDatabaseAt: both, .mustExist) == [1])
+      await young.close()
+    }
+  }
+
+  private func tablesOfTheFileAlone(_ path: String, in folder: URL) async throws -> String {
+    try FileManager.default.copyItem(
+      atPath: path, toPath: folder.appending(path: "alone.db").path)
+    return try await shell("sqlite3 alone.db .tables", in: folder)
   }
 
   /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.

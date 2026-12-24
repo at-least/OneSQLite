@@ -427,9 +427,17 @@ of "A log without its database" below.
    its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path.
 
    An open that was refused with the code 522 can have left two files that hold no row: a log of no bytes at `L`, and at `F`
-   a new file of 4096 bytes, in a copy of which, in a new folder, `sqlite3` shows no table by `.tables`. Where one of them
-   has the number of no program's file, and `sudo lsof` names no program for its path, move it to a new folder. From then on
-   nothing is at that path. Do not leave the file there: opened once more, it is an empty database that looks sound.
+   a new file of 4096 bytes, in a copy of which, in a new folder, `sqlite3` shows no table by `.tables`.
+   - Look at `L` first. **Where a log with bytes is there, move neither away for this**: a young database looks the same by
+     its file alone, as its tables and rows are all in its log still. A program that opened the path after the files were
+     lost can have written them, also where it has ended, and confirmed them. Copy the two together to a new folder, make a
+     second copy of that, open it with `sqlite3`, and show the owner of the data its rows before a step below moves the two:
+     they say whether they want them beside those of the running programs. Where they do, "Write copied rows into a backup"
+     below says at its beginning how the two are joined.
+   - Where no log is at `L`, or one of no bytes, take such a file, and such a log, as left by that open where it has the
+     number of no program's file, and `sudo lsof` names no program for its path. Move it to a new folder then. No other file
+     is meant: one that has a table, or more bytes than that, stays. From then on nothing is at that path. Do not leave the
+     file there: opened once more, it is an empty database that looks sound.
 
    Then take the first of these that is so:
    - *No program has the database open, as the one that said so has ended, and a file with bytes is at `F` that was damaged,
