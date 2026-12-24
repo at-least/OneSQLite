@@ -126,6 +126,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   needs the log, and then a later write brings it. An error in that copy has the step `vacuumCheckpoint`: the rebuild
   was committed. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
   included, until `db.emptyWriteAheadLog()` cuts it or `db.close()` removes it.
+- `db.writeCopy(to: path)` writes a whole copy of the database into a new file, with every write that returned before the call,
+  and in one file with no log beside it. A reader makes it, so writes go on meanwhile. It is made by the connections that are
+  open already, so a program can save its database with it when the file at the path was deleted, moved, replaced or emptied.
+  It never writes over anything: a path where something is, an empty file too, is refused. It returns once the copy is synced,
+  and until then the file at the path is no copy to use. Only its owner may read the file.
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
   program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
@@ -165,8 +170,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A caller cancelled before its body starts gets `CancellationError` at once and the body never runs, also where the call
   waits for another program's lock: the transaction that then begins is empty and is rolled back. The calls behind it wait
   for that lock as they would have. A body that has started runs to its end (a read's limit apart), and its transaction
-  commits or rolls back as it would have. `vacuum()` and `emptyWriteAheadLog()` have no body: once the calls before them have
-  ended they run to their end, their waits for a lock included, whether or not the caller is cancelled.
+  commits or rolls back as it would have. `vacuum()`, `emptyWriteAheadLog()` and `writeCopy(to:)` have no body: once the calls
+  before them have ended they run to their end, their waits for a lock included, whether or not the caller is cancelled.
   A write that must run even though its caller was cancelled (one that corrects a row after the cancel) is called inside
   `withTaskCancellationShield` (Linux, macOS 27, iOS 27) or, on an older system, in a task of its own:
   `try await Task { try await db.write { … } }.value`.

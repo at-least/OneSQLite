@@ -36,6 +36,27 @@ import Testing
       SQLiteError.failed(failure).description == "SQLite failed (\(code)): M, for `S`; \(way)")
   }
 
+  @Test(arguments: [
+    (
+      Int32(5),
+      "; another connection held the database's lock for the whole wait of 10.0 seconds: call again, or end that connection's transaction"
+    ),
+    (
+      13,
+      "; free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
+    ),
+    (10, "; look at the disks of the database and of the copy, and call again"),
+    (21, ""),
+  ])
+  func aCopyNotWrittenIsToldWhatToDoAboutIt(_ code: Int32, _ way: String) {
+    let failure = SQLiteFailure(
+      code: code, extendedCode: code, message: "M", sql: "", step: .writeCopy,
+      busyTimeout: .seconds(10))
+    #expect(
+      SQLiteError.cannotWriteCopy(path: "p", failure).description
+        == "no copy of the database was written to `p` (\(code)): M\(way)")
+  }
+
   /// No test can make SQLite refuse the second parse of a statement it has just run.
   @Test func aRefusedStatementThatDidNotParseAgainSaysThatAndNothingOfTheSchema() {
     let failure = SQLiteFailure(

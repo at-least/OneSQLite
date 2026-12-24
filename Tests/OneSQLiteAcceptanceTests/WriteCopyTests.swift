@@ -1,0 +1,438 @@
+import Foundation
+import OneSQLite
+import TestSupport
+import Testing
+
+/// What became of the files of a database that is open.
+private enum Fate: String, CaseIterable, CustomTestStringConvertible {
+  case kept = "they are there still"
+  case fileDeleted = "the file was deleted"
+  case allDeleted = "the file, the log and the -shm file were deleted"
+  case renamed = "the file was renamed"
+  case replaced = "another database was put in the file's place"
+  case emptied = "the file was emptied, and the log has every row"
+  var testDescription: String { rawValue }
+
+  func befall(_ path: String, other: String) throws {
+    let files = FileManager.default
+    switch self {
+    case .kept: break
+    case .fileDeleted: try files.removeItem(atPath: path)
+    case .allDeleted:
+      for end in ["", "-wal", "-shm"] { try files.removeItem(atPath: path + end) }
+    case .renamed: try files.moveItem(atPath: path, toPath: path + ".renamed")
+    case .replaced: try #require(unsafe rename(other, path) == 0)
+    case .emptied: try #require(unsafe truncate(path, 0) == 0)
+    }
+  }
+}
+
+/// How a database's file loses pages that its log has not.
+private enum Cut: String, CaseIterable, CustomTestStringConvertible {
+  case emptied = "emptied, with no write since the log was"
+  case emptiedUnderAWrite = "emptied, with a write in the log"
+  case emptiedOnceOpened = "emptied right after the open, when the log had no byte yet"
+  case withoutItsLastPage = "cut by its last page, the end of a long value"
+  case withoutItsLastPageUnderAWrite =
+    "cut by its last page, the end of a long value, with a write in the log"
+  var testDescription: String { rawValue }
+
+  var hasAWriteInTheLog: Bool {
+    self == .emptiedUnderAWrite || self == .withoutItsLastPageUnderAWrite
+  }
+
+  func befall(_ path: String) throws {
+    var found = stat()
+    try #require(unsafe stat(path, &found) == 0)
+    let left =
+      switch self {
+      case .emptied, .emptiedUnderAWrite, .emptiedOnceOpened: 0
+      case .withoutItsLastPage, .withoutItsLastPageUnderAWrite: Int(found.st_size) - 4096
+      }
+    try #require(unsafe truncate(path, off_t(left)) == 0)
+  }
+}
+
+@Suite struct WriteCopyTests {
+  /// The rows 1 to 3 in the file and the log, and texts in a full-text index.
+  private func made(_ folder: URL) async throws -> (SQLiteDatabase, path: String) {
+    let db = try await freshDatabase(folder)
+    try await db.write { tx in
+      try tx.execute("CREATE VIRTUAL TABLE \"notes\" USING fts5(\"body\")")
+      try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES ('a word to find'), ('another')")
+      try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+      try tx.execute("PRAGMA user_version = 7")
+    }
+    return (db, folder.appending(path: "test.db").path)
+  }
+
+  /// A database of one row, 99, closed again.
+  private func other(_ folder: URL) async throws -> String {
+    let path = folder.appending(path: "other.db").path
+    let db = try SQLiteDatabase(path: path, file: .mustBeNew)
+    try await db.write { tx in
+      try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (99)")
+    }
+    await db.close()
+    return path
+  }
+
+  private func filesOf(_ path: String) -> [String] {
+    ["", "-journal", "-wal", "-shm"].filter {
+      var found = stat()
+      return unsafe lstat(path + $0, &found) == 0
+    }
+  }
+
+  @Test(arguments: Fate.allCases)
+  fileprivate func aCopyHasEveryRowWhateverBecameOfTheFilesThatAreOpen(_ fate: Fate) async throws {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      // of an emptied file the log has to have all: the others have rows in the file alone too
+      if fate != .emptied { try await db.emptyWriteAheadLog() }
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (4)") }
+      try fate.befall(path, other: try await other(folder))
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (5)") }
+      let there = FileManager.default.contents(atPath: path)
+      let copy = folder.appending(path: "the copy's (1)?mode=memory.db").path
+      try await db.writeCopy(to: copy)
+      #expect(filesOf(copy) == [""], "the copy is the one file, with no journal and no log")
+      #expect(FileManager.default.contents(atPath: path) == there, "what is at the path stays")
+      let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+      let (rows, version, check, found): ([Int64], Int, [String], [String]) =
+        try await copied.read { tx in
+          (
+            try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\""),
+            try tx.oneValue("PRAGMA user_version"), try tx.values("PRAGMA integrity_check"),
+            try tx.values("SELECT \"body\" FROM \"notes\" WHERE \"notes\" MATCH 'find'")
+          )
+        }
+      #expect(rows == [1, 2, 3, 4, 5])
+      #expect(version == 7)
+      #expect(check == ["ok"])
+      #expect(found == ["a word to find"])
+      await copied.close()
+      // the database goes on: each of the four readers may have made the copy
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (6)") }
+      #expect(try await rowCountOfT(in: db) == 6)
+      await db.close()
+    }
+  }
+
+  /// SQLite reads a page that is gone as zeros: a copy would have no table, or a long value that ends in zeros, and no error.
+  @Test(arguments: Cut.allCases)
+  fileprivate func aCopyIsRefusedWherePagesAreGoneThatNoLogHas(_ cut: Cut) async throws {
+    try await withScratch { folder in
+      var (db, path) = try await made(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"long\" (\"data\" BLOB NOT NULL) STRICT")
+        try tx.execute(
+          "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 500) INSERT INTO \"long\" SELECT randomblob(9000) FROM \"c\""
+        )
+      }
+      try await db.emptyWriteAheadLog()
+      if cut == .emptiedOnceOpened || cut == .withoutItsLastPage {
+        await db.close()
+        db = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      if cut.hasAWriteInTheLog {
+        try await db.write { tx in try tx.execute("UPDATE \"t\" SET \"x\" = \"x\" + 1") }
+      }
+      try cut.befall(path)
+      // reads that meet the pages of zeros, side by side so that each reader has them in its memory. They may fail, and need not
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<8 {
+          group.addTask { [db] in
+            _ = try? await db.read { tx in
+              try tx.oneValue("SELECT total(length(hex(\"data\"))) FROM \"long\"") as Double
+            }
+          }
+        }
+        try await group.waitForAll()
+      }
+      let copy = folder.appending(path: "copy.db").path
+      // each reader more than once: what a refused copy has read is in its memory too
+      for _ in 0..<8 {
+        await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#have-a-running-program-give-its-rows; else look at the disks of the database and of the copy"
+      )
+      #expect(filesOf(copy) == [], "what the call made is taken away")
+      await db.close()
+    }
+  }
+
+  @Test func aDamagedDatabaseGivesNoCopyAndSQLitesWords() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      let root: Int = try await db.read { tx in
+        try tx.oneValue("SELECT \"rootpage\" FROM \"sqlite_schema\" WHERE \"name\" = 't'")
+      }
+      await db.close()
+      let file = try FileHandle(forUpdating: URL(filePath: path))
+      try file.seek(toOffset: UInt64((root - 1) * 4096))
+      try file.write(contentsOf: Data(repeating: 0xFF, count: 4096))
+      try file.close()
+      let damaged = try SQLiteDatabase(path: path, file: .mustExist)
+      let copy = folder.appending(path: "copy.db").path
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await damaged.writeCopy(to: copy)
+      }
+      guard case .cannotWriteCopy(copy, let failure) = refused else {
+        Issue.record(
+          "writeCopy of a damaged database threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotWriteCopy with the copy's path"
+        )
+        return
+      }
+      #expect(failure.isCorrupt)
+      #expect(failure.message == "database disk image is malformed")
+      #expect(failure.step == .writeCopy)
+      #expect(filesOf(copy) == [])
+      await damaged.close()
+    }
+  }
+
+  private enum There: String, CaseIterable, CustomTestStringConvertible {
+    case bytes = "a file with bytes"
+    case empty = "an empty file"
+    case linkToNowhere = "a link to nowhere"
+    case folder = "a folder"
+    case journal = "a journal beside it"
+    case log = "a log beside it"
+    case index = "a -shm file beside it"
+    var testDescription: String { rawValue }
+
+    /// Returns the path that is taken.
+    func leave(at path: String) throws -> String {
+      let files = FileManager.default
+      switch self {
+      case .bytes: try Data("mine".utf8).write(to: URL(filePath: path))
+      case .empty: try Data().write(to: URL(filePath: path))
+      case .linkToNowhere:
+        try files.createSymbolicLink(atPath: path, withDestinationPath: "nowhere.db")
+      case .folder: try files.createDirectory(atPath: path, withIntermediateDirectories: false)
+      case .journal, .log, .index:
+        let end = self == .journal ? "-journal" : self == .log ? "-wal" : "-shm"
+        try Data("mine".utf8).write(to: URL(filePath: path + end))
+        return path + end
+      }
+      return path
+    }
+  }
+
+  /// SQLite writes into an empty file that is there, and deletes a log or a journal beside it, which can be a lost database's.
+  @Test(arguments: There.allCases)
+  private func aPathThatIsTakenIsRefusedAndWhatIsThereStays(_ there: There) async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      let home = folder.appending(path: "home")
+      try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+      let copy = home.appending(path: "copy.db").path
+      let taken = try there.leave(at: copy)
+      let before = FileManager.default.contents(atPath: taken)
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (21): something is at `\(taken)` already, and a copy is never written over a file: give a path where nothing is, nor at it with -journal, -wal or -shm after it"
+      )
+      #expect(
+        try FileManager.default.contentsOfDirectory(atPath: home.path)
+          == [URL(filePath: taken).lastPathComponent])
+      #expect(FileManager.default.contents(atPath: taken) == before)
+      await db.close()
+    }
+  }
+
+  @Test func aCopyInAFolderThatIsNotThereOrMayNotBeUsedIsToldTheSystemsReason() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      func words(_ path: String) async -> String? {
+        let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: path) }
+        return refused?.description
+      }
+      let advice =
+        "; the folder must exist, and this process must be allowed to read it and to make files there"
+      let missing = folder.appending(path: "missing").path
+      #expect(
+        await words(missing + "/copy.db")
+          == "no copy of the database was written to `\(missing)/copy.db` (14): the folder `\(missing)` cannot be opened: No such file or directory\(advice)"
+      )
+      let shut = folder.appending(path: "shut").path
+      try FileManager.default.createDirectory(
+        atPath: shut, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+      #expect(
+        await words(shut + "/copy.db")
+          == "no copy of the database was written to `\(shut)/copy.db` (14): the file cannot be made: Permission denied\(advice)"
+      )
+      // a folder that may not be read cannot be synced
+      let unread = folder.appending(path: "unread").path
+      try FileManager.default.createDirectory(
+        atPath: unread, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o300])
+      #expect(
+        await words(unread + "/copy.db")
+          == "no copy of the database was written to `\(unread)/copy.db` (14): the folder `\(unread)` cannot be opened: Permission denied\(advice)"
+      )
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unread)
+      #expect(try FileManager.default.contentsOfDirectory(atPath: unread) == [])
+      for noFile in ["", ":memory:"] {
+        #expect(
+          await words(noFile)
+            == "no copy of the database was written to `\(noFile)` (21): the path names no file: give the path of a file on disk"
+        )
+      }
+      #expect(
+        await words("a\0b")
+          == "no copy of the database was written to `a\0b` (21): the path holds a NUL character: give the path of a file on disk"
+      )
+      await db.close()
+    }
+  }
+
+  /// The system takes such a path, and SQLite does not: the file would be made for nothing. It takes one of 511 bytes, and
+  /// makes a journal beside the copy, whose name has 8 more.
+  @Test(arguments: [504, 511, 700])
+  func aPathThatIsTooLongForSQLiteIsRefusedAndNoFileIsMade(_ length: Int) async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      var home = try realPath(folder)
+      while home.utf8.count < length - 240 { home += "/" + String(repeating: "d", count: 100) }
+      try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+      let copy = home + "/" + String(repeating: "c", count: length - home.utf8.count - 1)
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (21): SQLite takes no path this long: give a shorter one"
+      )
+      #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
+      await db.close()
+    }
+  }
+
+  @Test func aPathThatSQLiteJustTakesGetsItsCopy() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      var home = try realPath(folder)
+      while home.utf8.count < 260 { home += "/" + String(repeating: "d", count: 100) }
+      try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+      let copy = home + "/" + String(repeating: "c", count: 503 - home.utf8.count - 1)
+      try await db.writeCopy(to: copy)
+      #expect(filesOf(copy) == [""])
+      await db.close()
+    }
+  }
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// An index that a program with SQLite's older reading of quotes made: the package's own SQLite reads the rows, and
+    /// refuses the definition.
+    @Test func aDatabaseWhoseIndexSQLiteCannotMakeAgainIsRefusedWithSQLitesWordsAndItsRowsAreRead()
+      async throws
+    {
+      try await withScratch { folder in
+        let (db, path) = try await made(folder)
+        await db.close()
+        let ended = try await onAThreadOfItsOwn {
+          try Child(
+            try productsFolder().appending(path: "sqlite3").path,
+            arguments: [
+              path, ".dbconfig dqs_ddl on",
+              "CREATE INDEX \"i\" ON \"t\" (\"x\") WHERE \"x\" <> \"abc\"",
+            ], joiningErrors: true
+          ).toItsEnd(within: patience, awaiting: "the end of sqlite3")
+        }
+        #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
+        let again = try SQLiteDatabase(path: path, file: .mustExist)
+        #expect(try await rowCountOfT(in: again) == 3)
+        let copy = folder.appending(path: "copy.db").path
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await again.writeCopy(to: copy)
+        }
+        #expect(
+          refused?.description
+            == "no copy of the database was written to `\(copy)` (1): no such column: \"abc\" - should this be a string literal in single-quotes?; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+        )
+        #expect(filesOf(copy) == [])
+        await again.close()
+      }
+    }
+  #endif
+
+  @Test func aCopyIsForItsOwnerAloneAndTheDatabasesFileIsAsItWas() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+      let copy = folder.appending(path: "copy.db").path
+      try await db.writeCopy(to: copy)
+      func permissions(_ path: String) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+      }
+      #expect(try permissions(copy) == 0o600)
+      #expect(try permissions(path) == 0o644)
+      await db.close()
+    }
+  }
+
+  @Test func aCopyCancelledWhileItWaitsForAReaderMakesNoFile() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      let latches = (0..<4).map { _ in Latch() }
+      let reads = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
+      defer { for latch in latches { latch.release() } }
+      for latch in latches { try await latch.waitEntered() }
+      let copy = folder.appending(path: "copy.db").path
+      let cancelled = Task { try await db.writeCopy(to: copy) }
+      cancelled.cancel()
+      await #expect(throws: CancellationError.self) { try await cancelled.value }
+      for latch in latches { latch.release() }
+      for read in reads { try await read.value }
+      // the readers have ended every call before it by then
+      await db.close()
+      #expect(filesOf(copy) == [])
+    }
+  }
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// In a process of its own, as it changes the working folder. As a URI it would name a database in memory.
+    @Test func aPathThatBeginsWithFileIsAPathAndNoURI() async {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          let db = try await freshDatabase(folder)
+          #expect(FileManager.default.changeCurrentDirectoryPath(folder.path))
+          try await db.writeCopy(to: "file:copy.db?mode=memory")
+          await db.close()
+          let copied = try SQLiteDatabase(
+            path: folder.appending(path: "file:copy.db?mode=memory").path, file: .mustExist)
+          #expect(try await rowCountOfT(in: copied) == 0)
+          await copied.close()
+        }
+      }
+    }
+  #endif
+
+  /// The table has 96 MB, and the bound is a sixth of it.
+  @Test(.timeLimit(.minutes(10))) func aCopyOfADatabaseFarLargerThanItsMemoryIsWritten()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let (rows, size) = (12_000, 8000)
+      try await db.write { tx in
+        try tx.execute("DROP TABLE \"t\"")
+        try tx.execute("CREATE TABLE \"t\" (\"data\" BLOB NOT NULL) STRICT")
+        try tx.execute(
+          "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < \(rows)) INSERT INTO \"t\" SELECT randomblob(\(size)) FROM \"c\""
+        )
+      }
+      await db.close()
+      let measured = try await MeasuredRead(
+        "writeCopy", of: folder.appending(path: "test.db").path)
+      #expect(measured.count > rows * size, "the bytes of the copy")
+      #expect(measured.kilobytesGrown < rows * size / 1024 / 6)
+    }
+  }
+}

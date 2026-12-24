@@ -1,0 +1,195 @@
+import CSQLite
+import Dispatch
+import Foundation
+import Synchronization
+import TestSupport
+import Testing
+
+@testable import OneSQLite
+
+/// What comes between the beginning of `db.writeCopy(to:)` and its end.
+@Suite struct CopyUnderWayTests {
+  private func database(_ folder: URL) async throws -> (SQLiteDatabase, copy: String) {
+    try requireVFSByFileName()
+    let db = try await freshDatabase(folder, readers: 1)
+    try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+    return (db, folder.appending(path: VFSByFileName.actedOnBeforeItsFirstWrite).path)
+  }
+
+  private func rows(at path: String) async throws -> [Int64] {
+    let db = try SQLiteDatabase(path: path, file: .mustExist)
+    let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
+    await db.close()
+    return rows
+  }
+
+  @Test func aWriteGoesOnWhileACopyIsWrittenAndIsNotInTheCopy() async throws {
+    try await withScratch { folder in
+      let (db, copy) = try await database(folder)
+      let failure = Mutex<String?>("the act of the first write to the copy never ran")
+      VFSByFileName.once(in: folder) {
+        let ended = DispatchSemaphore(value: 0)
+        Task {
+          defer { ended.signal() }
+          do {
+            try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+            failure.withLock { $0 = nil }
+          } catch {
+            failure.withLock { $0 = "\(error)" }
+          }
+        }
+        do { try waitFor(ended, awaiting: "the end of a write while a copy is written") } catch {
+          failure.withLock { $0 = "\(error)" }
+        }
+        return SQLITE_OK
+      }
+      try await db.writeCopy(to: copy)
+      #expect(failure.withLock { $0 } == nil)
+      #expect(try await rows(at: copy) == [1])
+      #expect(try await rowCountOfT(in: db) == 2)
+      await db.close()
+    }
+  }
+
+  /// Where the log has no write, as after an open, SQLite takes an emptied file for a database of no table, copies that and says
+  /// nothing. The one that `database(_:)` made is opened again for it.
+  private func reopened(_ folder: URL) async throws -> (SQLiteDatabase, path: String) {
+    let (db, _) = try await database(folder)
+    await db.close()
+    let path = folder.appending(path: "test.db").path
+    return (
+      try SQLiteDatabase(path: path, file: .mustExist, readers: 1, busyTimeout: .seconds(5)), path
+    )
+  }
+
+  /// The code with which SQLite tells pages that are gone, where the copy is refused so and no file is left.
+  private func refusal(ofACopyOf db: SQLiteDatabase, at copy: String) async throws -> Int32? {
+    do { try await db.writeCopy(to: copy) } catch SQLiteError.cannotWriteCopy(copy, let failure) {
+      return FileManager.default.fileExists(atPath: copy) ? nil : failure.extendedCode
+    }
+    return nil
+  }
+
+  /// The write read the file before that, and is committed as soon as a copy has begun: the log says then how many pages the
+  /// database has, and nothing shows afterwards that the copy began without that.
+  @Test func aCopyOfAnEmptiedFileIsRefusedAlsoWhereAWriteWouldBeCommittedMeanwhile() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await reopened(folder)
+      let (latch, ended) = (Latch(), DispatchSemaphore(value: 0))
+      let write = Task {
+        defer { ended.signal() }
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+          // which writes the file's first page: no later question then meets the empty file
+          try tx.execute("CREATE TABLE \"u\" (\"x\" INTEGER NOT NULL) STRICT")
+          try latch.hold()
+        }
+      }
+      defer { latch.release() }
+      try await latch.waitEntered()
+      try #require(unsafe truncate(path, 0) == 0)
+      VFSByFileName.once(in: folder) {
+        latch.release()
+        let isCommitted = (try? waitFor(ended, awaiting: "the commit of the write")) != nil
+        return isCommitted ? SQLITE_OK : SQLITE_IOERR
+      }
+      let copy = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstWrite).path
+      #expect(try await refusal(ofACopyOf: db, at: copy) == 522)
+      latch.release()
+      try await write.value
+      await db.close()
+    }
+  }
+
+  /// SQLite opens the copy before it looks at the database.
+  @Test func aCopyIsRefusedWhereTheFileIsEmptiedAsTheCopyIsOpened() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await reopened(folder)
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        return unsafe truncate(path, 0) == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let copy = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstLock).path
+      #expect(try await refusal(ofACopyOf: db, at: copy) == 522)
+      #expect(acts.now == 1, "the file was emptied once the copy was opened")
+      await db.close()
+    }
+  }
+
+  @Test func aCopyCancelledOnceItIsUnderWayIsWrittenToItsEnd() async throws {
+    try await withScratch { folder in
+      let (db, copy) = try await database(folder)
+      let call = Mutex<Task<Void, any Error>?>(nil)
+      let isKnown = DispatchSemaphore(value: 0)
+      VFSByFileName.once(in: folder) {
+        guard (try? waitFor(isKnown, awaiting: "the task of the copy")) != nil else {
+          return SQLITE_IOERR
+        }
+        call.withLock { $0?.cancel() }
+        return SQLITE_OK
+      }
+      let task = Task { try await db.writeCopy(to: copy) }
+      call.withLock { $0 = task }
+      isKnown.signal()
+      await #expect(throws: Never.self) { try await task.value }
+      #expect(task.isCancelled)
+      #expect(try await rows(at: copy) == [1])
+      await db.close()
+    }
+  }
+
+  /// The copy would be reported whole at a path where it is not, and what is there is another's.
+  @Test func aCopyWhoseFileIsReplacedMeanwhileIsRefusedAndTheOtherFileStays() async throws {
+    try await withScratch { folder in
+      let (db, copy) = try await database(folder)
+      VFSByFileName.once(in: folder) {
+        guard unsafe rename(copy, copy + ".moved") == 0,
+          FileManager.default.createFile(atPath: copy, contents: Data("mine".utf8))
+        else { return SQLITE_IOERR }
+        return SQLITE_OK
+      }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (21): the file was moved, deleted or replaced while the copy was written: see that nothing else uses the path, and call again"
+      )
+      #expect(FileManager.default.contents(atPath: copy) == Data("mine".utf8))
+      await db.close()
+    }
+  }
+
+  @Test func aCopyThatFillsTheDiskIsToldSoAndTakenAway() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let copy = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (13): database or disk is full; free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
+      )
+      for end in ["", "-journal"] {
+        #expect(!FileManager.default.fileExists(atPath: copy + end), "\(end) is left")
+      }
+      await db.close()
+    }
+  }
+
+  /// The one reader makes the copy, and has to refuse writes again after it.
+  @Test func theReaderThatMadeACopyMayNotWriteAgainWhetherItWasMadeOrNot() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let copy = folder.appending(path: "copy.db").path
+      func mayOnlyRead() async throws -> Bool {
+        try await db.read { tx in try tx.oneValue("PRAGMA query_only") }
+      }
+      #expect(try await mayOnlyRead())
+      try await db.writeCopy(to: copy)
+      #expect(try await mayOnlyRead())
+      let full = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
+      await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: full) }
+      #expect(try await mayOnlyRead())
+      await db.close()
+    }
+  }
+}

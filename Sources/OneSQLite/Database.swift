@@ -191,11 +191,49 @@ public final class SQLiteDatabase: Sendable {
   /// already: not while a read under way still needs the log, and then a later write brings it. Needs free disk
   /// space of about the file's size; the `-wal` file keeps its size until `emptyWriteAheadLog()` cuts it or `close()` removes it.
   ///
+  /// The rowids of a table without an INTEGER PRIMARY KEY may change. A full-text index whose `content=` is such a table then
+  /// gives other rows than were found: give the table an INTEGER PRIMARY KEY, or rebuild the index.
+  ///
   /// Cancelled while the calls before it run, it throws `CancellationError` and rebuilds nothing. After that it runs to its
   /// end, its wait for another program's lock included, and its caller waits for that: SQLite waits and rebuilds in one call.
   @discardableResult
   public func vacuum() async throws -> Bool {
     try await writer.perform { connection in try connection.vacuum() }
+  }
+
+  /// Writes a whole copy of the database into a new file at `path`, by a connection that is open already. So it can also be
+  /// called where the database's own file was deleted, moved, replaced by another or emptied, and no other program can open it
+  /// any more: the copy has every row, those written after the loss too.
+  ///
+  /// The copy is one file with no log beside it, and opens as `.mustExist`, with the `PRAGMA user_version` and the full-text
+  /// indexes of the database. It has every write that returned before this call, and none that begins once the copy is under
+  /// way: it is made by one of the four readers, so writes go on meanwhile, and the log is not emptied, as under a long read.
+  /// The rowids of a table without an INTEGER PRIMARY KEY may change, as by `vacuum()`.
+  ///
+  /// Nothing may be at `path`, no empty file and no link either, nor at it with `-journal`, `-wal` or `-shm` after it, and its
+  /// folder has to be there. It is a path as it stands, also where it begins with `file:` or has a `?` in it. The file is
+  /// readable and writable for its owner alone, whatever the database's own file is.
+  ///
+  /// It returns once the copy and its entry in the folder are synced, as a commit is. **A file at `path` is a whole copy only
+  /// once the call has returned**: a program killed meanwhile leaves a part of one there, which may open. Where the call throws
+  /// `SQLiteError.cannotWriteCopy` it has taken away what it made.
+  ///
+  /// Where the file was emptied, or cut short, and the log does not hold every page that is gone, there is no whole copy to
+  /// make, and the call throws. It throws too where SQLite cannot make a table or an index again by its definition, as of one
+  /// that another program made with less strict settings: `db.read` still gives the rows. Four things it does not know, and the
+  /// copy can then lack rows, or hold wrong ones or a long value of zeros:
+  /// - the file, or the log, was written over in its place by something else than SQLite, or the log was cut: `cp` over a file
+  ///   does both;
+  /// - the file was emptied, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the log
+  ///   into it, so that it has its length again;
+  /// - the open met the log or the `-shm` file of another database beside the file;
+  /// - the log or the `-shm` file was deleted while the database was open here, and another program has opened the path since:
+  ///   what it wrote may be missing, and each of the two may have written over the other's.
+  ///
+  /// Cancelled before a reader is free for it, it throws `CancellationError` and makes nothing. After that it runs to its end,
+  /// and its caller waits for that: the copy is then there.
+  public func writeCopy(to path: String) async throws {
+    try await readers.perform { connection in try connection.writeCopy(to: path) }
   }
 
   /// Copies the write-ahead log (the `-wal` file) into the database file and cuts the log to no bytes: neither file

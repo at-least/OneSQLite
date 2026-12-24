@@ -71,6 +71,9 @@ enum VFSByFileName {
     acts.withLock { $0[folder.lastPathComponent] = act }
   }
 
+  /// The same, right before the first write to it: of a copy that SQLite makes, once it has begun to read the database.
+  static let actedOnBeforeItsFirstWrite = "acted-on-before-its-first-write.db"
+
   /// On an open by one of these two names in a folder given to `once(in:_:)`, what was given there is run once: right before
   /// SQLite's layer is asked for the first time whether the file is there, or right after. A question for its log is none.
   static let actedOnBeforeTheFirstLookAtTheFile = "acted-on-before-the-first-look-at-the-file.db"
@@ -280,14 +283,18 @@ enum VFSByFileName {
         unsafe file.pointee.pMethods = unsafe methodsActingAroundTheQuestionsWhetherItMoved(
           as: methods)
       }
-      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
+      let isActedOnAtAWrite = path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstWrite)
+      if code == SQLITE_OK,
+        isActedOnAtAWrite || path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods,
         let act = VFSByFileName.takeAct(for: path)
       {
         VFSByFileName.actsByOpenFile.withLock {
           $0[UInt(bitPattern: file)] = unsafe ActOnFile(act: act, methods: methods)
         }
-        unsafe file.pointee.pMethods = unsafe actingMethods(as: methods)
+        unsafe file.pointee.pMethods =
+          unsafe isActedOnAtAWrite
+          ? methodsActingAtAWrite(as: methods) : actingMethods(as: methods)
       }
       return code
     }
@@ -435,6 +442,21 @@ private func actingMethods(as methods: UnsafePointer<sqlite3_io_methods>)
     guard let file = unsafe file else { return SQLITE_IOERR }
     let answer = unsafe actOnce(on: file)
     return answer == SQLITE_OK ? unsafe file.pointee.pMethods.pointee.xLock(file, level) : answer
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the write before which an act of `VFSByFileName.once(in:_:)` is run.
+private func methodsActingAtAWrite(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xWrite = { file, bytes, count, offset in
+    guard let file = unsafe file else { return SQLITE_IOERR }
+    let answer = unsafe actOnce(on: file)
+    return answer == SQLITE_OK
+      ? unsafe file.pointee.pMethods.pointee.xWrite(file, bytes, count, offset) : answer
   }
   return unsafe UnsafePointer(acting)
 }

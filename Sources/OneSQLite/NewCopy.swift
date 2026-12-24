@@ -1,0 +1,121 @@
+import CSQLite
+import Foundation
+
+/// The file that `db.writeCopy(to:)` makes and SQLite then writes the copy into. It is made here, as SQLite takes an empty
+/// file that is there, and writes into it. It is told from another that is put at its path later, which is never deleted.
+struct NewCopy: ~Copyable {
+  struct Refusal: Error {
+    let code: Int32
+    let words: String
+
+    /// By the system.
+    init(_ what: String, errno reason: Int32) {
+      code = SQLITE_CANTOPEN
+      words = "\(what): \(unsafe String(cString: strerror(reason)))"
+    }
+
+    init(_ words: String) {
+      code = SQLITE_MISUSE
+      self.words = words
+    }
+
+    static func taken(_ path: String) -> Refusal {
+      Refusal(
+        "something is at `\(path)` already, and a copy is never written over a file: give a path where nothing is, nor at it with -journal, -wal or -shm after it"
+      )
+    }
+  }
+
+  let path: String
+  private let made: FileIdentity
+  /// Open from before the file is made, so that a folder that cannot be synced is told before anything is written.
+  private let folder: Int32
+
+  /// `path` names a file: `Connection.wordsOfNoFile(_:)` found nothing to say of it.
+  static func make(at path: String) throws(Refusal) -> NewCopy {
+    // SQLite would delete a log or a journal that is there, and it may be a lost database's
+    for end in ["", "-journal", "-wal", "-shm"] where isTaken(path + end) {
+      throw .taken(path + end)
+    }
+    let folderPath = folder(of: path)
+    let folder = unsafe open(folderPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard folder >= 0 else {
+      throw Refusal("the folder `\(folderPath)` cannot be opened", errno: errno)
+    }
+    do throws(Refusal) {
+      // as SQLite takes shorter paths than the system does, and makes the journal of the copy beside it
+      guard FileLayer.resolved(path + "-journal") != nil else {
+        throw Refusal("SQLite takes no path this long: give a shorter one")
+      }
+      return NewCopy(path: path, made: try makeFile(at: path), folder: folder)
+    } catch {
+      close(folder)
+      throw error
+    }
+  }
+
+  private init(path: String, made: FileIdentity, folder: Int32) {
+    (self.path, self.made, self.folder) = (path, made, folder)
+  }
+
+  deinit { close(folder) }
+
+  /// For its owner alone, whatever the database's own file has: it holds every row, and may be in a folder that others read.
+  private static func makeFile(at path: String) throws(Refusal) -> FileIdentity {
+    let file = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
+    guard file >= 0 else {
+      let reason = errno
+      throw reason == EEXIST ? .taken(path) : Refusal("the file cannot be made", errno: reason)
+    }
+    // before SQLite opens it, whose locks on it the close would drop
+    defer { close(file) }
+    var found = stat()
+    guard unsafe fstat(file, &found) == 0 else {
+      let reason = errno
+      _ = unsafe unlink(path)
+      throw Refusal("the file was made and cannot be looked at", errno: reason)
+    }
+    return FileIdentity(found)
+  }
+
+  /// By anything, a link to nowhere too.
+  private static func isTaken(_ path: String) -> Bool {
+    var found = stat()
+    return unsafe lstat(path, &found) == 0
+  }
+
+  private static func folder(of path: String) -> String {
+    guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return "." }
+    return slash == path.utf8.startIndex ? "/" : String(path[..<slash])
+  }
+
+  private var isAtItsPath: Bool {
+    var found = stat()
+    return unsafe lstat(path, &found) == 0 && FileIdentity(found) == made
+  }
+
+  /// Once SQLite has written and synced the copy, and has deleted its journal. It leaves that deletion to no sync: after a
+  /// power cut the journal could be back, and the next open would take the copy back to empty by it.
+  func syncFolder() throws(Refusal) {
+    guard isAtItsPath else {
+      throw Refusal(
+        "the file was moved, deleted or replaced while the copy was written: see that nothing else uses the path, and call again"
+      )
+    }
+    guard fsync(folder) == 0 else {
+      throw Refusal("the copy was written, and its folder cannot be synced", errno: errno)
+    }
+  }
+
+  /// With a journal beside it, which SQLite made for it: none was there. Returns the words for what could not be deleted.
+  func remove() -> String? {
+    guard isAtItsPath else { return nil }
+    let left = [path + "-journal", path].compactMap { file -> String? in
+      if unsafe unlink(file) == 0 || errno == ENOENT { return nil }
+      return "`\(file)` (\(unsafe String(cString: strerror(errno))))"
+    }
+    return left.isEmpty
+      ? nil
+      : "; a part of the copy is left, which cannot be deleted and is no database to use: \(left.joined(separator: ", "))"
+  }
+}

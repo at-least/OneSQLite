@@ -757,18 +757,20 @@ final class ReadLimit: Sendable {
   private static func refuseNonFilePath(_ path: String, busyTimeout: Duration)
     throws(SQLiteError)
   {
+    if let words = wordsOfNoFile(path) {
+      throw Self.refusedToOpen(path, log: nil, saying: words, busyTimeout: busyTimeout)
+    }
+  }
+
+  /// Nil for a path that SQLite takes for that of a file.
+  private static func wordsOfNoFile(_ path: String) -> String? {
     // `:memory:` and the empty path would give each connection a database of its own
-    guard !path.isEmpty, path != ":memory:" else {
-      throw Self.refusedToOpen(
-        path, log: nil, saying: "the path names no file: give the path of a file on disk",
-        busyTimeout: busyTimeout)
+    if path.isEmpty || path == ":memory:" {
+      return "the path names no file: give the path of a file on disk"
     }
     // C would end the path at a NUL, and open the file named by what stands before it
-    guard !path.utf8.contains(0) else {
-      throw Self.refusedToOpen(
-        path, log: nil, saying: "the path holds a NUL character: give the path of a file on disk",
-        busyTimeout: busyTimeout)
-    }
+    return path.utf8.contains(0)
+      ? "the path holds a NUL character: give the path of a file on disk" : nil
   }
 
   /// SQLite deletes the log (`-wal`) beside a missing or an empty file at its first statement, though it may hold the last
@@ -1029,8 +1031,7 @@ final class ReadLimit: Sendable {
     }
     var bytes = [UInt8](repeating: 0, count: count)
     let answer = unsafe read(file, &bytes, Int32(count), 0)
-    // SQLITE_IOERR_SHORT_READ, which Swift is not given
-    guard answer == SQLITE_OK || answer == SQLITE_IOERR | (2 << 8) else {
+    guard answer == SQLITE_OK || answer == Self.shortRead else {
       throw .failed(
         SQLiteFailure(
           code: answer & 0xff, extendedCode: answer,
@@ -1413,6 +1414,104 @@ final class ReadLimit: Sendable {
       return answer[0] == "0" && answer[1] == answer[2]
     } catch {
       throw Self.naming(.vacuumCheckpoint, in: error)
+    }
+  }
+
+  /// By VACUUM INTO, which reads the database in one transaction and writes to `path` alone. It attaches `path` by its text:
+  /// URI filenames are off in the SQLite carried, so a path that begins with `file:` is a path.
+  func writeCopy(to path: String) throws(SQLiteError) {
+    func refused(_ refusal: NewCopy.Refusal) -> SQLiteFailure {
+      SQLiteFailure(
+        code: refusal.code, extendedCode: refusal.code, message: refusal.words, sql: "",
+        step: .writeCopy, busyTimeout: busyWait.timeout)
+    }
+    if let words = Self.wordsOfNoFile(path) {
+      throw .cannotWriteCopy(path: path, refused(NewCopy.Refusal(words)))
+    }
+    let copy: NewCopy
+    do throws(NewCopy.Refusal) { copy = try NewCopy.make(at: path) } catch {
+      throw .cannotWriteCopy(path: path, refused(error))
+    }
+    var failure = vacuum(into: path)
+    if failure == nil {
+      do throws(NewCopy.Refusal) { try copy.syncFolder() } catch { failure = refused(error) }
+    }
+    guard let failure else { return }
+    throw .cannotWriteCopy(path: path, failure.adding(copy.remove() ?? ""))
+  }
+
+  /// SQLite refuses the statement under `query_only`, which this connection has where it is a reader's. No statement of a
+  /// caller's runs meanwhile, and one that writes is refused in a read by the package itself.
+  private func vacuum(into path: String) -> SQLiteFailure? {
+    let reads = UnsafeMutablePointer<csqlite_short_reads>.allocate(capacity: 1)
+    unsafe reads.initialize(to: csqlite_short_reads())
+    defer { unsafe reads.deallocate() }
+    // a page of zeros that a read before this one met in place of one that is gone would be taken from memory, uncounted
+    _ = unsafe sqlite3_db_release_memory(handle)
+    let started = unsafe csqlite_start_counting_short_reads(handle, reads)
+    guard started == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite gave no open file of the database for db.writeCopy(to:) (code \(started)), wanted it to count the reads past its end; look at what the SQLite carried answers to SQLITE_FCNTL_FILE_POINTER"
+      )
+    }
+    var failure: SQLiteFailure?
+    var lacksPages = false
+    do throws(SQLiteError) {
+      try runOwn("PRAGMA query_only = OFF")
+      // Where the file has fewer pages than the database, and the log none to say how many that are, SQLite goes by the file's
+      // size here, writes a copy of what is left, of no table at all where the file is empty, and answers SQLITE_OK. Asked
+      // before, as a write that is committed meanwhile says it in the log, and after, for a file that is cut meanwhile
+      lacksPages = try fileIsShorterThanTheDatabase()
+      if !lacksPages {
+        _ = try rowsOfOwn("VACUUM INTO ?1", binding: .text(path))
+        lacksPages = try fileIsShorterThanTheDatabase()
+      }
+    } catch {
+      failure = Self.failure(of: error).told(as: .writeCopy, sql: "")
+    }
+    unsafe csqlite_stop_counting_short_reads(reads)
+    // whether or not there is a copy. No crash where SQLite does not: this program may be the last to have the rows, and the
+    // package refuses a statement that writes in a read by itself too
+    do throws(SQLiteError) {
+      try runOwn("PRAGMA query_only = ON")
+      let state = try answerOfOwn("PRAGMA query_only")[0]
+      if state != "1", failure == nil {
+        failure = SQLiteFailure(
+          code: SQLITE_INTERNAL, extendedCode: SQLITE_INTERNAL,
+          message: "PRAGMA query_only answers \(state) after it was set ON, wanted 1", sql: "",
+          step: .writeCopy, busyTimeout: busyWait.timeout)
+      }
+    } catch {
+      failure = failure ?? Self.failure(of: error).told(as: .writeCopy, sql: "")
+    }
+    guard unsafe lacksPages || reads.pointee.count > 0 else { return failure }
+    return SQLiteFailure(
+      code: SQLITE_IOERR, extendedCode: Self.shortRead,
+      message:
+        "the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them",
+      sql: "", step: .writeCopy, busyTimeout: busyWait.timeout)
+  }
+
+  /// As far as SQLite tells it where the log has no write: of an empty file it finds no page, and a file that is shorter than its
+  /// own first page says is refused as corrupt.
+  private func fileIsShorterThanTheDatabase() throws(SQLiteError) -> Bool {
+    do throws(SQLiteError) { return try answerOfOwn("PRAGMA page_count")[0] == "0" } catch {
+      guard Self.failure(of: error).code == SQLITE_CORRUPT else { throw error }
+      return true
+    }
+  }
+
+  /// SQLITE_IOERR_SHORT_READ, a macro Swift is not given.
+  private static let shortRead = SQLITE_IOERR | (2 << 8)
+
+  /// Of an error that a statement of the package's own, with no more than a text bound, can throw.
+  private static func failure(of error: SQLiteError) -> SQLiteFailure {
+    switch error {
+    case .busy(let cause), .constraint(let cause), .failed(let cause): return cause
+    default:
+      fatalError(
+        "a fault of OneSQLite: a statement of its own threw what none of SQLite's failures is: \(error); look at Connection.vacuum(into:)"
+      )
     }
   }
 

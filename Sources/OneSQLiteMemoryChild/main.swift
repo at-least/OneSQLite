@@ -32,7 +32,7 @@ let arguments = CommandLine.arguments
 guard arguments.count == 3 else {
   end(
     saying:
-      "got \(arguments.count - 1) arguments, wanted two, how to read and the path of a database whose table t has the column data, or of any file for filesHolding: run OneSQLiteMemoryChild <rows|forEachRow|forEachRowReturned|filesHolding> <path>"
+      "got \(arguments.count - 1) arguments, wanted two, how to read and the path of a database whose table t has the column data, or of any file for filesHolding: run OneSQLiteMemoryChild <rows|forEachRow|forEachRowReturned|writeCopy|filesHolding> <path>"
   )
 }
 if arguments[1] == "filesHolding" {
@@ -45,6 +45,11 @@ let db = try SQLiteDatabase(path: arguments[2], file: .mustExist)
 let all: SQL = "SELECT \"data\" FROM \"t\""
 // what a first statement needs once is no part of what the rows cost
 try await db.write { tx in _ = try tx.rows("SELECT \"data\" FROM \"t\" LIMIT 1") }
+func copiedBytes() async throws -> Int {
+  let copy = arguments[2] + ".copy"
+  try await db.writeCopy(to: copy)
+  return try FileManager.default.attributesOfItem(atPath: copy)[.size] as? Int ?? 0
+}
 let before = try highestMemory()
 let bytes: Int =
   switch arguments[1] {
@@ -66,7 +71,12 @@ let bytes: Int =
       }
       return bytes
     }
+  case "writeCopy":
+    try await copiedBytes()
   default:
-    end(saying: "got \(arguments[1]), wanted rows, forEachRow, forEachRowReturned or filesHolding")
+    end(
+      saying:
+        "got \(arguments[1]), wanted rows, forEachRow, forEachRowReturned, writeCopy or filesHolding"
+    )
   }
 print("\(bytes) \(try highestMemory() - before)")

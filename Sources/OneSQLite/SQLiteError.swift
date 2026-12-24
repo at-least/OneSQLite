@@ -12,6 +12,10 @@ public enum SQLiteStep: Hashable, Sendable {
   case vacuumCheckpoint
   /// Inside `SQLiteError.busy`, `SQLiteFailure.message` is the package's own words for what held the log.
   case emptyWriteAheadLog
+  /// Inside `SQLiteError.cannotWriteCopy`. `SQLiteFailure.message` is SQLite's words, or the package's own with the code
+  /// SQLITE_MISUSE (21) for a path that is not taken, SQLITE_CANTOPEN (14) where the system refused the file or its folder, and
+  /// SQLITE_IOERR (10), extended 522, where the database's file was emptied or cut and pages are gone.
+  case writeCopy
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
   /// file does not begin as a database does, SQLITE_CANTOPEN (14) where the system started no thread for a connection, and
@@ -30,6 +34,7 @@ public enum SQLiteStep: Hashable, Sendable {
       "in vacuum()'s copy of the rebuilt file from the log, after the rebuild was committed: a later write copies it"
     case .emptyWriteAheadLog:
       "in emptyWriteAheadLog(): the log and the file may still hold what writes removed"
+    case .writeCopy: "in writeCopy(to:)"
     case .open, .openCheck: "while opening the file"
     }
   }
@@ -38,7 +43,7 @@ public enum SQLiteStep: Hashable, Sendable {
 public struct SQLiteFailure: Hashable, Sendable {
   public let code: Int32
   public let extendedCode: Int32
-  public let message: String
+  public private(set) var message: String
   /// Empty for every step but `statement`: the package's own statements are not the caller's.
   public private(set) var sql: String
   public private(set) var step: SQLiteStep
@@ -118,6 +123,12 @@ public struct SQLiteFailure: Hashable, Sendable {
     var told = self
     told.step = step
     told.sql = sql
+    return told
+  }
+
+  func adding(_ words: String) -> SQLiteFailure {
+    var told = self
+    told.message += words
     return told
   }
 
@@ -320,6 +331,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// system refuses to look at a part, as it leads through a file or through a folder that this process may not search.
   case cannotOpen(path: String, log: String?, SQLiteFailure)
 
+  /// `db.writeCopy(to:)` wrote no copy, and the database goes on as before. Nothing of the copy is left at `path`, unless the
+  /// words name what the system did not let the package delete. What was at the path before is as it was: the call refuses a
+  /// path where anything is.
+  case cannotWriteCopy(path: String, SQLiteFailure)
+
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var description: String {
     switch self {
@@ -455,6 +471,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
+    case .cannotWriteCopy(let path, let failure):
+      "no copy of the database was written to \(quoted(path)) (\(failure.extendedCode)): \(failure.message)\(failure.adviceOnCopying)"
     }
   }
 }
@@ -553,6 +571,27 @@ extension SQLiteFailure {
     }
   }
 
+  fileprivate var adviceOnCopying: String {
+    switch code {
+    // the package's own words, which say what to do
+    case SQLITE_MISUSE: ""
+    case SQLITE_BUSY:
+      "; another connection held the database's lock\(throughTheWait): call again, or end that connection's transaction"
+    case SQLITE_FULL:
+      "; free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
+    case SQLITE_CANTOPEN:
+      "; the folder must exist, and this process must be allowed to read it and to make files there"
+    case SQLITE_ERROR:
+      "; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+    // the last alone with the code SQLITE_IOERR_SHORT_READ: of the file, or of a log that was cut
+    case SQLITE_CORRUPT, SQLITE_NOTADB,
+      SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
+      "; if the database's file was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#have-a-running-program-give-its-rows; else look at the disks of the database and of the copy"
+    default:
+      "; look at the disks of the database and of the copy, and call again"
+    }
+  }
+
   /// SQLite's own words, for a failure told inside the words of another.
   var words: String { "\(message) (\(extendedCode))" }
 
@@ -624,7 +663,7 @@ enum ForeignKeysUnread: Hashable {
       .noValue, .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
-      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen:
+      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen, .cannotWriteCopy:
       fatalError(
         "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.naming(foreignKeysBreakableBy:of:in:)"
       )
