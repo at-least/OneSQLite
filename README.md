@@ -1151,7 +1151,9 @@ whose the log is. The rows do, each compared whole.
 
 1. **Make two databases, one of the file with the log, and one of the file alone.** Copy the file together with the log to
    one new folder, under the names of `F` and of `L`, and the file alone to another, each without a journal. Open each with
-   `sqlite3`, and give it `PRAGMA integrity_check`. An error, or a refusal, counts as an answer other than `ok`.
+   `sqlite3`, and give it `PRAGMA integrity_check`. An error, or a refusal, counts as an answer other than `ok`. The log of
+   the first copy is gone once `sqlite3` has ended. That is as it should be: `sqlite3` wrote what it read of the log into the
+   file of that copy, and the log from which you made the copy is where it was.
 
    **Where the file alone says `ok`, and the file with the log does not, the log does not fit this file**, whatever it
    brings. The file is a copy whose pages stand elsewhere, as `VACUUM INTO` writes one, or the log is another database's. Do
