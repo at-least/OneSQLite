@@ -344,7 +344,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Where the `extendedCode` is 1290 **a whole copy is at `path`, and stays**: the system could not sync its folder, so a power
   /// cut may take the file away. The program may be the last to have the rows, so the package does not delete it.
   /// Everywhere else nothing of the copy is left at `path`, unless the words name what the system did not let the package
-  /// delete.
+  /// delete, or say that another file was put there meanwhile, which is left as it is.
   case cannotWriteCopy(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.

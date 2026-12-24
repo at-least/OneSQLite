@@ -33,7 +33,10 @@ struct NewCopy: ~Copyable {
   }
 
   let path: String
-  private let made: FileIdentity
+  /// The file, open until SQLite has closed the copy, as the close of a file drops the locks that SQLite has on it. By it the
+  /// file is told from another at its path later, and not by its number as it was made: on macOS a FAT or exFAT volume gives a
+  /// file of no bytes another number than it has with its first.
+  private let file: Int32
   /// Open from before the file is made, so that a folder that cannot be synced is told before anything is written.
   private let folder: Int32
 
@@ -53,35 +56,30 @@ struct NewCopy: ~Copyable {
       guard FileLayer.resolved(path + "-journal") != nil else {
         throw Refusal("SQLite takes no path this long: give a shorter one")
       }
-      return NewCopy(path: path, made: try makeFile(at: path), folder: folder)
+      return NewCopy(path: path, file: try makeFile(at: path), folder: folder)
     } catch {
       close(folder)
       throw error
     }
   }
 
-  private init(path: String, made: FileIdentity, folder: Int32) {
-    (self.path, self.made, self.folder) = (path, made, folder)
+  private init(path: String, file: Int32, folder: Int32) {
+    (self.path, self.file, self.folder) = (path, file, folder)
   }
 
-  deinit { close(folder) }
+  deinit {
+    close(file)
+    close(folder)
+  }
 
   /// For its owner alone, whatever the database's own file has: it holds every row, and may be in a folder that others read.
-  private static func makeFile(at path: String) throws(Refusal) -> FileIdentity {
+  private static func makeFile(at path: String) throws(Refusal) -> Int32 {
     let file = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
     guard file >= 0 else {
       let reason = errno
       throw reason == EEXIST ? .taken(path) : Refusal("the file cannot be made", errno: reason)
     }
-    // before SQLite opens it, whose locks on it the close would drop
-    defer { close(file) }
-    var found = stat()
-    guard unsafe fstat(file, &found) == 0 else {
-      let reason = errno
-      _ = unsafe unlink(path)
-      throw Refusal("the file was made and cannot be looked at", errno: reason)
-    }
-    return FileIdentity(found)
+    return file
   }
 
   /// By anything, a link to nowhere too.
@@ -95,16 +93,20 @@ struct NewCopy: ~Copyable {
     return slash == path.utf8.startIndex ? "/" : String(path[..<slash])
   }
 
-  private var isAtItsPath: Bool {
-    var found = stat()
-    return unsafe lstat(path, &found) == 0 && FileIdentity(found) == made
+  private enum AtThePath { case it, nothing, another }
+
+  private var atThePath: AtThePath {
+    var (found, its) = (stat(), stat())
+    guard unsafe lstat(path, &found) == 0 else { return .nothing }
+    return unsafe fstat(file, &its) == 0 && FileIdentity(found) == FileIdentity(its)
+      ? .it : .another
   }
 
   /// Once SQLite has written and synced the copy, and has deleted its journal. It leaves that deletion to no sync: after a
   /// power cut the journal could be back, and the next open would take the copy back to empty by it. Nothing is deleted
   /// where it throws: the copy is whole.
   func syncFolder() throws(Refusal) {
-    guard isAtItsPath else {
+    guard case .it = atThePath else {
       throw Refusal(
         "the file was moved, deleted or replaced while the copy was written, and what is at the path now was left: see that nothing else uses the path, and call again"
       )
@@ -116,9 +118,14 @@ struct NewCopy: ~Copyable {
     throw Refusal(folderNotSynced: reason)
   }
 
-  /// Deletes what is no whole copy, with a journal beside it, which SQLite made for it: none was there. Returns the words for what could not be deleted.
+  /// Deletes what is no whole copy, with a journal beside it, which SQLite made for it: none was there. Returns the words for
+  /// what is left.
   func remove() -> String? {
-    guard isAtItsPath else { return nil }
+    switch atThePath {
+    case .it: break
+    case .nothing: return nil
+    case .another: return "; another file was put at the path meanwhile, and was left there"
+    }
     let left = [path + "-journal", path].compactMap { file -> String? in
       if unsafe unlink(file) == 0 || errno == ENOENT { return nil }
       return "`\(file)` (\(unsafe String(cString: strerror(errno))))"

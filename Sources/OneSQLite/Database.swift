@@ -274,6 +274,9 @@ public final class SQLiteDatabase: Sendable {
   /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves;
   /// - a file with the same number on another volume that was mounted there.
   ///
+  /// On macOS a database on a FAT or exFAT volume may have its log named as replaced when it is not, as such a volume gives a
+  /// file of no bytes, which a log is at first, another number than it has with its first byte.
+  ///
   /// Cancelled before a reader is free for it, it throws `CancellationError`.
   public func lostFiles() async throws -> [SQLiteLostFile] {
     try await readers.perform { connection in try connection.lostFiles() }

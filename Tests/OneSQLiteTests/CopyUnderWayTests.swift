@@ -159,6 +159,25 @@ import Testing
     }
   }
 
+  @Test func aCopyThatFailsWhereItsFileWasReplacedSaysThatItLeftTheOther() async throws {
+    try await withScratch { folder in
+      let (db, copy) = try await database(folder)
+      VFSByFileName.once(in: folder) {
+        guard unsafe rename(copy, copy + ".moved") == 0,
+          FileManager.default.createFile(atPath: copy, contents: Data("mine".utf8))
+        else { return SQLITE_IOERR }
+        return SQLITE_FULL
+      }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (13): database or disk is full; another file was put at the path meanwhile, and was left there; free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
+      )
+      #expect(FileManager.default.contents(atPath: copy) == Data("mine".utf8))
+      await db.close()
+    }
+  }
+
   @Test func aCopyThatFillsTheDiskIsToldSoAndTakenAway() async throws {
     try await withScratch { folder in
       let (db, _) = try await database(folder)
