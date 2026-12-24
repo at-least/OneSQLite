@@ -685,6 +685,35 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// So README has these keys listed before a row is written: written first, a row of the one database refers to the row that the
+  /// other has under the same key, and no check of SQLite's says so.
+  @Test func theStatementOfREADMEListsTheKeysOfTwoRowsWhoseReferencesNoCheckTellsApart()
+    async throws
+  {
+    let list = try commandOfREADME(
+      "SELECT * FROM \"read\".\"t\" WHERE \"id\" IN (SELECT \"id\" FROM \"main\".\"t\") EXCEPT SELECT * FROM \"main\".\"t\";"
+    )
+    try await withScratch { folder in
+      let statements = """
+        ATTACH 'b.db' AS "read";
+        CREATE TABLE "main"."t" ("id" INTEGER PRIMARY KEY, "name" TEXT);
+        CREATE TABLE "main"."child" ("id" INTEGER PRIMARY KEY, "t" INTEGER REFERENCES "t" ("id"));
+        CREATE TABLE "read"."t" ("id" INTEGER PRIMARY KEY, "name" TEXT);
+        CREATE TABLE "read"."child" ("id" INTEGER PRIMARY KEY, "t" INTEGER REFERENCES "t" ("id"));
+        INSERT INTO "main"."t" VALUES (1, 'same'), (2, 'of a');
+        INSERT INTO "read"."t" VALUES (1, 'same'), (2, 'of b'), (3, 'of b alone');
+        INSERT INTO "read"."child" VALUES (7, 2);
+        \(list)
+        PRAGMA foreign_keys = OFF;
+        INSERT INTO "main"."child" SELECT * FROM "read"."child";
+        PRAGMA "main".foreign_key_check;
+        SELECT "name" FROM "main"."child" JOIN "main"."t" ON "t"."id" = "child"."t";
+        """
+      try Data(statements.utf8).write(to: folder.appending(path: "join.sql"))
+      #expect(try await shell("sqlite3 a.db < join.sql", in: folder) == "2|of b\nof a\n")
+    }
+  }
+
   private static let takeTheRowsOut = "sqlite3 copy/app.db .recover > rows.sql"
   private static let writeTheRows = "sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" rows.db < rows.sql"
   private static let nameWhatIsLeftOut =
