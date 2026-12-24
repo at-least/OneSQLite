@@ -1397,16 +1397,17 @@ row after the last one that you have can be missing.
    place where the log does not have it, and nothing gives its rows. A row that the backup has and `rows.db` has not was in
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
-   which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in what
-   you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover` ends a
-   text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of which a
-   page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you made out of a
-   log with the first page, this names them for a table `"t"` with the key `"id"` and the column `"x"`, each with the whole
-   text in `hex`: `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a
-   damaged table it ends with an error at the first damaged page: ask for a range of keys at a time then, by
-   `AND "id" BETWEEN 1 AND 1000`, and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that
-   hex, but where it has hundreds of `00` on end: these are a missing page, and the owner says what becomes of that text.
-   Then go on as is said above these steps.
+   which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
+   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
+   ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of
+   which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you made
+   out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
+   and the column `"x"`, each with the whole text in `hex`:
+   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
+   ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
+   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds
+   of `00` on end: these are a missing page, and the owner says what becomes of that text. Then go on as is said above these
+   steps.
 
 ## Write copied rows into a backup
 
@@ -1424,19 +1425,19 @@ each have rows" below.
 2. **Look first whether two programs with different `-shm` files wrote, or one wrote to the file while the log that was read
    was not beside it. Where one of these is so, or nobody knows, add nothing by the points of this step.** Nothing in the
    files says it: ask the owner, and whoever runs the programs, which of them wrote to the database since the log was begun,
-   and under which path. It is so of a file that was found under another name than its log and has a row or a value that was
-   written after it had that name. Both can have given one key to a row of their own, and one of the two would be lost, and
-   a row that the log deleted would come back without a word. Take the steps 2 to 5 of "Join two databases that each have
-   rows" below in place of this step, with the backup as A, the database of step 1 as B, and as the backup from before they
-   parted one from before the second `-shm` file was made, or before the log was taken away, where there is one. Where
-   nobody knows whether one of these is so, nobody knows when they parted: count no backup and no file as one from before,
-   and ask the owner of each key that both have, as is said there. In place of step 1 there, do this: copy the backup to a
-   new folder, with the log and the journal that were kept with it, but never with the log whose rows are in the database of
-   step 1 here. Open the copy, give it `PRAGMA journal_mode = DELETE`, which answers `delete`, and end `sqlite3`. That copy
-   is A. The database of step 1 here is one file already, and is B as it is. What the next paragraph says of zeros holds for
-   the rows of B there too. Then go on to step 3. The backup is here also the file that the step which sent you names as
-   one, whether or not the owner has another. Only where there is neither, the last paragraph of this step holds in place of
-   all this.
+   or, where no log was read, since the backup was made, and under which path. It is so of a file that was found under
+   another name than its log and has a row or a value that was written after it had that name. Both can have given one key
+   to a row of their own, and one of the two would be lost, and a row that the log deleted would come back without a word.
+   Take the steps 2 to 5 of "Join two databases that each have rows" below in place of this step, with the backup as A, the
+   database of step 1 as B, and as the backup from before they parted one from before the second `-shm` file was made, or
+   before the log was taken away, where there is one. Where nobody knows whether one of these is so, nobody knows when they
+   parted: count no backup and no file as one from before, and ask the owner of each key that both have, as is said there.
+   In place of step 1 there, do this: copy the backup to a new folder, with the log and the journal that were kept with it,
+   but never with the log whose rows are in the database of step 1 here. Open the copy, give it
+   `PRAGMA journal_mode = DELETE`, which answers `delete`, and end `sqlite3`. That copy is A. The database of step 1 here is
+   one file already, and is B as it is. What the next paragraph says of zeros holds for the rows of B there too. Then go on
+   to step 3. The backup is here also the file that the step which sent you names as one, whether or not the owner has
+   another. Only where there is neither, the last paragraph of this step holds in place of all this.
 
    **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit
    its file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing
@@ -1463,7 +1464,8 @@ each have rows" below.
    These facts decide how the rows are written:
    - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY: a dump numbers the rowids
      anew, and so does a `VACUUM`, that of `vacuum()` too, where the table has no index.
-   - Into a table without any key write none, and give the owner what the `EXCEPT` gives.
+   - Into a table without any key write none by yourself. Give the owner what the `EXCEPT` gives, by the statements with a
+     `count(*)` of step 2 of "See whose a log is" above, and write those of which they say that they are missing.
    - A new row that has the value of another row in a UNIQUE column is refused: give the owner both.
    - Drop the backup's triggers before, and make them again after, in the same transaction. Rebuild a full-text index that
      they keep.
