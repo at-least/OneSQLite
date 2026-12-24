@@ -30,9 +30,9 @@ import Testing
 
   /// In a process of its own, whose address space is limited to what it has and `megabytes` more. A connection's thread asks
   /// for 8 MB of it for its stack: so the first is refused, or one after others have started. The limit is set in the middle
-  /// of the open, once each connection has its files open: set before, whatever else took the room in this process had the
-  /// system refuse SQLite the memory of the `-shm` file, and no thread. A limit of the count of threads
-  /// (RLIMIT_NPROC) counts those of the user's other programs too, and binds no superuser.
+  /// of the open, once each connection has the database's file open, and the writer its log and `-shm` file: set before,
+  /// whatever else took the room in this process had the system refuse SQLite the memory of the `-shm` file, and no thread.
+  /// A limit of the count of threads (RLIMIT_NPROC) counts those of the user's other programs too, and binds no superuser.
   @Suite(.timeLimit(.minutes(1))) struct ThreadRefusedTests {
     @Test(arguments: [6, 14, 30])
     func anOpenThatTheSystemGivesNoThreadIsRefusedWithItsReasonAndLeavesNothingOpen(
