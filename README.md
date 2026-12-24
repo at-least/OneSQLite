@@ -1203,10 +1203,10 @@ whose the log is. The rows do, each compared whole.
    - Where the file alone gives no row, there is nothing to compare: show them the rows of the two. These are all there are,
      and they say whether they want them. The log counts as the file's own where they do.
 
-   **Write down what the owner says of each row, beside the row as you showed it.** It holds in every later step, here and in
-   the sections to which you are sent: where one asks the same of the same row, take that answer, and do not ask again. That a
-   row is of this database does not say yet whether it is to stay, or which of two values holds: where a step needs that, ask
-   for that alone.
+   **Write down what the owner says of each row, beside the row as you showed it.** It holds in every later step, here and
+   in the sections to which you are sent: where one asks the same of the same row, with the same values, take that answer,
+   and do not ask again. That a row is of this database does not say yet whether it is to stay, or which of two values
+   holds: where a step needs that, ask for that alone.
 
    Keep the log, and tell the owner of it and of its rows, whosever it is. Where it is the file's own, go back to the step
    that sent you here.
@@ -1448,9 +1448,9 @@ each have rows" below.
      as `"read"`. Then write each row whose key the copy lacks.
    - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
      Give the owner each beside the backup's, to say which holds, but for those of which they have said it in an earlier
-     step, also of another section. Until then the backup's stays. Write the values that they choose, and delete a row of
-     which they say that it was deleted. A change that a column's COLLATE does not see, as of case under NOCASE, is not
-     among them.
+     step, also of another section, with these same two before them. Until then the backup's stays. Write the values that
+     they choose, and delete a row of which they say that it was deleted. A change that a column's COLLATE does not see, as
+     of case under NOCASE, is not among them.
    - Name to the owner also the new rows of more bytes than that, first those with such zeros, the keys that failed, and
      those that gave no row. Delete none by yourself.
 
