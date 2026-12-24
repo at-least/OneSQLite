@@ -231,7 +231,7 @@ extension FileTests {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
-      guard case .cannotOpen(path, _, let failure) = refused else {
+      guard case .cannotOpen(path, let log, let failure) = refused else {
         Issue.record(
           "SQLiteDatabase(path: \(path), file: .madeIfMissing) of a file this process may only read threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
@@ -240,6 +240,7 @@ extension FileTests {
       #expect(
         failure.message == "this process may read the file but not write it: make the file writable"
       )
+      #expect(log == (try logPath(besideFileAt: path)))
       #expect(try openPaths().filter { $0.hasPrefix(path) } == [])
     }
   }

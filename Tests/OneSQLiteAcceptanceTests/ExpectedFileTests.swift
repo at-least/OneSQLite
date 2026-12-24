@@ -325,7 +325,7 @@ private func notADatabase(_ file: String) -> String {
           refused?.description
             == "cannot open `\(path)`: \(there) is there, which holds no database: give the path of a file on disk"
         )
-        guard case .cannotOpen(path, _, let failure) = refused else {
+        guard case .cannotOpen(path, let log, let failure) = refused else {
           Issue.record(
             "SQLiteDatabase(path: \(path), file: .mustExist) of \(there) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
           )
@@ -333,6 +333,7 @@ private func notADatabase(_ file: String) -> String {
         }
         #expect(!failure.isNotADatabase, "of \(there) the code is \(failure.code)")
         #expect(failure.code == 21, "of \(there)")
+        #expect(log == (try logPath(besideFileAt: path)), "of \(there)")
       }
     }
   }
@@ -423,6 +424,11 @@ private func notADatabase(_ file: String) -> String {
         refused?.description
           == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
+      guard case .cannotOpen(path, let log, _) = refused else {
+        Issue.record("want SQLiteError.cannotOpen with the path")
+        return
+      }
+      #expect(log == (try realPath(URL(filePath: shut)) + "/new.db-wal"))
     }
   }
 
