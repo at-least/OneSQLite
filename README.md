@@ -772,11 +772,11 @@ memory of that program alone: a read of it fails as "malformed", at the first su
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
 
 1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
-   - Where none was, and the database is at another path, give the program that path, and make no database at `F`. You are done,
-     and do not take step 2.
-   - Where none was, and there is no database yet, make a new, empty one, as "A log without its database" says above its steps.
-     You are done, and do not take step 2.
-   - Where one was there, or you cannot find it out, go on to step 2.
+   - Where the database is at another path, and the owner of the data says that it belongs there, give the program that path, and
+     make no database at `F`. You are done, and do not take step 2.
+   - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says above
+     its steps. You are done, and do not take step 2.
+   - In every other case, and where you cannot find it out, go on to step 2.
 
 2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
    none to copy in its step 1, and `lsof 'L'` names a program only where a log of no bytes is there. A program can still have
