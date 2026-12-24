@@ -277,7 +277,9 @@ public final class SQLiteDatabase: Sendable {
   /// "Watch the files of an open database".
   ///
   /// It asks the system about the files, reads no row and waits for no write and no lock, so it can be called each second. It
-  /// waits where all four readers have a read under way. Nothing is looked at by itself, between two calls or before the first.
+  /// waits where all four readers have a read under way: `tx.lostFiles()`, which is asked inside a body, waits for none, and
+  /// is for a program that looks before it confirms a write. Nothing is looked at by itself, between two calls or before the
+  /// first.
   ///
   /// The files are told by their numbers, so one that was moved and put back is not lost. The log and the
   /// `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
@@ -520,6 +522,18 @@ public class SQLiteReadTx: ~Sendable {
       "values are read as an array of Int64, Int, Double, Bool, String, Data or Date, or of an Optional of one: read them into one of those and convert (an enum's or an id's init(rawValue:))"
   )
   public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  /// What `db.lostFiles()` says, asked of the connection that the body has, so that it waits for no reader and for nothing
+  /// else. The documentation of `db.lostFiles()` has what it tells and what it does not.
+  ///
+  /// For a program that confirms no write into a file that is gone: it asks this last in the body of each `write`, and throws
+  /// where a file is lost, which writes nothing. It says what is so as it is asked, so a loss between it and the commit is not
+  /// told, and neither is one after the commit: such a program asks `db.lostFiles()` each second beside it, as any that runs
+  /// for long. What the body itself has read or written before makes no difference to the answer.
+  public func lostFiles() throws(SQLiteError) -> [SQLiteLostFile] {
+    guard let connection else { throw .transactionEnded }
+    return try connection.lostFiles()
+  }
 
   fileprivate func rows(_ sql: SQL, named: String? = nil, atMostOne: Bool, oneColumn: Bool)
     throws(SQLiteError) -> [SQLiteRow]

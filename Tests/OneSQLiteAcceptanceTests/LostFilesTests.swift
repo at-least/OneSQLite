@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import OneSQLite
 import TestSupport
@@ -109,6 +110,61 @@ import Testing
       let lost = try fate.befall(path)
       async let told = [db.lostFiles(), db.lostFiles(), db.lostFiles(), db.lostFiles()]
       #expect(try await told == [lost, lost, lost, lost])
+      await db.close()
+    }
+  }
+
+  /// On the writer before the body has written and after it, and on a reader.
+  @Test(arguments: Fate.allCases)
+  private func aBodyIsToldTheSameOnItsOwnConnection(_ fate: Fate) async throws {
+    try await withScratch { folder in
+      let (db, path) = try await database(folder)
+      let whole = try await db.write { tx in
+        let before = try tx.lostFiles()
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+        return try [before, tx.lostFiles()]
+      }
+      #expect(whole == [[], []])
+      #expect(try await db.read { tx in try tx.lostFiles() } == [])
+      let lost = try fate.befall(path)
+      let told = try await db.write { tx in
+        let before = try tx.lostFiles()
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)")
+        return try [before, tx.lostFiles()]
+      }
+      #expect(told == [lost, lost])
+      #expect(try await db.read { tx in try tx.lostFiles() } == lost)
+      await db.close()
+    }
+  }
+
+  /// A server that looks before it confirms a write, while slow reads have every reader.
+  @Test func aWriteThatThrowsForALostFileWritesNothingAndWaitsForNoReader() async throws {
+    struct FilesAreLost: Error { let files: [SQLiteLostFile] }
+    try await withScratch { folder in
+      let (db, path) = try await database(folder)
+      let latches = (0..<4).map { _ in Latch() }
+      let reads = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
+      defer { for latch in latches { latch.release() } }
+      for latch in latches { try await latch.waitEntered() }
+      try FileManager.default.removeItem(atPath: path + "-wal")
+      let ended = DispatchSemaphore(value: 0)
+      let write = Task {
+        defer { ended.signal() }
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+          let lost = try tx.lostFiles()
+          if !lost.isEmpty { throw FilesAreLost(files: lost) }
+        }
+      }
+      try await waitOffPool(
+        for: ended,
+        awaiting: "the end of a write that asks tx.lostFiles() while four reads are held")
+      let refused = await #expect(throws: FilesAreLost.self) { try await write.value }
+      #expect(refused?.files == [SQLiteLostFile(path: path + "-wal", loss: .missing)])
+      for latch in latches { latch.release() }
+      for read in reads { try await read.value }
+      #expect(try await rowCountOfT(in: db) == 1)
       await db.close()
     }
   }

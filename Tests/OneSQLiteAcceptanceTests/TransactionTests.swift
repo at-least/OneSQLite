@@ -304,6 +304,7 @@ import Testing
       #expect(throws: SQLiteError.transactionEnded) {
         try kept.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
+      #expect(throws: SQLiteError.transactionEnded) { try kept.lostFiles() }
       #expect(try await rowCountOfT(in: db) == 0)
     }
   }

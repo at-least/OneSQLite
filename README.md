@@ -141,7 +141,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   also where the file or its log was written over in its place, as by `cp`, where the log was cut, and where a file that was
   emptied or cut has bytes again, as an ordinary write can copy the log into it within a tenth of a second. Reads and writes
   go on without an error after such a loss, but for some of an emptied file, so a program that runs for long asks it. It
-  reads no row and waits for no write, and looks only when it is called.
+  reads no row and waits for no write, and looks only when it is called. It waits where all four readers have a read under
+  way. `tx.lostFiles()` says the same inside a body, on the connection that the body has, and waits for nothing: it is for a
+  program that looks before it confirms a write ("Watch the files of an open database" below).
 - `db.emptyWriteAheadLog()` copies the log into the file and cuts the log to no bytes, with the database open: what a
   program calls after a write that removed a text nobody is to read any more ("Remove a text from the file and its log" below).
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
@@ -408,6 +410,23 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   ```
 
   It needs `import Synchronization`, and `import Dispatch` where Foundation is not imported.
+
+A program that confirms its writes to others, as a server does, looks in each write too, so that it confirms none into a file
+that is gone. It asks `tx.lostFiles()`, which waits for no reader, as the last thing in the body, and a body that throws
+writes nothing:
+
+```swift
+struct FilesAreLost: Error { let files: [SQLiteLostFile] }
+
+try await db.write { tx in
+  try tx.execute("UPDATE \"stories\" SET \"name\" = \(name) WHERE \"id\" = \(id)")
+  let lost = try tx.lostFiles()
+  if !lost.isEmpty { throw FilesAreLost(files: lost) }
+}
+```
+
+It goes on asking `db.lostFiles()` each second beside that: a file can be lost right after the look, and while nothing is
+written.
 
 These steps are for the person who is told. They are also for one who finds that a program says "malformed", "not a
 database" or a disk I/O error of the code 522, as it runs or as it opens the database, or that something emptied, cut or
