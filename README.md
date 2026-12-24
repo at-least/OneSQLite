@@ -1151,13 +1151,20 @@ row after the last one that you have can be missing.
      - **Where the first page was lost, the definitions of the tables were, and every row can be in there**, with no table
        beside it and no line that says so. Make the tables by the definitions that the backup has, or whoever wrote the
        program. `grep -a 'CREATE ' copy/app.db` prints those that the page shows still, each to its end or in part.
-     - The rows with one number in `rootpgno` are those of one table, and nothing says of which: tell it by the number of
-       the columns and by their values, and have the owner say it where two tables are alike. `id` is the rowid, which is
-       the key of a table that has an INTEGER PRIMARY KEY, and the column of that key is NULL among the others: take it from
-       `id`, as SQLite would make up another. `id` is NULL for a table WITHOUT ROWID.
+     - The rows with one number in `rootpgno` are those of one table or of one index, and nothing says of which: tell it by
+       the number of the columns and by their values, and have the owner say it where two tables are alike. Where the pages
+       above them are lost, the rows of one table can have several numbers.
+     - Where `id` is a number, it is the rowid of a row of a table. That is the key of a table that has an INTEGER PRIMARY
+       KEY, and the column of that key is NULL among the others: take it from `id`, as SQLite would make up another.
+     - **Where `id` is NULL, it is a row of a table WITHOUT ROWID, or an entry of an index.** An entry repeats columns of a
+       row of a table, and has the rowid of that row last, or the key of a table WITHOUT ROWID. Write no entry into a table.
+       Where the row that it repeats is nowhere, that row is lost: tell the owner what the entry has of it. SQLite makes an
+       index also for each UNIQUE, and for a PRIMARY KEY that is no INTEGER one.
      - `c0`, `c1` and so on are the columns in the order in which the row has them, which is that of the definition, but
-       WITHOUT ROWID the columns of the key come first. `nfield` says how many the row has. One that was added to the table
-       after the row was written is not among them: it has its default value.
+       WITHOUT ROWID the columns of the key come first. `nfield` says how many the row has. A generated column that is
+       VIRTUAL, as one is that is not called STORED, is not among them, and each column after it stands one place earlier
+       than in the definition. Write no generated column: SQLite works it out. One that was added to the table after the row
+       was written is not among them either: it has its default value.
    - Where there is a backup, `rows.db` is the database of the rows alone of "Write copied rows into a backup" below: take
      the steps 2 and 3 there. Where there is none, take step 3 there with a copy of `rows.db`, without its `lost_and_found`
      once each row of that is in its table, or the owner does not want it. What you have then is what you end with.

@@ -873,7 +873,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
   }
 
   /// README says which columns of `lost_and_found` are the key and the values, as nothing prints that the tables are gone.
-  @Test func theRowsOfADatabaseWhoseFirstPageIsLostAreInLostAndFoundWithTheirKeys() async throws {
+  @Test
+  func theRowsOfADatabaseWhoseFirstPageIsLostAreInLostAndFoundWithTheirKeysAndTheEntriesOfIndexes()
+    async throws
+  {
     let commands = try [Self.takeTheRowsOut, Self.writeTheRows].map(commandOfREADME)
     try await withScratch { folder in
       let copy = folder.appending(path: "copy")
@@ -882,10 +885,14 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let made = try SQLiteDatabase(path: file.path, file: .mustBeNew)
       try await made.write { tx in
         try tx.execute(
-          "CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY, \"x\" TEXT NOT NULL) STRICT")
-        try tx.execute("CREATE TABLE \"b\" (\"x\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+          "CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY, \"v\" TEXT AS (\"x\" || '?') VIRTUAL, \"x\" TEXT NOT NULL) STRICT"
+        )
+        try tx.execute(
+          "CREATE TABLE \"b\" (\"n\" INTEGER, \"x\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+        try tx.execute("CREATE INDEX \"a_x\" ON \"a\" (\"x\")")
+        try tx.execute("CREATE INDEX \"b_n\" ON \"b\" (\"n\")")
         try tx.execute("INSERT INTO \"a\" (\"id\", \"x\") VALUES (5, 'five'), (9, 'nine')")
-        try tx.execute("INSERT INTO \"b\" (\"x\") VALUES ('of b')")
+        try tx.execute("INSERT INTO \"b\" (\"n\", \"x\") VALUES (7, 'of b')")
       }
       await made.close()
       var bytes = try Data(contentsOf: file)
@@ -900,9 +907,19 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try commandOfREADME("grep -a 'CREATE ' copy/app.db"), in: folder)
       #expect(definitions.contains("CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY"))
       let rows = try await shell(
-        "sqlite3 rows.db 'SELECT \"rootpgno\", \"nfield\", quote(\"id\"), quote(\"c0\"), quote(\"c1\") FROM \"lost_and_found\" ORDER BY \"rootpgno\", \"id\"'",
+        "sqlite3 rows.db 'SELECT \"rootpgno\", \"nfield\", quote(\"id\"), quote(\"c0\"), quote(\"c1\") FROM \"lost_and_found\" ORDER BY \"rootpgno\", \"id\", \"c0\"'",
         in: folder)
-      #expect(rows == "2|2|5|NULL|'five'\n2|2|9|NULL|'nine'\n3|1|NULL|'of b'|NULL\n")
+      // in turn: the table "a", the table "b" with its key first, the index of "a" with the rowid last, that of "b" with the key
+      let expected = """
+        2|2|5|NULL|'five'
+        2|2|9|NULL|'nine'
+        3|2|NULL|'of b'|7
+        4|2|NULL|'five'|5
+        4|2|NULL|'nine'|9
+        5|2|NULL|7|'of b'
+
+        """
+      #expect(rows == expected)
       #expect(try await shell("sqlite3 rows.db .tables", in: folder) == "lost_and_found\n")
     }
   }
