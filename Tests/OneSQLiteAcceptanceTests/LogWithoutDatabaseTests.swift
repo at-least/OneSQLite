@@ -1125,6 +1125,32 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// As a program that was killed leaves the two, of which a person renamed the file alone, and the log once rows were missing.
+  /// Of the renamed file, `aRenamedFileThatWasReadUnderItsNewNameIsStillTheVeryFile` shows that it opens without the row 2.
+  @Test func theLogPutBesideItsRenamedFileAfterNewWritesDamagesTheDatabase() async throws {
+    try await withScratch { folder in
+      let (file, log) = try await fileAndLog(folder)
+      let new = folder.appending(path: "new.db").path
+      try file.write(to: URL(filePath: new))
+      let db = try SQLiteDatabase(path: new, file: .mustExist)
+      try await db.write { tx in
+        for x in 3...2000 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+      }
+      await db.close()
+      try log.write(to: URL(filePath: new + "-wal"))
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: new, file: .mustExist)
+      }
+      guard case .cannotOpen(new, _, let failure) = refused else {
+        Issue.record(
+          "an open of the file with its old log threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with its path"
+        )
+        return
+      }
+      #expect(failure.isCorrupt)
+    }
+  }
+
   /// A program goes on with its file though that was renamed: it writes the row 2, copies the log into the file, as SQLite does by
   /// itself once a log is long, and writes to another table. Copied back before the program was ended, the file shares the
   /// log with the one the program writes to, and lacks what was copied into that: a sound database without the row 2.

@@ -70,7 +70,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   which of these it was, the end of the refused open leaves the log at the path as it is, and "A file that was replaced
   during the open" below has the steps. Where another program takes the file out of WAL meanwhile, the words say that, and
   the file can be opened again once it leaves it alone. So a program that puts a database in another's place has every
-  program close that one first.
+  program close that one first. A database is moved or renamed while no program has it open, and with its log, whose name is
+  always that of the file with `-wal` after it: a file that has lost its log so opens without a word and without its last
+  writes, and the log damages the database where it is put beside it after new ones.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
