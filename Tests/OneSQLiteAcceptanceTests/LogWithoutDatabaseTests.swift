@@ -341,6 +341,43 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// The `-shm` file stays, by which the second process takes the first's log to be there. What it leaves is what README names
+  /// under "Watch the files of an open database". The first goes on with its own files.
+  @Test(.timeLimit(.minutes(1)))
+  func anOpenAfterTheFileAndItsLogWereMovedNamesTheRunningProgramAndLeavesTwoFilesWithoutARow()
+    async throws
+  {
+    try await withScratch { folder in
+      let path = try newPath(folder)
+      let first = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await first.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      }
+      let moved = folder.appending(path: "moved.db").path
+      for end in ["", "-wal"] {
+        try FileManager.default.moveItem(atPath: path + end, toPath: moved + end)
+      }
+      // opens the path as .mustBeNew
+      let second = try Child(
+        try productsFolder().appending(path: "OneSQLiteCrashChild").path, arguments: [path],
+        joiningErrors: true)
+      let said = await second.nextLine() ?? "nothing"
+      _ = try second.kill()
+      #expect(said.contains("(522)"), "it says: \(said)")
+      try expectALinkToSteps(in: said)
+      #expect(said.contains("#watch-the-files-of-an-open-database"), "it says: \(said)")
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data())
+      #expect(try Data(contentsOf: URL(filePath: path)).count == 4096)
+      let rowsOfTheFirst: [Int64] = try await first.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+        return try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
+      }
+      #expect(rowsOfTheFirst == [1, 2])
+      await first.close()
+    }
+  }
+
   /// The steps stand in README alone, and who reads the words has a server's log before them, and perhaps not the package.
   @Test(arguments: [
     SQLiteError.logWithoutDatabase(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),

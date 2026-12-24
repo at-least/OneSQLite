@@ -322,6 +322,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The third is that another program took the file out of WAL in the moment after the open had put it there:
   /// the words name the journal mode, no row is lost, and the file can be opened again once that program leaves the mode alone.
   ///
+  /// With the extended code 522 the log is shorter than the `-shm` file says, which a running program keeps: something deleted,
+  /// moved or cut the log or the files of that program, which may have the rows still. SQLite makes a missing log as it looks,
+  /// and page 1 in a file that it made, before it finds that out. The refused open leaves the two, as another program can have
+  /// opened them by then: a log of no bytes, and as `.mustBeNew` or `.madeIfMissing` a file without a table. What is done then
+  /// README says under "Watch the files of an open database", which the error's words link to.
+  ///
   /// By a journal that is not its own, SQLite writes over the file put there, or cuts it to no bytes and deletes the log. A
   /// `-shm` file may stay beside them, which SQLite makes for its own use and which holds no rows, and an empty log where
   /// none was. The next open must be allowed to write both.
@@ -585,6 +591,9 @@ extension SQLiteFailure {
       "the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database"
     case SQLITE_CORRUPT:
       "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
+    // SQLITE_IOERR_SHORT_READ: the `-shm` file, which a running program keeps, tells of more in the log than is in it
+    case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
+      "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there; if none has it open, look at the disk the file is on"
     case SQLITE_IOERR:
       "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
     default:

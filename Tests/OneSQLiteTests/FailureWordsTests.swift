@@ -134,6 +134,15 @@ import Testing
     )
   }
 
+  @Test func anOpenThatFindsLessInTheLogThanARunningProgramWroteIsToldOfThatProgramFirst() {
+    let failure = SQLiteFailure(
+      code: 10, extendedCode: 522, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
+    #expect(
+      SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
+        == "SQLite cannot open `P` (522): M; if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there; if none has it open, look at the disk the file is on"
+    )
+  }
+
   @Test func aFileThatSQLiteFindsToBeNoDatabaseIsToldNotToEndAProgramThatHasItOpen() {
     let failure = SQLiteFailure(
       code: 26, extendedCode: 26, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))

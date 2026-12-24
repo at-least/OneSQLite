@@ -407,9 +407,9 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   It needs `import Synchronization`, and `import Dispatch` where Foundation is not imported.
 
 These steps are for the person who is told. They are also for one who finds that a program says "malformed", "not a
-database" or a disk I/O error of the code 522, or that something emptied, cut or wrote over the file or the log of a
-database in use, though no program said a word. `L`, `F` and the three rules are those of "A log without its database"
-below.
+database" or a disk I/O error of the code 522, as it runs or as it opens the database, or that something emptied, cut or
+wrote over the file or the log of a database in use, though no program said a word. `L`, `F` and the three rules are those
+of "A log without its database" below.
 
 1. **Stop the work first, and end nothing.** Two programs that write on can write over each other's rows, so each second can
    lose more.
@@ -424,8 +424,14 @@ below.
      that it does not do so again. Where nobody finds it, tell the owner of the data so before you open the database again, on
      whichever way below: it can come back.
 2. **Find out who has the rows.** Write down three numbers of each program that has the database open, those of its file, of
-   its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path. Then take
-   the first of these that is so:
+   its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path.
+
+   An open that was refused with the code 522 can have left two files that hold no row: a log of no bytes at `L`, and at `F`
+   a new file of 4096 bytes, in a copy of which, in a new folder, `sqlite3` shows no table by `.tables`. Where one of them
+   has the number of no program's file, and `sudo lsof` names no program for its path, move it to a new folder. From then on
+   nothing is at that path. Do not leave the file there: opened once more, it is an empty database that looks sound.
+
+   Then take the first of these that is so:
    - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: "A log without its
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
      meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
