@@ -739,12 +739,24 @@ as `.mustExist` where a step names no other way. See first that the path it is s
 was started with another since: beside the file at that one the two would part again. From then on, and not before, you may
 also look at it at `F` with `sqlite3`.
 
-**Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way that
-it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do three things
-for it:
+**Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way
+that it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do these
+things for it:
 
 - See that nothing is at `F`. Move an empty file there to a new folder too, but only where `sudo lsof 'F'` names no program:
   one that has it open can be making a database in it now, and that one is the database then.
+- Where a database was at `F` before, the third rule says what the folder and the new database are given. **Where none ever
+  was, as at a first start, nothing was lost whose owner and permissions you could look up.** SQLite makes the file, the log
+  and the `-shm` file in the folder as the user as whom the program runs, so that user has to be allowed to make files
+  there:
+  - The settings of the program or of its supervisor name that user, and `ps -o user= -p <pid>` where the program runs.
+  - Where the folder is missing, make it, and each one above it that is missing, with `sudo mkdir -p '<folder>'`, once its
+    disk was seen to be there, as is said right above the steps. Then give that user the folder of `F` alone, with
+    `sudo chown <user>:<group> '<folder>'`.
+  - `sudo -u <user> test -w '<folder>' -a -x '<folder>' && echo yes` prints `yes` where that user can make files in it.
+    Where it prints nothing for a folder that was there before, ask who runs the machine, as other programs can use that
+    folder too.
+  - Leave the permissions of the new database as SQLite makes them, unless who runs the program says otherwise.
 - Give the program `F` itself as the path of its database, and not that of a link. Through a link to nothing an open as
   `.madeIfMissing` makes the database at the link's target, and one as `.mustBeNew` is refused, as is one as `.mustExist`:
   of a program that you did not write you do not know which it is.
@@ -945,8 +957,8 @@ there, no file is at the path or an empty one, and the database is whole on that
    - Where the database is at another path, and the owner of the data says that it belongs there, make no database at `F`, and
      give the program that path: where the database was moved or renamed, by the steps of "Before you open a database that was
      moved" above. You are done, and do not take step 2.
-   - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says above
-     its steps. You are done, and do not take step 2.
+   - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says
+     above its steps, also of a folder that is missing. You are done, and do not take step 2.
    - In every other case, and where you cannot find it out, go on to step 2.
 
 2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
