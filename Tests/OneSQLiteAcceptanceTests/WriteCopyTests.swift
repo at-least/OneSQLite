@@ -292,9 +292,8 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
     }
   }
 
-  /// The system takes such a path, and SQLite does not: the file would be made for nothing. It takes one of 511 bytes, and
-  /// makes a journal beside the copy, whose name has 8 more.
-  @Test(arguments: [504, 511, 700])
+  /// The system takes such a path, and SQLite does not: the file would be made for nothing.
+  @Test(arguments: [505, 511, 700])
   func aPathThatIsTooLongForSQLiteIsRefusedAndNoFileIsMade(_ length: Int) async throws {
     try await withScratch { folder in
       let (db, _) = try await made(folder)
@@ -305,9 +304,24 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
       #expect(
         refused?.description
-          == "no copy of the database was written to `\(copy)` (21): SQLite takes no path this long: give a shorter one"
+          == "no copy of the database was written to `\(copy)` (21): written out from `/`, with every link in it followed, the path has \(length) bytes, and SQLite takes no more than 504: give one that is shorter from `/` on"
       )
       #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
+      await db.close()
+    }
+  }
+
+  /// SQLite makes a journal beside the copy as it writes it.
+  @Test func aNameWithNoRoomForTheFilesBesideItIsRefusedAndNoFileIsMade() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await made(folder)
+      let copy = folder.path + "/" + String(repeating: "c", count: 248)
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (21): the name of the file has 248 bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough"
+      )
+      #expect(filesOf(copy) == [])
       await db.close()
     }
   }
@@ -318,9 +332,11 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       var home = try realPath(folder)
       while home.utf8.count < 260 { home += "/" + String(repeating: "d", count: 100) }
       try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-      let copy = home + "/" + String(repeating: "c", count: 503 - home.utf8.count - 1)
+      let copy = home + "/" + String(repeating: "c", count: 504 - home.utf8.count - 1)
       try await db.writeCopy(to: copy)
       #expect(filesOf(copy) == [""])
+      let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+      await copied.close()
       await db.close()
     }
   }
@@ -397,6 +413,38 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
 
   // iOS starts no other program.
   #if !os(iOS)
+    /// In a process of its own, as it changes the working folder. As a program that saves its rows after its folder was
+    /// deleted and another put in its place.
+    @Test func aRelativePathWhereTheWorkingFolderWasDeletedIsRefusedForThat() async {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          let app = folder.appending(path: "app")
+          let make = {
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: false)
+          }
+          try make()
+          let db = try await freshDatabase(app)
+          try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+          #expect(FileManager.default.changeCurrentDirectoryPath(app.path))
+          try FileManager.default.removeItem(at: app)
+          try make()
+          let refused = await #expect(throws: SQLiteError.self) {
+            try await db.writeCopy(to: "copy.db")
+          }
+          #expect(
+            refused?.description
+              == "no copy of the database was written to `copy.db` (21): the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path"
+          )
+          let copy = app.path + "/copy.db"
+          try await db.writeCopy(to: copy)
+          await db.close()
+          let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+          #expect(try await rowCountOfT(in: copied) == 1)
+          await copied.close()
+        }
+      }
+    }
+
     /// In a process of its own, as it changes the working folder. As a URI it would name a database in memory.
     @Test func aPathThatBeginsWithFileIsAPathAndNoURI() async {
       await #expect(processExitsWith: .success) {

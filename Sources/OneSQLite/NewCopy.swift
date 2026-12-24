@@ -52,9 +52,12 @@ struct NewCopy: ~Copyable {
       throw Refusal("the folder `\(folderPath)` cannot be opened", errno: errno)
     }
     do throws(Refusal) {
-      // as SQLite takes shorter paths than the system does, and makes the journal of the copy beside it
-      guard FileLayer.resolved(path + "-journal") != nil else {
-        throw Refusal("SQLite takes no path this long: give a shorter one")
+      if FileLayer.isRelativeToADeletedFolder(path) {
+        throw Refusal("\(FileLayer.wordsOfADeletedFolder): give an absolute path")
+      }
+      // before a file is made into which SQLite would write no copy
+      if let words = FileLayer.wordsOfAPathTooLong(path) ?? FileLayer.wordsOfANameTooLong(path) {
+        throw Refusal(words)
       }
       return NewCopy(path: path, file: try makeFile(at: path), folder: folder)
     } catch {
