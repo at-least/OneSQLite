@@ -1218,7 +1218,9 @@ below begins with a new copy of the folder in which the file and its log are kep
 `L`, and without a journal. The steps write `copy/app.db` for the file in that copy.
 
 `sqlite3` is SQLite's own command-line program: that of this package, by the command under "Ask a statement's plan" below, or
-another one that has `.recover`. One without it answers `unknown command`.
+another one that has `.recover`. The one that a shell finds first can lack it, as that of the Android SDK does. So look
+before you begin: `sqlite3 :memory: .recover` prints a line `BEGIN;` among others, and one that lacks it says
+`unknown command`.
 
 **The log can be another database's.** So where the file and the log both have bytes, and no program was shown to have the
 two open together, take "See whose a log is" above before these steps, and then these steps by what it says:
@@ -1249,10 +1251,14 @@ row after the last one that you have can be missing.
    sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd "PRAGMA foreign_keys = OFF" check.db
    ```
 
-   The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it
-   a row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
-   prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its
-   table. A damaged page can give one key twice. `check.db` is not used after that.
+   **Where `rows.sql` is empty after the first, `sqlite3` read nothing, as it has no `.recover`.** The other two say no word
+   of it, and leave an empty `rows.db`, which says nothing of the file: delete that, and begin again with a `sqlite3` that
+   has it.
+
+   The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it a
+   row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
+   prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its table.
+   A damaged page can give one key twice. `check.db` is not used after that.
 
    - **Where the file is empty or lost, make one out of the log first**, in a new folder `copy` that has neither of the two.
      Beside an empty file, or none, `sqlite3` takes the path for a new database, and deletes the log. The last line but one

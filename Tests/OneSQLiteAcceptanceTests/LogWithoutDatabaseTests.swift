@@ -844,6 +844,23 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// A `sqlite3` without `.recover` leaves `rows.sql` empty, and the commands after that one end well on it.
+  @Test func theCommandOfREADMEShowsThatThisSqlite3HasRecoverAndAnEmptyFileIsReadWithoutAWord()
+    async throws
+  {
+    let look = try commandOfREADME("sqlite3 :memory: .recover")
+    let after = try [Self.writeTheRows, Self.nameWhatIsLeftOut].map(commandOfREADME)
+    try await withScratch { folder in
+      #expect(try await shell(look, in: folder).split(separator: "\n").contains("BEGIN;"))
+      #expect(
+        try await shell("sqlite3 :memory: .unknown", in: folder).contains("unknown command"))
+      try Data().write(to: folder.appending(path: "rows.sql"))
+      for command in after { #expect(try await shell(command, in: folder) == "") }
+      let made = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      #expect(made.contains("rows.db"))
+    }
+  }
+
   private static let makeAFileOfTheLog = [
     "sqlite3 copy/app.db \"PRAGMA page_size = 4096; PRAGMA user_version = 0\"",
     "dd if=/dev/zero of=copy/app.db bs=1 count=1 seek=1073741823 conv=notrunc",
