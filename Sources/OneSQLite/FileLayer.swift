@@ -18,6 +18,22 @@ package enum FileLayer {
     return full.prefix { $0 != 0 } + [0]
   }
 
+  /// SQLite puts eight bytes more behind the name of a file, of a journal beside it.
+  static let longestPath: Int = {
+    guard let vfs = unsafe sqlite3_vfs_find(nil) else { return 0 }
+    return unsafe Int(vfs.pointee.mxPathname) - 8
+  }()
+
+  /// Whether `path` is relative and the folder that it is relative to is gone, also where another has its name now. SQLite
+  /// asks for the name of that folder before it opens a relative path, and none has one then.
+  static func isRelativeToADeletedFolder(_ path: String) -> Bool {
+    guard path.utf8.first != UInt8(ascii: "/") else { return false }
+    let folder = unsafe getcwd(nil, 0)
+    let reason = errno
+    defer { unsafe free(folder) }
+    return unsafe folder == nil && reason == ENOENT
+  }
+
   /// What SQLite asks before it opens a log or deletes it: true of a file with bytes and of whatever is no file (a folder),
   /// false where a file is empty and where nothing is. The question itself never fails on unix (`unixAccess`), and one that did
   /// counts as false.

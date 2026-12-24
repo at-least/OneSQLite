@@ -67,6 +67,85 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
+  /// Behind a folder that is not there the system says that no file is, which is not why SQLite refuses the path: a new file
+  /// by that path, as `noFile` says to make one, could not be opened.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func aPathThatSQLiteTakesNotIsToldSoAlsoBehindAMissingFolder(_ file: SQLiteFile) async throws {
+    try await withScratch { folder in
+      let link = folder.appending(path: "loop.db").path
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: link)
+      let long = String(repeating: "/" + String(repeating: "a", count: 99), count: 6)
+      for name in ["missing" + long, "missing/../loop.db"] {
+        let path = folder.path + "/" + name
+        let refused = #expect(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: file)
+        }
+        guard case .cannotOpen(path, nil, _) = refused else {
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: .\(file)) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path and no log"
+          )
+          continue
+        }
+      }
+    }
+  }
+
+  @Test func theLongestPathThatAnErrorNamesIsOpenedAndNoLongerOne() async throws {
+    try await withScratch { folder in
+      var path = try realPath(folder)
+      while path.utf8.count < 400 { path += "/" + String(repeating: "a", count: 49) }
+      try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+      path += "/"
+      path += String(repeating: "b", count: 504 - path.utf8.count)
+      await (try SQLiteDatabase(path: path, file: .madeIfMissing)).close()
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path + "b", file: .madeIfMissing)
+      }
+      #expect(
+        refused?.description.contains(
+          "the path must have no more than 504 bytes once every link in it is followed") == true)
+    }
+  }
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// In a process of its own, as it changes the working folder. As a service that was started in a folder which was then
+    /// deleted, and another put in its place.
+    @Test
+    func aRelativePathWhereTheWorkingFolderWasDeletedIsRefusedForThatAndAnAbsoluteOneIsOpened()
+      async
+    {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          let app = folder.appending(path: "app")
+          let make = {
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: false)
+          }
+          try make()
+          #expect(FileManager.default.changeCurrentDirectoryPath(app.path))
+          try FileManager.default.removeItem(at: app)
+          try make()
+          await (try SQLiteDatabase(path: app.path + "/app.db", file: .mustBeNew)).close()
+          for file in [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew] {
+            let refused = #expect(throws: SQLiteError.self) {
+              _ = try SQLiteDatabase(path: "app.db", file: file)
+            }
+            #expect(
+              refused?.description
+                == "cannot open `app.db`: the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path. If a database was in the deleted folder, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order"
+            )
+            guard case .cannotOpen("app.db", nil, let failure) = refused else {
+              Issue.record("the open as .\(file) threw no SQLiteError.cannotOpen without a log")
+              continue
+            }
+            #expect(failure.step == .openCheck)
+          }
+          await (try SQLiteDatabase(path: app.path + "/app.db", file: .mustExist)).close()
+        }
+      }
+    }
+  #endif
+
   /// The system finds no file by any of these, but where the superuser asks it of the folder that nobody may look into.
   @Test(arguments: [
     "test.db/", "link.db/", "missing/../test.db", "a-file/../test.db", "closed/../test.db",
@@ -111,7 +190,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
       )
     }
   }
@@ -232,7 +311,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
       )
     }
   }
@@ -259,7 +338,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): No such file or directory; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): No such file or directory; its folder must exist, this process must be allowed to read and write there, the path must have no more than 504 bytes once every link in it is followed, and a file already there must be a SQLite database"
       )
     }
   }

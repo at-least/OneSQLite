@@ -368,8 +368,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `log` is where the log of the database stands or would stand, worked out as that of `logWithoutDatabase`, and is what
   /// README's steps call `L`. It does not say that a log is there. It is never nil where the failure's `isNotADatabase` or
   /// `isCorrupt` is true, as SQLite had a file open then. Nil where SQLite makes the name of no file of `path`: an empty
-  /// path, `:memory:`, a path that holds a NUL or is too long, a link that leads back to itself, and a path of which the system
-  /// refuses to look at a part, as it leads through a file or through a folder that this process may not search.
+  /// path, `:memory:`, a path that holds a NUL or is too long, a relative path where the folder that the process runs in was
+  /// deleted, a link that leads back to itself, and a path of which the system refuses to look at a part, as it leads
+  /// through a file or through a folder that this process may not search.
   case cannotOpen(path: String, log: String?, SQLiteFailure)
 
   /// `db.writeCopy(to:)` wrote no copy that a program may count on, and the database goes on as before. What was at the path
@@ -622,7 +623,7 @@ extension SQLiteFailure {
     case SQLITE_IOERR:
       "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
     default:
-      "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      "its folder must exist, this process must be allowed to read and write there, the path must have no more than \(FileLayer.longestPath) bytes once every link in it is followed, and a file already there must be a SQLite database"
     }
   }
 

@@ -787,6 +787,13 @@ struct ReadLimit: Sendable {
     if let words = wordsOfNoFile(path) {
       throw Self.refusedToOpen(path, log: nil, saying: words, busyTimeout: busyTimeout)
     }
+    if FileLayer.isRelativeToADeletedFolder(path) {
+      throw Self.refusedToOpen(
+        path, log: nil,
+        saying:
+          "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path. If a database was in the deleted folder, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order",
+        busyTimeout: busyTimeout)
+    }
   }
 
   /// Nil for a path that SQLite takes for that of a file.
@@ -1180,10 +1187,12 @@ struct ReadLimit: Sendable {
     guard code == SQLITE_OK, let opened = unsafe opened else {
       let message =
         unsafe opened.map { unsafe String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
-      let isMissing =
-        unsafe file != .madeIfMissing
-        && opened.map { unsafe Self.isOfNoFile(sqlite3_system_errno($0)) } == true
+      let reason = unsafe opened.map { unsafe sqlite3_system_errno($0) } ?? 0
       unsafe sqlite3_close_v2(opened)
+      // where SQLite takes the path itself for none, as too long or by a link to itself, ENOENT is of a folder on the way there
+      let isMissing =
+        file != .madeIfMissing && Self.isOfNoFile(reason)
+        && (reason == ENOTDIR || FileLayer.resolved(path) != nil)
       if isMissing { throw Self.refusedAsNoFile(path) }
       throw .cannotOpen(
         path: path, log: Self.log(ofDatabaseAt: path),

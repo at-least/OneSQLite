@@ -27,7 +27,7 @@ public func filesHolding(_ text: String, ofDatabaseAt path: String) throws -> [S
   guard !path.isEmpty, !path.utf8.contains(0), let file = FileLayer.resolved(path) else {
     throw SQLiteTestingError(
       description:
-        "filesHolding(_:ofDatabaseAt:) was given the path \(path.debugDescription), of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, as a link on the way leads back to itself, or as a folder on the way is a file or one this process may not search: give the path the database was opened with, mend such a link, and let this process search the folders"
+        "filesHolding(_:ofDatabaseAt:) was given the path \(path.debugDescription), of which SQLite makes the name of no file, as it is empty, holds a NUL or is too long, as a link on the way leads back to itself, as a folder on the way is a file or one this process may not search, or as the path is relative and the folder this process runs in was deleted: give the path the database was opened with, mend such a link, and let this process search the folders"
     )
   }
   let found = try ["", "-wal", "-shm", "-journal"].map { suffix in
