@@ -682,6 +682,18 @@ is gone with its end, so a step that is taken wrong, or before its turn, loses r
 Where the database was deleted on purpose, and nobody needs its rows, the steps are not for you. End the programs that use
 it, and then delete the log.
 
+Where the program was given a wrong path, the steps are not for you either. The folder looks the same in each of these
+cases, a log and no file, so ask who set the path, and the owner of the data, and go by what they say:
+
+- *No database of this program was ever at this path*, as it is mistyped, or is that of another program. Then the log is
+  another database's, and can have its last writes. Leave the log and all else there as it is. Tell whoever that database
+  belongs to, or who runs the machine where nobody knows whose it is, that its file is not there and its log is. Give your
+  program the right path. You are done.
+- *The database was at this path, and somebody moved or renamed it, and says where it is now.* Then this log is its own, was
+  left behind, and can have its last writes. Leave it there, and take "Before you open a database that was moved" above: the
+  path from which the file was moved is the old path there.
+- *In every other case*, and where one of them does not know, or they do not say the same, take the steps here.
+
 The steps name two paths by a letter:
 
 - `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase`, of `emptyFile` and of `noFile` name
