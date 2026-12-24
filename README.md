@@ -561,7 +561,8 @@ The steps name two paths by a letter:
   it, and a program reads it as their `log`, whether or not a log is there. Those of `noFile` name none where the path leads
   through a file in the place of a folder: `F` is then the path that was opened, with that folder back. Nor do those of a
   `cannotOpen` that refuse a relative path as the folder that the program runs in was deleted: `F` is then that path in that
-  folder, which is made again before a file is put there. Where the name is not UTF-8, take it from the folder.
+  folder, and each folder on the way that is missing is made again before a file is put there. Where the name is not UTF-8,
+  take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F`
   is the target of the link.
 
@@ -763,12 +764,12 @@ another program is making its database in the empty file now; no database was th
 emptied, or was renamed or deleted, with an empty one made in its place or none. A step that is taken wrong, or before its
 turn, can lose rows.
 
-**Do not try the open again until the steps are taken**, and have no program try it until it is let in: a refusal can end by
-itself, and an open that goes through then is no sign that the rows are safe. It is so where a program still has the database
-open whose file was emptied. Its next write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`. Once
-SQLite has copied that log into the file, an open can go through, and finds what was written since. The rest may be in the
-memory of the program that ran before alone, which is not ended for that: the one that came in reads "malformed" at the first
-such row, and not before.
+**Do not try the open again until the steps are taken**, and see that no program goes on trying it by itself: a refusal can
+end by itself, and an open that goes through then is no sign that the rows are safe. It is so where a program still has the
+database open whose file was emptied. Its next write makes a log, and an open is refused as `SQLiteError.logWithoutDatabase`.
+Once SQLite has copied that log into the file, an open can go through, and finds what was written since. The rest may be in
+the memory of the program that ran before alone, which is not ended for that: the one that came in reads "malformed" at the
+first such row, and not before.
 
 `L`, `F`, the three rules, and what counts as an emptied file, are those of "A log without its database" above. Where a step
 here sends you to a step of that section, take it as it stands there, with what is said here for it.
