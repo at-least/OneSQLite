@@ -230,6 +230,29 @@ import Testing
     }
   }
 
+  /// The file is made empty, and has another number there once SQLite has written it: it is not another file for that.
+  @Test func aCopyIsWrittenWhereAFileGetsAnotherNumberWithItsFirstByte() async throws {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let home = try home(in: folder)
+      let copy = home.appending(path: "copy.db").path
+      try await FileNumbers.asOnFAT(in: home) {
+        let probe = home.appending(path: "probe").path
+        var (empty, written) = (stat(), stat())
+        try Data().write(to: URL(filePath: probe))
+        try #require(unsafe lstat(probe, &empty) == 0)
+        let file = try FileHandle(forWritingTo: URL(filePath: probe))
+        try file.write(contentsOf: Data([1]))
+        try #require(unsafe fstat(file.fileDescriptor, &written) == 0)
+        try file.close()
+        try #require(empty.st_ino != written.st_ino, "the numbers are not those of such a volume")
+        try await db.writeCopy(to: copy)
+      }
+      #expect(try await rows(at: copy) == [1])
+      await db.close()
+    }
+  }
+
   /// The program may be the last to have the rows, and its caller may end it.
   @Test func aWholeCopyStaysWhereItsFolderCannotBeSyncedAndTheWordsSayBoth() async throws {
     try await withScratch { folder in
