@@ -331,7 +331,8 @@ no other way. From then on, and not before, you may also look at it with `sqlite
    - *The file was deleted, or moved to another volume, which deletes it here.* On Linux, take it out as "Take a deleted file
      out of a program on Linux" below says, and then run `sudo kill -KILL <pid>` for every program that you stopped there, as
      what they would write now is not in your copy. That copy counts as the very file of step 4. On macOS no way is known to
-     take it out: take "Have a running program give its rows" below.
+     take it out, and on Linux you cannot where `/proc/<pid>/fd` is refused to you, as without root for the program of another
+     user: take "Have a running program give its rows" below.
    - *The file was emptied.* Take "Have a running program give its rows" below.
    - End a program by its own way or by `sudo kill <pid>`, and where a supervisor starts it again, through the supervisor. Go
      on only when every program that had the database open is ended. While one runs, the open of a file that you put at `F`
@@ -410,7 +411,7 @@ section, take it as it stands there, with what is said here for it.
 
 4. **Take a deleted log out of the programs before you ask one for its rows, and before any of them ends.** The last writes
    may be in it alone, and it is gone with the end of the last program that has it open. Where `lsof +L1` names no log of
-   this database, or you are on macOS, where no way is known to take one out, go on to step 5. On Linux, take the log out as
+   this database, or you cannot take it out, as on macOS and without root on Linux, go on to step 5. Otherwise take it out as
    "Take a deleted file out of a program on Linux" below says, and the file with it where that was deleted too. Then
    `sudo ls -l /proc/<pid>/fd` shows what to do with the programs, which are stopped:
    - *The file was deleted too: it has `(deleted)` after its name.* You have both now, with every write that was committed.
@@ -454,16 +455,18 @@ programs are ended or run on.
 
 ## Have a running program give its rows
 
-A program has rows in its memory and its log that may be in no file any more. Take these steps with each program that has the
-log open, and keep the answers in files elsewhere. One that has the file open and not the log has read nothing: end it, and
-ask it for no rows, as its first statement can delete the log. One that cannot give its rows keeps running as long as there
-is a chance that it will. Where there is none, end it: the rows are then in a backup, or nowhere.
+Take these steps with each program that has the database open, and keep the answers in files elsewhere. One that cannot give
+its rows runs on as long as there is a chance that it will. Without one, end it: the rows are in a backup, or nowhere.
+
+A program that has the file open and not the log has read nothing yet. Where the file was emptied, end it, and ask it for no
+rows, as its first statement can delete the log. Where the file was deleted, it has all of it, and may be the last that has.
+Copy the log first, where there is one. Where nothing is at `F`, make an empty file there with `touch 'F'`, as its reads fail
+without one. Then ask it for its rows as any other.
 
 1. **Begin a transaction that writes, before the first read.** A read outside of one may be refused now, or delete the log.
    With this package it is a `write`. A program that takes SQL is given `PRAGMA cache_size = 1000000`, so that a read that
    fails takes the place of no page that is still there, and then `BEGIN IMMEDIATE`. It holds off what other connections
-   would write, also a program that writes by itself. Change nothing in it: after a change SQLite can read a page that is
-   missing as zeros, without an error.
+   would write, also a program that writes by itself. Change nothing in it before step 6.
 2. **Copy out the definitions**: the answers of `SELECT "sql" FROM sqlite_schema`, `PRAGMA user_version` and
    `PRAGMA encoding`.
 3. **Read the rows, each as a statement that writes it again.** This reads the row 1000 of a table `"t"` with the key `"id"`
@@ -477,67 +480,79 @@ is a chance that it will. Where there is none, end it: the rows are then in a ba
    FROM "t" WHERE "id" = 1000;
    ```
 
-   Write every column so, the key among them. `quote` alone changes a text with a line's end or a control character in it,
-   and says nothing.
-   - Where the file was deleted or renamed, the program has all of it: leave the `WHERE` out, and read each table whole.
+   Write every column so, the key among them: `quote` alone changes a text with a line's end or a control character in it.
+   The interactive `sqlite3` of SQLite 3.55.0 cuts each value at 300 characters and prints boxes, into an `.output` file too:
+   give it `.mode batch` first, or `.mode list` in an older one.
+   - Where the file was deleted or renamed, the program has all of it: leave the `WHERE` out, read each table whole, and go
+     on to step 7.
    - Where the file was emptied, it has only the pages in the log and in its memory, and a read of a whole table fails at the
-     first that is missing. So read one key at a time, and go on with the next after one that fails. Where the keys are too
-     many for that, read a few at a time, and then each key of a read that failed alone.
+     first that is missing. Read one key at a time, or a few where they are too many, and then each key of a read that failed
+     alone.
    - The error does not name the key, so have the program print it before each read, as `SELECT 1000;` does.
    - After a disk I/O error SQLite has ended the transaction: give `BEGIN IMMEDIATE` again before the next read. After any
      other error it is still open.
-   - With this package read each key in a `write` of its own, from the highest key down, and catch the error outside of it. A
-     `write` in which a read failed throws at its end, and what its body was to return is lost.
-4. **Of an emptied file, read every key that there can be.** To learn those of the backup, copy it to a new folder and open
-   the copy with `sqlite3`.
+   - With this package read each key in a `write` of its own, from the highest key down, and catch the error outside of it: a
+     `write` in which a read failed throws at its end.
+4. **Of an emptied file, read every key that there can be.** To learn those of the backup, open a copy of it in a new folder
+   with `sqlite3`.
    - In a table with an INTEGER PRIMARY KEY, read each number from `SELECT max("id") FROM "t"` down to the `min`, which can
-     be below 0, and each key of the backup. Where the `max` or the `min` fails, begin or end far past the last key that
-     anybody knows of, write down where, and tell the owner of the data.
+     be below 0, and each key of the backup. Where one of the two fails, begin or end far past the last key that anybody
+     knows of, and tell the owner of the data where.
    - In a table with another key, read by number first in the same way, with `"rowid"` in the `WHERE`, the `max` and the
      `min`: that gives the new rows too. Then read each key of the backup that no row came with by the key itself, as
      `WHERE "code" = 'k050'`.
-   - Read a table WITHOUT ROWID by its own key alone, those of the backup and those that anybody knows of. SQLite can take
-     `"rowid"` for a text there, and gives no row and no error.
-5. **Note what each read of a key says.**
-   - A row is the newest there is. But a text or a blob longer than a page (4096 bytes, usually) that ends in zeros where the
-     backup's does not lacks a page: keep the backup's value, and where the backup has no such row, note the key as failed.
-   - No row and no error, in a read by the table's own key: the row was deleted. Note the key as deleted.
-   - An error says nothing of the row. The backup's stays, and may have been changed or deleted since: note the key as
-     failed. The words of the error can tell of `.recover`, which is not for this file, as it is empty.
-6. **End the program at once when its rows are read**, by its own way or by `sudo kill <pid>`, after a `ROLLBACK` where you
-   gave a `BEGIN`: what it writes after your reads is lost. Where you took a deleted log out of it before, take that log out
-   once more just before, to another new folder, as the program may have written since. Then run `sudo kill -KILL <pid>`.
+   - Read a table WITHOUT ROWID by its own key alone, those of the backup and those that anybody knows of. There `"rowid"`
+     can give no row and no error.
+5. **Note the keys that gave no row.** A read that failed says nothing of its row, and `.recover`, which the error can name,
+   is not for a file that is empty. Where a read by the table's own key gave no row and no error, the row was deleted.
+6. **Read each key that failed once more, when all else of this program is read.** A long value that is in its memory alone
+   is read from there only once the transaction has changed something.
+   - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, then `PRAGMA user_version = 0`, and then the
+     reads. Give no `ROLLBACK`: after it the program can answer "file is not a database" to everything.
+   - With this package it is one `write` for all these keys. Its body sets that `user_version` first, catches the error of
+     each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
+7. **Look that each answer is one line that ends in `);`, and end the program at once**, by its own way or by
+   `sudo kill <pid>`: what it writes after your reads is lost. Where you took a deleted log out of it before, take that log
+   out once more, to another new folder, as the program may have written since, and then run `sudo kill -KILL <pid>`.
 
 ## Write copied rows into a backup
 
-Do this in a new folder, never at `F`. As long as you keep the backup, the log and the statements, a mistake costs nothing,
-and you can begin again.
+Do this in a new folder, never at `F`. While you keep the backup, the log and the statements, you can begin again after a
+mistake.
 
-1. Copy the backup to the new folder, with the log and the journal that were kept with it, and open the copy with `sqlite3`.
-   Where every row of every table was read, or you have no backup, make a new database there instead, as a backup would bring
-   back rows that were deleted since. Give it the `PRAGMA encoding` first, then the tables by the definitions that were
-   copied out, and the `PRAGMA user_version`. Leave out `sqlite_sequence` and the inner tables of a full-text index, which
-   SQLite makes itself.
-2. Write the rows, in one transaction. How depends on your tables, and these facts decide:
-   - Delete the rows noted as deleted first, and then write the copied ones.
-   - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY. A dump numbers the rowids
-     anew, and so does a `VACUUM`, that of `vacuum()` too, where the table has no index: the number is then another row of
-     the backup.
-   - In a table without any key `INSERT OR REPLACE` replaces nothing, and a row that the backup has too is there twice then.
-   - `INSERT OR REPLACE` also takes away a row that has the same value in another UNIQUE column.
-   - Triggers act on each row written. Drop those of the backup before, and make them again after, in the same transaction;
-     in a new database, make them last. Rebuild a full-text index that they keep.
-   - Foreign keys are off meanwhile, by `PRAGMA foreign_keys = OFF` before the `BEGIN`, as a row that is replaced would else
-     take those with it that refer to it. A row that `PRAGMA foreign_key_check` names then refers to one that was not saved:
-     delete nothing for it, and tell the owner. `writeWithoutForeignKeys` refuses the commit there.
-   - Where the backup's tables have other definitions than those that were copied out, it is from before a change of them.
-     Make that change first.
-3. Compare the result with a second copy of the backup. `PRAGMA integrity_check` says `ok`, and the count of each table is
-   the backup's with the new rows and without the deleted. After `ATTACH '<second copy>' AS "old"`, the answers of
-   `SELECT * FROM "t" EXCEPT SELECT * FROM "old"."t"` and of the same the other way round are the rows that you copied or
-   noted, and no other.
-4. Give `PRAGMA journal_mode = DELETE`, which answers `delete` when all is in the one file, and end `sqlite3`. Go back to the
-   step that sent you, with that file. Give the owner of the data the keys that failed.
+1. **Make a new database of the rows alone**, with `sqlite3`: the `PRAGMA encoding` first, then the tables by the definitions
+   that were copied out, but for `sqlite_sequence` and the inner tables of a full-text index, which SQLite makes itself, and
+   the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last, as they act
+   on each row written. Where the file was deleted or renamed, the rows are whole, and a backup would bring back deleted
+   ones: go on to step 3 with this database.
+2. **Of an emptied file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read
+   a missing page as zeros. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual pages of
+   4096), a number, a text or a blob can then be wrong without an error, and nothing shows it. So what was read never takes
+   the place of a row of the backup by itself.
+   - Copy the backup with the log and the journal that were kept with it, open the copy, and `ATTACH` the database of step 1
+     as `"read"`. Write each row whose key the copy lacks.
+   - `SELECT * FROM "read"."t" EXCEPT SELECT * FROM "main"."t"` then gives the rows that the backup has with other values.
+     Give the owner each beside the backup's, to say which holds. Until then the backup's stays. A change that a column's
+     COLLATE does not see, as of case under NOCASE, is not among them.
+   - Name to the owner also the new rows of more bytes than that, the keys that failed, and those whose rows were deleted.
+     Delete none by yourself.
+
+   These facts decide how the rows are written:
+   - Match a row by the table's own key, never by a rowid that is not its INTEGER PRIMARY KEY: a dump numbers the rowids
+     anew, and so does a `VACUUM`, that of `vacuum()` too, where the table has no index.
+   - Into a table without any key write none, and give the owner what the `EXCEPT` gives.
+   - A new row that has the value of another row in a UNIQUE column is refused: give the owner both.
+   - Drop the backup's triggers before, and make them again after, in the same transaction. Rebuild a full-text index that
+     they keep.
+   - Give `PRAGMA foreign_keys = OFF` before the `BEGIN`. A row that `PRAGMA foreign_key_check` names after refers to one
+     that was not saved: delete nothing for it, and tell the owner.
+   - Where the backup's tables have other definitions than those that were copied out, make that change first.
+
+   Where you have no backup, the database of step 1 is the result, and the owner is told the same of it.
+3. **Look at the result**: `PRAGMA integrity_check` says `ok`, and with a second copy of the backup attached as `"old"`,
+   `SELECT * FROM "old"."t" EXCEPT SELECT * FROM "main"."t"` gives no row after step 2. Then give
+   `PRAGMA journal_mode = DELETE`, which answers `delete` when all is in the one file, end `sqlite3`, and go back to the step
+   that sent you, with that file.
 
 ## Ask a statement's plan
 
