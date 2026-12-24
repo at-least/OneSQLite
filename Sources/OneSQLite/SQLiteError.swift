@@ -208,7 +208,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case noValue(column: String, sql: String, wanted: String)
   /// A write inside the closure of `tx.forEachRow` to a table that the closure's rows come from, by the statement itself, a
   /// trigger or a foreign key's action. Also an ALTER TABLE of it, and the DROP of a view among them. Nothing of it ran.
-  case writeOfWhatIsRead(sql: String, table: String, readBy: String)
+  ///
+  /// `table` is nil where a PRAGMA gives the rows, as `PRAGMA foreign_key_check` does: every write is refused then, as SQLite
+  /// does not say which tables a PRAGMA reads.
+  case writeOfWhatIsRead(sql: String, table: String?, readBy: String)
   case notOneColumn(sql: String, columns: [String])
   case nothingInserted(sql: String)
   case notAnInsert(sql: String)
@@ -358,7 +361,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values, tx.value or tx.oneValue), not tx.execute"
         : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not tx.rows or tx.row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
-    case .writeOfWhatIsRead(let sql, let table, let reading):
+    case .writeOfWhatIsRead(let sql, nil, let reading):
+      "\(quoted(sql)) writes while tx.forEachRow gives the rows of \(quoted(reading)), a PRAGMA, for which SQLite does not say what tables it reads, nor whether a row so written comes too: take its rows with tx.rows, and write then"
+    case .writeOfWhatIsRead(let sql, let table?, let reading):
       "\(quoted(sql)) changes \(quoted(table)), itself or by a trigger or a foreign key, while tx.forEachRow reads it for \(quoted(reading)), where SQLite does not say whether a row so written comes too: write once tx.forEachRow has returned, or read the rows in parts by a key with tx.rows (WHERE \"id\" > \\(last) ORDER BY \"id\" LIMIT 1000) and write between two parts"
     case .notUTF8(let column, let sql):
       "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"

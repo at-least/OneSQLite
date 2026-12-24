@@ -693,7 +693,8 @@ At run time, before SQLite runs anything, a call is refused when
 - it would begin or end a transaction, change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view or
   trigger), or copy the log (`PRAGMA wal_checkpoint`);
 - a read's statement would write;
-- a statement in the closure of `forEachRow` would change a table that the closure's rows are read from;
+- a statement in the closure of `forEachRow` would change a table that the closure's rows are read from,
+  or any table where a PRAGMA gives the rows;
 - `execute` is given a statement that returns rows, or `rows` one that can return none (no SELECT and no RETURNING: a
   `DELETE … RETURNING` that deletes nothing gives an empty list);
 - a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
@@ -718,7 +719,7 @@ leaves the body, all is rolled back, and a body that catches it and goes on comm
 `severalRows` and `notUTF8` say so. A row can also be read after its transaction was committed, where the body returned it.
 Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
 
-- `row`, `value`, `oneValue` or `insert` finds a second row, or `oneValue` or `insert` none;
+- `row`, `value`, `oneValue` or `insert` finds a second row, `oneValue` or `insert` none, or `oneValue` a NULL;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
 - a column read is no column of the result or the name of several, or does not hold the type asked for (the error
   names the column and the SQL);

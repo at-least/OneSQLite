@@ -1664,7 +1664,8 @@ final class ReadLimit: Sendable {
         reads.isPragma || reads.tablesRead.contains(FoldedName($0))
       }) {
         throw .writeOfWhatIsRead(
-          sql: named, table: String(decoding: table, as: UTF8.self), readBy: reading.sql)
+          sql: named, table: reads.isPragma ? nil : String(decoding: table, as: UTF8.self),
+          readBy: reading.sql)
       }
       readsUnderWay[n].parsed = reads
       if readsUnderWay[n].writesElsewhere.count >= Self.keptLimit {

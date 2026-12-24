@@ -51,6 +51,10 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (.writeInRead(sql: "S"), "`S` writes: run it inside db.write, not db.read"),
   (
+    .writeOfWhatIsRead(sql: "S", table: nil, readBy: "R"),
+    "`S` writes while tx.forEachRow gives the rows of `R`, a PRAGMA, for which SQLite does not say what tables it reads, nor whether a row so written comes too: take its rows with tx.rows, and write then"
+  ),
+  (
     .writeOfWhatIsRead(sql: "S", table: "t", readBy: "R"),
     "`S` changes `t`, itself or by a trigger or a foreign key, while tx.forEachRow reads it for `R`, where SQLite does not say whether a row so written comes too: write once tx.forEachRow has returned, or read the rows in parts by a key with tx.rows (WHERE \"id\" > \\(last) ORDER BY \"id\" LIMIT 1000) and write between two parts"
   ),

@@ -217,7 +217,7 @@ import Testing
           )
           return
         }
-        #expect(table.lowercased() == "t")
+        #expect(table?.lowercased() == "t")
         #expect(rows == 1)
         let left: [Int64] = try tx.values(Self.all)
         #expect(left == [1, 2, 3])
@@ -274,7 +274,7 @@ import Testing
         let move: SQL = "UPDATE \"children\" SET \"id\" = \"id\" + 10 WHERE \"id\" = 1"
         #expect(
           throws: SQLiteError.writeOfWhatIsRead(
-            sql: move.text, table: "children", readBy: check.text)
+            sql: move.text, table: nil, readBy: check.text)
         ) {
           try tx.forEachRow(check) { _ in
             rows += 1
