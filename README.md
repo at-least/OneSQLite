@@ -662,11 +662,9 @@ for it:
         with that file's name and `-wal` after it. Look there also where no program had the database open: a log is often moved
         or renamed together with its file;
       - the log at `L`, where the program had it open together with this file. Where no program had the database open,
-        nothing tells whose it is, and you look: copy the file together with this log to one new folder, and the file alone
-        to another, and open each there with `sqlite3`. It is not the file's own where the first of the two has rows of
-        another database, or fails, or lacks rows that the second has. Its own can lack such rows only where the last writes
-        deleted them, which the owner of the data knows. Where you cannot tell it so either, take it as not its own, and
-        tell the owner of both.
+        nothing tells whose it is: take "See whose a log is" below with this file and this log. Where it says that the log
+        is not the file's own, it has you look for that under other names. One that it finds is of the second kind here, and
+        where it finds none, there is none of the three.
 
       Where it is one of the first two, move the log that is at `L`, if one is there, to a new folder, and copy the file's
       own log to `L`, also one of no bytes. Where it is the third, and is gone by now or has no bytes, and no program wrote
@@ -964,6 +962,45 @@ without one. Then ask it for its rows as any other.
    out once more, in the same way and to another new folder, as the program may have written since, and then run
    `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
 
+## See whose a log is
+
+Nothing in a log names its database. SQLite reads a file with the log of another database without an error, and gives the
+rows of that one: all of them, or a mix of a few with the file's own, as the log has only those pages that were written
+since the other database last copied its log into its file. In such a mix `PRAGMA integrity_check` says `ok`, and the keys
+can go on without a gap and further than those of the file alone. So neither the check, nor the keys, nor a count tells
+whose the log is. The rows do, each compared whole.
+
+1. **Make two databases, one of the file with the log, and one of the file alone.** Copy the file together with the log to
+   one new folder, under the names of `F` and of `L`, and the file alone to another, each without a journal. Open each with
+   `sqlite3`. Where one of them is refused, or gives an error, or its `PRAGMA integrity_check` says something else than
+   `ok`, do step 2 of "Read the rows out of a damaged file" below with a new copy of each of the two, and compare the
+   `rows.db` of the one with that of the other. Where the file is empty or lost, make the one of the log alone so, and take
+   the last point of step 3.
+2. **Compare every table in both directions.** Open the database of the file with the log, `ATTACH` the one of the file
+   alone as `"alone"`, and give both statements for each table that is in both. Of a table that is in one of them alone,
+   take every row. Of a `lost_and_found` that `.recover` made, name every column but `pgno` in place of the `*`: it is the
+   page on which the row stood, and the file's own log can have moved a row to another.
+
+   ```sql
+   SELECT * FROM "main"."t" EXCEPT SELECT * FROM "alone"."t"; -- what the log brings
+   SELECT * FROM "alone"."t" EXCEPT SELECT * FROM "main"."t"; -- what the log takes away, or changes
+   ```
+
+3. **Show the owner of the data each row that differs, before anybody says whose the log is.**
+   - *The log is the file's own* where they know every row that it brings as one of this database, and every row that it
+     takes away or changes as one that was deleted or changed by the last writes.
+   - *It is another database's* where one row that it brings is of another one, or one that it takes away was never deleted.
+     Then none of what it brings is used, also where most of it looks right.
+   - Where they cannot tell, count it as another database's.
+   - Where the file alone gives no row, there is nothing to compare: show them the rows of the two. These are all there are,
+     and they say whether they want them. The log counts as the file's own where they do.
+
+   Keep the log, and tell the owner of it and of its rows, whosever it is.
+4. **Where it is not the file's own, look for that one.** It has the last writes, and can have been moved or renamed: a file
+   with `-wal` in its name, in the folder of the file, in that of `F` and in those around them. Take these steps with each
+   that you find. Where none is the file's own, tell the owner that each row after the last one of the file can be missing,
+   and go on without a log.
+
 ## Read the rows out of a damaged file
 
 This is for a file that something emptied, cut, wrote over or damaged, with the log that stood beside it, and for a log whose
@@ -992,17 +1029,15 @@ below begins with a new copy of the folder in which the file and its log are kep
 `sqlite3` is SQLite's own command-line program: that of this package, by the command under "Ask a statement's plan" below, or
 another one that has `.recover`. One without it answers `unknown command`.
 
-**The log can be another database's**, and it hides every row of the file then: both steps give the rows of that database,
-and no error. So where the file has bytes, and no program was shown to have the file and the log open together, take the
-steps twice: with a copy of the two, and with a copy of the file alone. Where the first gives rows of another database, or
-lacks rows that the second gives, the log is not the file's own. Its own can lack such rows only where the last writes
-deleted them, which the owner of the data knows. Otherwise go on with what the first gave: that the second gives fewer rows,
-or none, is no sign against the log. Where the log is not the file's own, look for its own, which has the last writes and
-can have been moved or renamed: a file with `-wal` in its name, in the folder of `F` and in those around it. Where you find
-one, take the steps with a copy of the file and that log, and look in the same way whether it is the file's own; of several,
-take each apart. Where none is, go on with what the file alone gave, and tell the owner that each row after the last one
-that you have can be missing. Show them the rows of the other log too: where the file alone gave none, these are all there
-are, and they say whether they want them.
+**The log can be another database's.** So where the log has bytes, and no program was shown to have the file and the log
+open together, take "See whose a log is" above before these steps, and then these steps by what it says:
+
+- *The log is the file's own*, or it has no bytes: with copies of the two.
+- *Another one that it found is*: with copies of the file and that log.
+- *None is*: with copies of the file alone.
+
+Where no log of the file's own is there, or one of no bytes, the last writes can have been in it: tell the owner that each
+row after the last one that you have can be missing.
 
 1. **Open a copy as it is.** Where the file is empty or lost, go on to step 2. Look with `sqlite3 copy/app.db` at the rows of
    each table and at `PRAGMA integrity_check`. The log can have the pages that are damaged in the file.

@@ -593,6 +593,70 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// A log begun after a checkpoint has a few pages alone, and the rows on them stand among the file's own. The keys and the
+  /// check look better than those of the file alone, and what the statements of README give tells the two logs apart.
+  @Test(arguments: [false, true])
+  func theLogOfAnotherDatabaseMixesWithTheRowsOfAFileAndTheStatementsOfREADMEShowIt(
+    _ isTheFilesOwn: Bool
+  ) async throws {
+    let brought = try commandOfREADME(
+      "SELECT * FROM \"main\".\"t\" EXCEPT SELECT * FROM \"alone\".\"t\";")
+    let taken = try commandOfREADME(
+      "SELECT * FROM \"alone\".\"t\" EXCEPT SELECT * FROM \"main\".\"t\";")
+    try await withScratch { folder in
+      let names = ["alone", "both"]
+      for name in names {
+        try FileManager.default.createDirectory(
+          at: folder.appending(path: name), withIntermediateDirectories: false)
+      }
+      /// The file as it was copied into, and the log begun after that. The owners' names are of one length, so that the pages fit.
+      func filesOfADatabase(of owner: String) async throws -> (file: Data, log: Data) {
+        let path = folder.appending(path: "\(owner).db").path
+        let made = try SQLiteDatabase(path: path, file: .mustBeNew)
+        func write(_ ids: ClosedRange<Int>) async throws {
+          try await made.write { tx in
+            for id in ids {
+              try tx.execute(
+                "INSERT INTO \"t\" (\"id\", \"body\") VALUES (\(id), \("\(owner) \(10000 + id) of this one"))"
+              )
+            }
+          }
+        }
+        try await made.write { tx in
+          try tx.execute(
+            "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY, \"body\" TEXT NOT NULL) STRICT")
+        }
+        try await write(1...5000)
+        try await made.emptyWriteAheadLog()
+        try await write(5001...5040)
+        let files = (
+          try Data(contentsOf: URL(filePath: path)),
+          try Data(contentsOf: URL(filePath: path + "-wal"))
+        )
+        await made.close()
+        return files
+      }
+      let own = try await filesOfADatabase(of: "first")
+      let other = try await filesOfADatabase(of: "other")
+      for name in names { try own.file.write(to: folder.appending(path: "\(name)/app.db")) }
+      try (isTheFilesOwn ? own.log : other.log).write(
+        to: folder.appending(path: "both/app.db-wal"))
+      func ask(_ statements: String) async throws -> [Substring] {
+        try Data("ATTACH 'alone/app.db' AS \"alone\";\n\(statements)\n".utf8).write(
+          to: folder.appending(path: "ask.sql"))
+        return try await shell("sqlite3 both/app.db < ask.sql", in: folder).split(separator: "\n")
+      }
+      #expect(
+        try await ask("PRAGMA integrity_check; SELECT count(*), max(\"id\") FROM \"t\";")
+          == ["ok", "5040|5040"])
+      let (new, gone) = (try await ask(brought), try await ask(taken))
+      #expect(new.contains { $0.contains("|other ") } == !isTheFilesOwn)
+      #expect(new.count >= 40)
+      #expect(gone.isEmpty == isTheFilesOwn)
+      #expect(gone.allSatisfy { $0.contains("|first ") })
+    }
+  }
+
   private static let takeTheRowsOut = "sqlite3 copy/app.db .recover > rows.sql"
   private static let writeTheRows = "sqlite3 -cmd \"PRAGMA foreign_keys = OFF\" rows.db < rows.sql"
   private static let nameWhatIsLeftOut =
