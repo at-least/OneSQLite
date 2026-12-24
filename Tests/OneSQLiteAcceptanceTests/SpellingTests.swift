@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -50,6 +51,19 @@ import Testing
       #expect(found[1] == [[1, 11], [2, 12]], "after a row into each by insert")
       #expect(found[2] == [[101, 111], [202, 212]], "after an UPDATE of each")
       #expect(found[3] == [[111], [212]], "after a DELETE from each")
+    }
+  }
+
+  @Test func twoStatementsThatDifferByTheSpellingOfAnAccentAreEachGivenWithAPlan() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let texts = Self.names.map { "SELECT '\($0)'" }
+      let statements = try await statementsWithPlans(runOn: db) {
+        try await db.write { tx in for text in texts { _ = try tx.rows(SQL(trusted: text)) } }
+        try await db.read { tx in for text in texts { _ = try tx.rows(SQL(trusted: text)) } }
+      }
+      #expect(statements.map { Array($0.sql.utf8) } == texts.map { Array($0.utf8) })
+      await db.close()
     }
   }
 

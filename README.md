@@ -221,7 +221,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`
   gives back the part's own text, with no error.
 - `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
-  too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest.
+  too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest. A test has
+  the plan of every statement that a part of the program ran, with no list of them, by OneSQLiteTesting's
+  `statementsWithPlans(runOn:_:)`: see "Ask a statement's plan" below.
 - A column is read by its name, compared by its bytes: `n` is not `N`, and two spellings of one accent (`é` as U+00E9, or as
   `e` and U+0301) are two names.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
@@ -1614,8 +1616,43 @@ swift run -c release --package-path .build/checkouts/one-sqlite sqlite3 -readonl
 
 The path is the one SwiftPM checks the package out to, so the program is of the release the caller is pinned to. It is
 built when first asked for, and is no part of a program that uses the package. Run it as the user the program runs as:
-beside a file nobody has open it leaves a `-shm` and an empty `-wal`, which the next open must be allowed to write. A
-test holds a plan through `rows`.
+beside a file nobody has open it leaves a `-shm` and an empty `-wal`, which the next open must be allowed to write.
+
+A test holds the plan of one statement through `rows`, by `EXPLAIN QUERY PLAN \(sql: statement)`. Of a list of statements so
+held, a new one is missing until somebody adds it. OneSQLiteTesting's `statementsWithPlans(runOn:_:)` gives each statement that
+ran on a database while its closure did, with the lines of its plan, so a test refuses each `SCAN` that it does not excuse, in
+a statement that nobody told it of too:
+
+```swift
+import OneSQLite
+import OneSQLiteTesting
+import Testing
+
+/// Lines of plans: a table that stays small, and the list of an `IN (\(ids))`.
+let mayScan: Set = ["SCAN settings", "SCAN json_each VIRTUAL TABLE INDEX 1:"]
+let statements = try await statementsWithPlans(runOn: db) { try await deleteOldNotes(in: db) }
+for statement in statements {
+  let scans = try statement.plan.filter {
+    ($0.hasPrefix("SCAN ") || $0.contains(" AUTOMATIC ")) && !mayScan.contains($0)
+  }
+  #expect(scans.isEmpty, "`\(statement.sql)` reads all of a table: give it an index, or excuse it in mayScan")
+}
+```
+
+- A line that begins with `SCAN` is not always a whole table. `SCAN … VIRTUAL TABLE …` is what SQLite writes of `json_each`, and
+  so of each list, of a `pragma_…` table and of a full-text index, of one that is searched by `MATCH` too; `SCAN CONSTANT ROW`
+  and `SCAN 2-ROW VALUES CLAUSE` read no table; a CTE or a subquery that is scanned has its own name in the line. But
+  `SCAN notes USING INDEX …` reads all of the index. A table that the statement gives an alias has that in its line, and not
+  its name.
+- A table can be read whole with no such line. `SEARCH … USING AUTOMATIC …`, which the sample refuses too, makes an index of
+  the whole table for the one statement. `SEARCH notes` with nothing after it is a `min()` or a `max()`, which reads all rows where
+  no index has them in order. A DELETE of all rows and an `INSERT INTO … SELECT *` between two tables of the same columns have no
+  line at all, and the statements of a trigger have none in the plan of the one that fires it.
+- SQLite chooses a plan by the schema and the statistics (`ANALYZE`) of that very database: where the program's own has other
+  statistics than the test's, or an older schema, it may choose another there. A second `ANALYZE` reaches the connections of an
+  open database only once it is opened again.
+- The documentation of `statementsWithPlans(runOn:_:)` says what counts as run, what is left out, and how many statements it
+  keeps.
 
 ## What it refuses, and when
 

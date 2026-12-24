@@ -290,3 +290,23 @@ public func realPath(_ there: URL) throws -> String {
 public func logPath(besideFileAt path: String) throws -> String {
   try realPath(URL(filePath: path)) + "-wal"
 }
+
+/// What `body` gives on each reader of `db`, with a number of its own from 1 on: each is held until all have a read.
+public func onEveryReader<T: Sendable>(
+  of db: SQLiteDatabase, _ body: @escaping @Sendable (SQLiteReadTx, _ reader: Int) throws -> T
+) async throws -> [T] {
+  let latches = (0..<db.readerCount).map { _ in Latch() }
+  let reads = latches.enumerated().map { n, latch in
+    Task {
+      try await db.read { tx in
+        try latch.hold()
+        return try body(tx, n + 1)
+      }
+    }
+  }
+  for latch in latches { try await latch.waitEntered() }
+  for latch in latches { latch.release() }
+  var values: [T] = []
+  for read in reads { values.append(try await read.value) }
+  return values
+}

@@ -651,7 +651,7 @@ private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> 
   return wait.pausesBeforeNextTry(afterTries: tries, pausing: pause) ? 1 : 0
 }
 
-private func pause(_ pause: Duration) {
+func pause(_ pause: Duration) {
   let parts = pause.components
   // rounded up: a part of a millisecond left would pause none and try again at once
   let milliseconds =
@@ -718,6 +718,8 @@ struct ReadLimit: Sendable {
   private let busyWait: BusyWait
   /// Of a test alone. SQLite has it by its address.
   private var toldWait: ToldWait?
+  /// Of a test alone too: nil in every program, which pays for it with the look whether it is.
+  private var statementNotes: StatementNotes?
 
   static let keptLimit = 128
   private var kept: [ExactText: (parsed: Parsed, lastUse: UInt64)] = [:]
@@ -1281,18 +1283,35 @@ struct ReadLimit: Sendable {
   }
 
   /// Each wait for another connection's lock is told to `listener` from here on, in the place of one from before. False where
-  /// it is so already, a millisecond later: that holds this connection's thread, so that one that has another connection takes
-  /// the next call.
+  /// it is so already.
   func tellsItsWaits(to listener: LockWaitListener) -> Bool {
-    if let toldWait, toldWait.listener === listener {
-      pause(.milliseconds(1))
-      return false
-    }
+    if let toldWait, toldWait.listener === listener { return false }
     let told = ToldWait(busyWait, to: listener)
     unsafe sqlite3_busy_handler(
       handle, tellAndWaitForTheLock, unsafe Unmanaged.passUnretained(told).toOpaque())
     toldWait = told
     return true
+  }
+
+  /// False where they are noted already.
+  func beginNotingStatements() -> Bool {
+    guard statementNotes == nil else { return false }
+    statementNotes = StatementNotes()
+    return true
+  }
+
+  /// What was noted, and no more is from here on. Nil where nothing is noted.
+  func endNotingStatements() -> StatementNotes? {
+    defer { statementNotes = nil }
+    return statementNotes
+  }
+
+  func plan(of statement: SQL) throws(SQLiteError) -> [String] {
+    let explaining: SQL = "EXPLAIN QUERY PLAN \(sql: statement)"
+    return try rows(
+      explaining.text, binding: explaining.binds, pieces: explaining.pieces, readOnly: true,
+      atMostOne: false, oneColumn: false
+    ).map { row throws(SQLiteError) in try row["detail"] }
   }
 
   func close() {
@@ -1882,7 +1901,7 @@ struct ReadLimit: Sendable {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
     try refuseAWriteOfWhatIsRead(by: parsed, of: sql, named: sql)
-    try bind(binds, to: statement, sql: sql)
+    try bind(binds, of: pieces, to: statement, sql: sql)
     let code = statement.step()
     guard code == SQLITE_DONE else { throw failureReadingForeignKeys(code, for: sql) }
     // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
@@ -1909,7 +1928,7 @@ struct ReadLimit: Sendable {
     if oneColumn { parsed = try ofOneColumn(parsed, sql: sql, pieces: pieces) }
     let statement = parsed.statement
     defer { statement.resetAndClearBindings() }
-    try bind(binds, to: statement, sql: named ?? sql)
+    try bind(binds, of: pieces, to: statement, sql: named ?? sql)
     return try rowsLeft(
       in: statement, sql: named ?? sql, atMostOne: atMostOne, oneColumn: oneColumn)
   }
@@ -1929,7 +1948,7 @@ struct ReadLimit: Sendable {
       statement.resetAndClearBindings()
       if kept[exact] == nil { keep(parsed, for: exact) } else { unsafe statement.finalize() }
     }
-    try bind(binds, to: statement, sql: sql)
+    try bind(binds, of: pieces, to: statement, sql: sql)
     // SQLite has made every change of a statement that writes before it gives the first row, and keeps the rows apart
     let readsAsItGoes = !statement.writes
     if readsAsItGoes { readsUnderWay.append(ReadUnderWay(sql: sql)) }
@@ -2142,8 +2161,10 @@ struct ReadLimit: Sendable {
     }
   }
 
+  /// The last thing before the first step of each statement of a caller's, and of none of the package's own: so it is noted
+  /// here for a test that asks. An EXPLAIN runs nothing of its statement.
   private func bind(
-    _ binds: [(any SQLiteConvertible)?], to statement: Statement, sql: String
+    _ binds: [(any SQLiteConvertible)?], of pieces: [String], to statement: Statement, sql: String
   )
     throws(SQLiteError)
   {
@@ -2160,6 +2181,9 @@ struct ReadLimit: Sendable {
       }
       let code = statement.bind(value, at: Int32(i + 1))
       guard code == SQLITE_OK else { throw failure(code, for: sql) }
+    }
+    if let statementNotes, !statement.isExplain {
+      statementNotes.note(sql, pieces: pieces, binds: binds)
     }
   }
 

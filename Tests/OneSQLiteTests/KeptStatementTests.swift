@@ -59,6 +59,13 @@ import Testing
     }
   }
 
+  /// A test may run a program for long that writes its values into its SQL.
+  @Test func ofStatementsNotedForATestNoMoreAreHeldThanAThousandAndTheOneTooMany() {
+    let notes = StatementNotes()
+    for n in 1...3_000 { notes.note("SELECT \(n)", pieces: ["SELECT \(n)"], binds: []) }
+    #expect(notes.inOrder.map(\.sql) == (1...1_001).map { "SELECT \($0)" })
+  }
+
   /// SQLite prepares a kept statement again at its step when the schema changed since: its columns are read after.
   @Test func aKeptStatementReadAfterItsTableGainedAColumnHasThatColumnToo() async throws {
     try await withScratch { folder in

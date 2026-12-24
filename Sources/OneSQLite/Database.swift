@@ -418,24 +418,84 @@ extension SQLiteDatabase {
 
   /// OneSQLiteTesting's `callWaitingForALock`, called by nothing else. Once it returns, `tell` is called from a connection's thread at
   /// the beginning of each pause that one of `connections` makes for another connection's lock, and no more after the next call of
-  /// this for them.
-  ///
-  /// It has each connection by itself, so it returns once each was free for a moment: after the calls made before it.
+  /// this for them. It returns after the calls made before it.
   package func tellWaits(
     for connections: Connections, to tell: @escaping @Sendable () -> Void
   ) async throws {
-    let lane = connections == .writer ? writer : readers
     let listener = LockWaitListener(tell)
-    var told = 0
-    while told < lane.threadCount {
-      told += try await withThrowingTaskGroup(of: Bool.self) { group in
+    _ = try await onEachConnection(of: connections == .writer ? writer : readers) {
+      $0.tellsItsWaits(to: listener) ? () : nil
+    }
+  }
+
+  /// What `work` gives on each connection of `lane`, once each was free for it: after the calls made before. `work` gives nil on a
+  /// connection where it was done before.
+  private func onEachConnection<T: Sendable>(
+    of lane: Lane, _ work: @escaping @Sendable (Connection) -> T?
+  ) async throws -> [T] {
+    var given: [T] = []
+    while given.count < lane.threadCount {
+      given += try await withThrowingTaskGroup(of: T?.self) { group in
         for _ in 0..<lane.threadCount {
           group.addTask {
-            try await lane.perform { $0.tellsItsWaits(to: listener) }
+            try await lane.perform { connection in
+              if let given = work(connection) { return given }
+              // holds the thread, so that one that has another connection takes the next call
+              pause(.milliseconds(1))
+              return nil
+            }
           }
         }
-        return try await group.reduce(0) { $1 ? $0 + 1 : $0 }
+        return try await group.reduce(into: []) { given, one in if let one { given.append(one) } }
       }
+    }
+    return given
+  }
+
+  /// OneSQLiteTesting's `statementsWithPlans(runOn:_:)`, called by nothing else, with one `endNotingStatements()` after each that
+  /// returned true. False, and nothing is begun, where another has begun and not ended.
+  ///
+  /// In a task of its own, as the other too: a cancelled one would leave some connections noting, for good.
+  package func beginNotingStatements() async throws -> Bool {
+    try await Task {
+      // the writer first here, and last at the end: who gets it finds no reader that notes for another
+      guard try await writer.perform({ $0.beginNotingStatements() }) else { return false }
+      _ = try await onEachConnection(of: readers) { $0.beginNotingStatements() ? () : nil }
+      return true
+    }.value
+  }
+
+  /// The statements of every call made before this one, but of those that ended before `beginNotingStatements()`. Throws
+  /// `SQLiteError.closed` where the database was closed.
+  package func endNotingStatements() async throws -> NotedStatements {
+    let noted = try await Task {
+      let ofReaders = try await onEachConnection(of: readers, Self.statementsNoted)
+      return try await ofReaders + onEachConnection(of: writer, Self.statementsNoted)
+    }.value
+    var texts: Set<ExactText> = []
+    let statements = noted.joined().sorted { $0.began < $1.began }
+      .filter { texts.insert(ExactText($0.sql)).inserted }
+    let limit = StatementNotes.limit
+    guard statements.count <= limit else {
+      return .tooMany(limit: limit, onePastIt: statements[limit].sql)
+    }
+    return .all(statements)
+  }
+
+  /// Each plan by the connection that ran the statement: two can have read other statistics, of which SQLite tells none that
+  /// they changed.
+  @Sendable private static func statementsNoted(on connection: Connection) -> [NotedStatement]? {
+    guard let notes = connection.endNotingStatements() else { return nil }
+    defer { reading.undo(connection) }
+    let began = Result { () throws(SQLiteError) in
+      try connection.control("BEGIN DEFERRED", during: .beginRead)
+    }
+    return notes.inOrder.map { run in
+      NotedStatement(
+        sql: run.sql,
+        plan: began.flatMap { _ in
+          Result { () throws(SQLiteError) in try connection.plan(of: run.statement) }
+        }, began: run.began)
     }
   }
 }

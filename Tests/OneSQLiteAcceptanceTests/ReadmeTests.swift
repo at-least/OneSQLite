@@ -72,6 +72,7 @@ import Testing
       let path = "app.db"
       func stopWork() async {}
       func tellAPerson(_ message: String) async {}
+      func deleteOldNotes(in db: SQLiteDatabase) async throws {}
       """
     private static let database = """
       import OneSQLite
