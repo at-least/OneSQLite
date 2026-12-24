@@ -1319,9 +1319,10 @@ row after the last one that you have can be missing.
        into a file with its first table.
      - Where nobody knows the encoding, take the commands without the line, with `'\002'` and with `'\003'`, each in a new
        copy and with new names. The right one is that with which the tables come, or the texts can be read.
-   - The second and the third command print `defensive off`, which is no error. **Any other line of theirs says that a
-     statement of `rows.sql` did not do its work**, which writes a row, or makes a table, an index or a trigger. The line
-     names its first line, as `near line 689`, and `sed -n '689p' rows.sql` prints that one.
+   - The second and the third command each print `defensive off`, or nothing at all, as with `sqlite3` 3.46.1: that goes by
+     the version, and neither is an error. **Any other line of theirs says that a statement of `rows.sql` did not do its
+     work**, which writes a row, or makes a table, an index or a trigger. The line names its first line, as
+     `near line 689`, and `sed -n '689p' rows.sql` prints that one.
      - Of a row, show it to the owner of the data beside the one that `rows.db` has under that key: each can be the right
        one, or both, or an old one that the damage brought back. Where the two are the same, one is enough, but a page that
        is there twice stands in the place of another, whose rows are lost: step 3 has you look for them. Otherwise change a
