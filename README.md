@@ -574,6 +574,8 @@ another section, its `F` and its `L` are these two, those of the new path. Delet
    `-wal` or with `-journal` in its name.
    - One of 0 bytes holds nothing, and counts as none in what follows. One with `-shm` in its name holds no rows. Leave them
      where they are.
+   - **Copy each one with bytes to a new folder of its own, before one is moved or a program opens the file**: what comes
+     next can change it or delete it.
    - Where the old folder is gone, as it was renamed or moved as a whole, all that was in it is in the new one.
    - Where nobody knows the old path, no log and no journal counts as the file's own by its name.
 3. **See that the file's own log is at `L`, and no other.** Take the first of these points that is so, and no other:
