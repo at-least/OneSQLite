@@ -2027,16 +2027,25 @@ Then a missing column and a value of another type are told as below too, and not
 
 ## Update SQLite
 
-The package carries SQLite whole: the amalgamation's `sqlite3.c`, `sqlite3.h` and `shell.c`, untouched, built by SwiftPM
-with the options `Package.swift` states, so nothing is needed from the system. NOTICE names the release, where the files
-came from and their hashes.
+The package carries SQLite whole: the amalgamation's `sqlite3.c`, `sqlite3.h` and `shell.c`, built by SwiftPM with the
+options `Package.swift` states, so nothing is needed from the system. NOTICE names the release, where the files came from
+and their hashes.
+
+Fixes of SQLite's own that no release has yet can be in them: each is one check-in of SQLite's, a patch in
+`Sources/CSQLite/patches` whose head has its page on sqlite.org, what it mends in SQLite's words, and the CVE where it has one.
+Nothing else differs from the release. SQLite's own answers name the release alone: `SELECT sqlite_version()` and
+`SELECT sqlite_source_id()` say nothing of the patches, and a scanner that goes by them reports a CVE that a patch here
+mends. What is carried beside the release is read in the NOTICE of the package's version that a program is built with: it
+names each patch.
 
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the
-one the page prints, and rewrites the source files, NOTICE and the version the tests pin. Then run
-`one-gate test`: the tests say what the new release changed (its version, its compile options).
+one the page prints, puts the patches in, and rewrites the source files, NOTICE and the version the tests pin. Where a patch
+does not apply it changes no file and names the patch: a release that has the change already asks for the patch to be
+deleted, and any other for it to be made anew. Then run `one-gate test`: the tests say what the new release changed (its
+version, its compile options).
 
 `scripts/upstream-check.sh` says whether a newer SQLite is out and which vulnerabilities OSV knows for the release
-carried.
+carried, those that a patch mends apart from the others.
 
 ## License
 

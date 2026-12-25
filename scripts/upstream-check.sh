@@ -3,8 +3,9 @@
 # for it; with no x.y.z, for the release vendored, which Tests/OneSQLiteTests/Pinned.swift names. It changes no file.
 #   scripts/upstream-check.sh [x.y.z]
 # OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
-# commit ranges. Each line it says begins "SQLite: ". With x.y.z it ends with 2 when a source (sqlite.org, the mirror,
-# OSV) gave no answer it could read, whatever the others said; else 1 when a newer release is out or a vulnerability is
+# commit ranges. Of the release vendored it tells those that a patch of Sources/CSQLite/patches mends, by the lines
+# "CVE: <id>" at the patches' heads, apart from the others. Each line it says begins "SQLite: ". With x.y.z it ends with 2
+# when a source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others said; else 1 when a newer release is out or a vulnerability is
 # known; else 0. With none it ends with 0 whatever it learnt: of the release vendored it is news, which is said and fails
 # no change, as the change brought none of it. Given what is no x.y.z, or none where Pinned.swift names no release, it
 # asks nobody and ends with 2.
@@ -51,6 +52,26 @@ print(" ".join(v["id"] for v in answer.get("vulns", [])))') ||
     known="?"
 fi
 
+# the patch carried here that mends the vulnerability $1, or nothing
+patch_mending() {
+  local patch
+  for patch in Sources/CSQLite/patches/*.patch; do
+    if [[ -e $patch ]] && grep -qxF "CVE: $1" "$patch"; then
+      basename "$patch"
+      return
+    fi
+  done
+}
+mended=
+unmended=
+if [[ $known != "?" ]]; then
+  for id in $known; do
+    # a release that is asked for by its number is SQLite's own, with no patch
+    patch=$([[ $# -gt 0 ]] || patch_mending "$id")
+    if [[ -n $patch ]]; then mended+=" $id ($patch)"; else unmended+=" $id"; fi
+  done
+fi
+
 shown_commit=${commit:0:12}
 echo "SQLite: $subject $version (mirror commit ${shown_commit:-unknown}); newest release ${newest:-unknown}"
 failed=0
@@ -79,11 +100,14 @@ if [[ $newest != "$version" ]] && [[ $newest == "$later" ]]; then
   echo "SQLite: newer upstream: $newest"
   found=1
 fi
-if [[ -n $known ]] && [[ $known != "?" ]]; then
-  echo "SQLite: OSV knows, affecting this commit: $known"
+if [[ -n $unmended ]]; then
+  echo "SQLite: OSV knows, affecting this commit:$unmended"
   found=1
 fi
-[[ -n $known ]] || echo "SQLite: OSV knows none affecting this commit"
+[[ -z $mended ]] || echo "SQLite: OSV knows, affecting this commit and mended by a patch carried here:$mended"
+if [[ $known != "?" ]] && [[ -z $unmended ]]; then
+  echo "SQLite: OSV knows none affecting this commit${mended:+ that no patch carried here mends}"
+fi
 [[ $# -gt 0 ]] || exit 0
 [[ $failed -eq 0 ]] || exit 2
 exit "$found"

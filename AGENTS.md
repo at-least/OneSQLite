@@ -14,6 +14,13 @@
 - NOTICE's first section and Tests/OneSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never
   edit them by hand: of NOTICE the gate reads only the SHA-256 lines, and a wrong Pinned.swift fails VersionTests with no
   word of the script.
+- A fix of SQLite's own that no release has is carried as a patch in Sources/CSQLite/patches, one for each check-in, which
+  scripts/update-sqlite.sh puts into the release and names in NOTICE. It is taken from sqlite.org alone, and is gone with the
+  release that has it, in the run of the script that takes that release. No line of it is written by hand: for each source
+  that the check-in changes, the diff of `https://sqlite.org/src/raw/<file>?ci=<parent>` and `…?ci=<check-in>` is applied by
+  `git apply` to sqlite3.c with the patches before it in, and the patch is the `git diff` of sqlite3.c by that, under a head
+  as the others have. Where a hunk does not apply, the head says so, and how the change was seen to be the same. Taken is
+  the fix of a fault that a program with this package can meet, and what that fix is wrong without: no other hardening.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
   the compiler can refuse it (compiled with `-emit-sil`: a typecheck alone passes a transaction escaping into a Task),
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only

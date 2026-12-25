@@ -64,26 +64,95 @@ import Testing
       }
     }
 
+    @Test func upstreamCheckTellsWhatAPatchMendsApartOfTheReleaseVendoredAlone() async throws {
+      let commit = String(repeating: "1", count: 40)
+      try await withCheckout(
+        programs: [
+          "git": "printf '\(commit)\\trefs/tags/version-3.10.0\\n'",
+          "curl": """
+          case "$*" in
+            *sqlite.org/download.html) echo PRODUCT,3.10.0,2026/sqlite-amalgamation-3100000.zip,1,abcd ;;
+            *) echo '{"vulns": [{"id": "CVE-2026-1"}, {"id": "CVE-2026-12"}]}' ;;
+          esac
+          """,
+        ], patches: ["01-aaaaaaaaaa.patch": "CVE: CVE-2026-12\nCVE: CVE-2026-3\n"]
+      ) { checkout in
+        try Data("let pinnedVersion = \"3.10.0\"\n".utf8).write(to: checkout.pinned)
+        let mended = "mended by a patch carried here: CVE-2026-12 (01-aaaaaaaaaa.patch)\n"
+        let vendored = try await checkout.run("upstream-check.sh", arguments: [])
+        #expect(vendored.status == 0)
+        #expect(vendored.printed.contains("affecting this commit: CVE-2026-1\n"))
+        #expect(vendored.printed.contains(mended), "it said: \(vendored.printed)")
+        #expect(!vendored.printed.contains("CVE-2026-3"), "it said: \(vendored.printed)")
+
+        try Data("CVE: CVE-2026-1\nCVE: CVE-2026-12\n".utf8).write(
+          to: checkout.patches.appending(path: "01-aaaaaaaaaa.patch"))
+        let allMended = try await checkout.run("upstream-check.sh", arguments: [])
+        #expect(
+          allMended.printed.contains(
+            "SQLite: OSV knows none affecting this commit that no patch carried here mends\n"),
+          "it said: \(allMended.printed)")
+
+        let released = try await checkout.run("upstream-check.sh", arguments: ["3.10.0"])
+        #expect(released.status == 1)
+        #expect(
+          released.printed.contains("affecting this commit: CVE-2026-1 CVE-2026-12\n"),
+          "it said: \(released.printed)")
+      }
+    }
+
+    @Test func updateSQLitePutsThePatchesIntoTheReleaseInTheOrderOfTheirNames() async throws {
+      let patches = [
+        "01-bbbbbbbbbb.patch": patch(from: "b", to: "second"),
+        "02-aaaaaaaaaa.patch": patch(from: "second", to: "third"),
+      ]
+      try await withCheckout(
+        programs: aRelease(sourceID: "#define SQLITE_SOURCE_ID \"2026-12-20 abcd\""),
+        patches: patches
+      ) { checkout in
+        let ended = try await checkout.run("update-sqlite.sh", arguments: [])
+        try #require(ended.status == 0, "update-sqlite.sh said: \(ended.printed + ended.errors)")
+        let source = try text(of: "Sources/CSQLite/sqlite3.c", in: checkout.root)
+        #expect(source == "a\nthird\nc\n")
+        let notice = try text(of: "NOTICE", in: checkout.root)
+        #expect(
+          notice.contains(
+            "  01-bbbbbbbbbb.patch SHA-256 abcd\n  02-aaaaaaaaaa.patch SHA-256 abcd\n"),
+          "NOTICE says: \(notice)")
+        #expect(notice.contains("  sqlite3.c as released SHA-256 abcd\n"))
+      }
+    }
+
+    /// As it is on the day of a release that has the change of the first.
+    @Test func updateSQLiteRefusesAPatchThatDoesNotApplyAndChangesNoFile() async throws {
+      let patches = [
+        "01-aaaaaaaaaa.patch": patch(from: "gone", to: "b"),
+        "02-bbbbbbbbbb.patch": patch(from: "b", to: "second"),
+      ]
+      try await withCheckout(
+        programs: aRelease(sourceID: "#define SQLITE_SOURCE_ID \"2026-12-20 abcd\""),
+        patches: patches
+      ) { checkout in
+        let before = try checkout.files()
+        let ended = try await checkout.run("update-sqlite.sh", arguments: [])
+        #expect(ended.status == 1)
+        #expect(try checkout.files() == before)
+        for words in [
+          "Sources/CSQLite/patches/01-aaaaaaaaaa.patch does not apply to SQLite 3.99.0",
+          "no file was changed", "3.99.0 has that change already, delete the patch",
+          "otherwise make the patch anew",
+        ] {
+          #expect(ended.errors.contains(words), "update-sqlite.sh said: \(ended.errors)")
+        }
+        #expect(!ended.errors.contains("02-bbbbbbbbbb.patch does not apply"))
+      }
+    }
+
     @Test(arguments: [true, false]) func updateSQLiteTakesNoHeaderWithoutASourceID(hasOne: Bool)
       async throws
     {
       let sourceID = hasOne ? "#define SQLITE_SOURCE_ID \"2026-12-20 abcd\"" : ""
-      try await withCheckout(programs: [
-        "curl": """
-        case "$*" in
-          *download.html) printf 'PRODUCT,3.99.0,2026/sqlite-amalgamation-3990000.zip,4,abcd\\n' >"${@: -2:1}" ;;
-          *changes.html) echo '<h3>2026-12-20 (3.99.0)</h3>' ;;
-          *.zip) printf 'zip\\n' >"${@: -2:1}" ;;
-        esac
-        """,
-        "openssl": "echo 'abcd *file'",
-        "unzip": """
-        from=${@: -1}/sqlite-amalgamation-3990000
-        mkdir "$from"
-        printf '#define SQLITE_VERSION "3.99.0"\\n%s\\n' '\(sourceID)' >"$from/sqlite3.h"
-        touch "$from/sqlite3.c" "$from/shell.c"
-        """,
-      ]) { checkout in
+      try await withCheckout(programs: aRelease(sourceID: sourceID)) { checkout in
         let before = try checkout.files()
         let ended = try await checkout.run("update-sqlite.sh", arguments: [])
         let after = try checkout.files()
@@ -107,12 +176,48 @@ import Testing
     "curl": "echo asked the network >&2; exit 99", "git": "echo asked the network >&2; exit 99",
   ]
 
+  /// What scripts/update-sqlite.sh starts, giving it a release 3.99.0 whose sqlite3.c is `a`, `b` and `c`, a line each.
+  private func aRelease(sourceID: String) -> [String: String] {
+    [
+      "curl": """
+      case "$*" in
+        *download.html) printf 'PRODUCT,3.99.0,2026/sqlite-amalgamation-3990000.zip,4,abcd\\n' >"${@: -2:1}" ;;
+        *changes.html) echo '<h3>2026-12-20 (3.99.0)</h3>' ;;
+        *.zip) printf 'zip\\n' >"${@: -2:1}" ;;
+      esac
+      """,
+      "openssl": "echo 'abcd *file'",
+      "unzip": """
+      from=${@: -1}/sqlite-amalgamation-3990000
+      mkdir "$from"
+      printf '#define SQLITE_VERSION "3.99.0"\\n%s\\n' '\(sourceID)' >"$from/sqlite3.h"
+      printf 'a\\nb\\nc\\n' >"$from/sqlite3.c"
+      touch "$from/shell.c"
+      """,
+    ]
+  }
+
+  /// A patch of the second line of that sqlite3.c.
+  private func patch(from old: String, to new: String) -> String {
+    """
+    --- a/Sources/CSQLite/sqlite3.c
+    +++ b/Sources/CSQLite/sqlite3.c
+    @@ -1,3 +1,3 @@
+     a
+    -\(old)
+    +\(new)
+     c
+
+    """
+  }
+
   /// A copy of the scripts and of the files they read or write, and the folder of the programs they start in place of
   /// the machine's own.
   private struct ScriptCheckout {
     let root: URL
     let programs: URL
     var pinned: URL { root.appending(path: "Tests/OneSQLiteTests/Pinned.swift") }
+    var patches: URL { root.appending(path: "Sources/CSQLite/patches") }
 
     func run(_ script: String, arguments: [String]) async throws -> Ended {
       try await runToItsEnd(
@@ -132,14 +237,18 @@ import Testing
     }
   }
 
+  /// With `patches` by their names, and none of those carried here.
   private func withCheckout(
-    programs: [String: String], _ body: (ScriptCheckout) async throws -> Void
+    programs: [String: String], patches: [String: String] = [:],
+    _ body: (ScriptCheckout) async throws -> Void
   ) async throws {
     try await withScratch { root in
       let checkout = ScriptCheckout(root: root, programs: root.appending(path: "programs"))
       let files = FileManager.default
       for folder in [
-        "programs", "scripts", "Sources/CSQLite/include", "Sources/sqlite3", "Tests/OneSQLiteTests",
+        "programs", "scripts", "Sources/CSQLite/include", "Sources/CSQLite/patches",
+        "Sources/sqlite3",
+        "Tests/OneSQLiteTests",
       ] {
         try files.createDirectory(
           at: root.appending(path: folder), withIntermediateDirectories: true)
@@ -150,6 +259,9 @@ import Testing
       ] {
         try files.copyItem(
           at: packageRoot.appending(path: file), to: root.appending(path: file))
+      }
+      for (name, patch) in patches {
+        try Data(patch.utf8).write(to: checkout.patches.appending(path: name))
       }
       for (name, script) in programs {
         let program = checkout.programs.appending(path: name)

@@ -1,0 +1,77 @@
+Check-in: https://sqlite.org/src/info/33febc3642
+Parent: https://sqlite.org/src/info/a55c155c44
+Day: 2026-12-09
+Branch: branch-3.55
+Changes: src/os_unix.c
+Bug: https://sqlite.org/bugs/info/1dcccbb50650a496
+Test: Sources/unix-closerace1/unix-closerace1.c SHA-256 7c5da4e01db4a415b2cb856d4280a42a6f26d45a36f34e58b528c6f16714e755
+Test-Source: https://sqlite.org/src/raw/test/c/unix-closerace1.c?ci=33febc3642
+
+SQLite's words:
+  Fix thread-race dating back to 2018-07-26, first released in version 3.25.0, that can cause a POSIX advisory
+  lock to go missing on a database and hence lead to database corruption if the database is accessed by more
+  than one process in addition to more than one thread.
+
+--- a/Sources/CSQLite/sqlite3.c
++++ b/Sources/CSQLite/sqlite3.c
+@@ -44271,14 +44271,22 @@ static int unixClose(sqlite3_file *id){
+   */
+   assert( pFile->pInode->nLock>0 || pFile->pInode->bProcessLock==0 );
+   sqlite3_mutex_enter(pInode->pLockMutex);
+-  if( pInode->nLock && pFile->h>=0 ){
+-    /* If there are outstanding locks, do not actually close the file just
+-    ** yet because that would clear those locks.  Instead, add the file
+-    ** descriptor to pInode->pUnused list.  It will be automatically closed
+-    ** when the last lock is cleared.  Skip this if the file descriptor
+-    ** was already closed by SQLITE_FCNTL_NULL_IO.
+-    */
+-    setPendingFd(pFile);
++  if( pFile->h>=0 ){       /* h<0 if already closed by SQLITE_FCNTL_NULL_IO */
++    if( pInode->nLock ){
++      /* If there are outstanding locks, do not actually close the file just
++      ** yet because that would clear those locks.  Instead, add the file
++      ** descriptor to pInode->pUnused list.  It will be automatically closed
++      ** when the last lock is cleared.
++      */
++      setPendingFd(pFile);
++    }else{
++      /* Close the file while still holding pLockMutex.  Otherwise another
++      ** connection in this process might take a lock on the same file
++      ** before the close(), and the close() would silently release it.
++      */
++      robust_close(pFile, pFile->h, __LINE__);
++      pFile->h = -1;
++    }
+   }
+   sqlite3_mutex_leave(pInode->pLockMutex);
+   releaseInodeInfo(pFile);
+@@ -45310,13 +45318,22 @@ static int afpClose(sqlite3_file *id) {
+   if( pFile->pInode ){
+     unixInodeInfo *pInode = pFile->pInode;
+     sqlite3_mutex_enter(pInode->pLockMutex);
+-    if( pInode->nLock ){
+-      /* If there are outstanding locks, do not actually close the file just
+-      ** yet because that would clear those locks.  Instead, add the file
+-      ** descriptor to pInode->aPending.  It will be automatically closed when
+-      ** the last lock is cleared.
+-      */
+-      setPendingFd(pFile);
++    if( pFile->h>=0 ){     /* h<0 if already closed by SQLITE_FCNTL_NULL_IO */
++      if( pInode->nLock ){
++        /* If there are outstanding locks, do not actually close the file
++        ** just yet because that would clear those locks.  Instead, add the
++        ** file descriptor to pInode->pUnused.  It will be automatically
++        ** closed when the last lock is cleared.
++        */
++        setPendingFd(pFile);
++      }else{
++        /* Close the file while still holding pLockMutex.  Otherwise another
++        ** connection in this process might take a lock on the same file
++        ** before the close(), and the close() would silently release it.
++        */
++        robust_close(pFile, pFile->h, __LINE__);
++        pFile->h = -1;
++      }
+     }
+     sqlite3_mutex_leave(pInode->pLockMutex);
+   }

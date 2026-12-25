@@ -1,14 +1,21 @@
 OneSQLite carries SQLite 3.55.0 (https://sqlite.org), released 2026-12-07, source id
 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985.
 Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and Sources/sqlite3/shell.c are the
-amalgamation's, untouched:
+amalgamation's:
   https://sqlite.org/2026/sqlite-amalgamation-3550000.zip (3076745 bytes)
   SHA3-256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214 (as sqlite.org's download page prints it)
   SHA-256  c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
-  sqlite3.c SHA-256 d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a
+  sqlite3.c as released SHA-256 d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a
+  sqlite3.h as released SHA-256 40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6
+  shell.c as released SHA-256 ad3f9030c8064762aa0417a97c3f0851dd01c8f116a1d5d69e42b2c323dda6f9
+They are carried with these changes and no other, each a check-in of SQLite's own that no release had when it
+was taken, as a patch of Sources/CSQLite/patches whose head says what it mends, applied in this order. The
+source id above, which sqlite3_sourceid() and sqlite_source_id() give, names the release alone:
+  01-33febc3642.patch SHA-256 4a1d60dd36ba08f70492394676955884f3dc4f40eeac77007f1b4fd925829154
+  sqlite3.c SHA-256 d8efcf233e83b8c4773cc4e67fd8ec693d97a047d3f04a8a3166ebee8aa63fcd
   sqlite3.h SHA-256 40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6
   shell.c SHA-256 ad3f9030c8064762aa0417a97c3f0851dd01c8f116a1d5d69e42b2c323dda6f9
-  taken 2026-12-17 by scripts/update-sqlite.sh
+  taken 2026-12-25 by scripts/update-sqlite.sh
 
 SQLite is in the public domain (https://sqlite.org/copyright.html): its authors disclaimed copyright, so anyone may
 copy, change, compile, sell or distribute it, as source or compiled, for any purpose, with no license, no attribution
@@ -21,5 +28,6 @@ that its user mean well:
 
 Where a lawyer still wants a license, sqlite.org sells a warranty of title; this package needs none.
 
-OneSQLite's own files (every file but the amalgamation's, whose paths stand at the top) are the owner's, and are
-dedicated to the public domain likewise.
+OneSQLite's own files are the owner's, and are dedicated to the public domain likewise: every file but the amalgamation's,
+whose paths stand at the top, the changes in the patches of Sources/CSQLite/patches, and the tests of SQLite's own that a
+line "Test:" at the head of a patch names.

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Vendors SQLite's newest release, the one sqlite.org's download page lists: writes its sources, NOTICE's first section
 # and Tests/OneSQLiteTests/Pinned.swift, once the zip is the one the page describes. Takes no argument.
-# Needs curl, unzip and openssl 3.x (for sha3-256).
+# The sources are written with the patches of Sources/CSQLite/patches in them, applied in the order of their names, each a
+# check-in of SQLite's own that no release had when it was taken. A patch's head has a line for each thing that a program
+# reads there: "Check-in: <URL>", "CVE: <id>" for each that it mends (scripts/upstream-check.sh), and
+# "Test: <path> SHA-256 <hex>" for a test of SQLite's own that is carried with it (Tests/RepositoryTests/VendoredTests.swift).
+# Needs curl, git, unzip and openssl 3.x (for sha3-256).
 set -euo pipefail
 [[ $# -eq 0 ]] || {
   given=$(printf '"%s" ' "$@")
@@ -12,6 +16,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/OneSQLite-update.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+
+sha256_of() { openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1; }
 
 echo "reading the newest release from https://sqlite.org/download.html"
 curl -sS --fail -m 60 -o "$work/download.html" https://sqlite.org/download.html
@@ -40,7 +46,7 @@ got_size=$(wc -c <"$work/zip/amalgamation.zip" | tr -d ' ')
     "and if it says the same, look at the PRODUCT line in that page's source, whose form may have changed" >&2
   exit 1
 }
-sha256=$(openssl dgst -sha256 -r "$work/zip/amalgamation.zip" | cut -d ' ' -f 1)
+sha256=$(sha256_of "$work/zip/amalgamation.zip")
 mkdir "$work/unzipped"
 unzip -q "$work/zip/amalgamation.zip" -d "$work/unzipped"
 from=$work/unzipped/$(basename "$path" .zip)
@@ -72,12 +78,42 @@ grep -q '^SQLite is in the public domain' "$notice" || {
   exit 1
 }
 
+# the release's files at the paths they have in the checkout, which the patches name
+carried=$work/carried
+mkdir -p "$carried/Sources/CSQLite/include" "$carried/Sources/sqlite3"
+cp "$from/sqlite3.c" "$carried/Sources/CSQLite/sqlite3.c"
+cp "$from/sqlite3.h" "$carried/Sources/CSQLite/include/sqlite3.h"
+cp "$from/shell.c" "$carried/Sources/sqlite3/shell.c"
+patch_lines=
+refused=
+for patch in "$root"/Sources/CSQLite/patches/*.patch; do
+  [[ -e $patch ]] || continue
+  name=$(basename "$patch")
+  # with no setting of the user's, by which git may mend white space, and outside any repository, in which it would leave
+  # out a path that is not under the working folder
+  if said=$(cd "$carried" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES=$work \
+    git apply --verbose --whitespace=nowarn "$patch" 2>&1); then
+    printf 'applied %s:\n%s\n' "$name" "$said"
+    patch_lines+="  $name SHA-256 $(sha256_of "$patch")"$'\n'
+  else
+    refused+="Sources/CSQLite/patches/$name does not apply to SQLite $version, for which git says:"$'\n'"$said"$'\n'
+  fi
+done
+[[ -z $refused ]] || {
+  printf '%s' "$refused" >&2
+  echo "no file was changed: for the first patch named here, open the URL after \"Check-in:\" at its head. Where SQLite" \
+    "$version has that change already, delete the patch, and with it the test that a line \"Test:\" at its head names;" \
+    "otherwise make the patch anew from sqlite.org's files, as AGENTS.md says. Then run this again. A patch named after" \
+    "the first may only have failed because the first is not in" >&2
+  exit 1
+}
+
 pinned=$root/Tests/OneSQLiteTests/Pinned.swift
 had=$([[ ! -e $pinned ]] || sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned")
 c=$root/Sources/CSQLite
-cp "$from/sqlite3.c" "$c/sqlite3.c"
-cp "$from/sqlite3.h" "$c/include/sqlite3.h"
-cp "$from/shell.c" "$root/Sources/sqlite3/shell.c"
+cp "$carried/Sources/CSQLite/sqlite3.c" "$c/sqlite3.c"
+cp "$carried/Sources/CSQLite/include/sqlite3.h" "$c/include/sqlite3.h"
+cp "$carried/Sources/sqlite3/shell.c" "$root/Sources/sqlite3/shell.c"
 
 cat >"$pinned" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
@@ -86,18 +122,32 @@ let pinnedSourceID =
   "$source_id"
 EOF
 
-sha256_c=$(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)
-sha256_h=$(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)
-sha256_shell=$(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)
+sha256_c_released=$(sha256_of "$from/sqlite3.c")
+sha256_h_released=$(sha256_of "$from/sqlite3.h")
+sha256_shell_released=$(sha256_of "$from/shell.c")
+sha256_c=$(sha256_of "$c/sqlite3.c")
+sha256_h=$(sha256_of "$c/include/sqlite3.h")
+sha256_shell=$(sha256_of "$root/Sources/sqlite3/shell.c")
 today=$(date -u +%Y-%m-%d)
 {
   echo "OneSQLite carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
   echo "Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and Sources/sqlite3/shell.c are the"
-  echo "amalgamation's, untouched:"
+  echo "amalgamation's:"
   echo "  $url ($size bytes)"
   echo "  SHA3-256 $sha3 (as sqlite.org's download page prints it)"
   echo "  SHA-256  $sha256"
+  echo "  sqlite3.c as released SHA-256 $sha256_c_released"
+  echo "  sqlite3.h as released SHA-256 $sha256_h_released"
+  echo "  shell.c as released SHA-256 $sha256_shell_released"
+  if [[ -n $patch_lines ]]; then
+    echo "They are carried with these changes and no other, each a check-in of SQLite's own that no release had when it"
+    echo "was taken, as a patch of Sources/CSQLite/patches whose head says what it mends, applied in this order. The"
+    echo "source id above, which sqlite3_sourceid() and sqlite_source_id() give, names the release alone:"
+    printf '%s' "$patch_lines"
+  else
+    echo "They are carried as released, with no patch:"
+  fi
   echo "  sqlite3.c SHA-256 $sha256_c"
   echo "  sqlite3.h SHA-256 $sha256_h"
   echo "  shell.c SHA-256 $sha256_shell"

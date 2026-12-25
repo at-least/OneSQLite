@@ -45,7 +45,8 @@ let package = Package(
     .library(name: "OneSQLiteTesting", targets: ["OneSQLiteTesting"]),
   ],
   targets: [
-    .target(name: "CSQLite", cSettings: sqlite),
+    // the patches are in sqlite3.c already, put there by scripts/update-sqlite.sh
+    .target(name: "CSQLite", exclude: ["patches"], cSettings: sqlite),
     // SQLite's own command-line program over the same SQLite: another build of it may choose another plan. It is built with its
     // own copy of the library, for the one option that the library is not to have
     .executableTarget(
@@ -68,6 +69,10 @@ let package = Package(
     .executableTarget(
       name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),
     .executableTarget(name: "OneSQLiteLockAsker", swiftSettings: strict),
+    // SQLite's own test of a close beside another connection's lock, a program over the library's SQLite, for CloseRaceTests
+    .executableTarget(
+      name: "unix-closerace1", dependencies: ["CSQLite"],
+      linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
     .executableTarget(
       name: "OneSQLiteMemoryChild", dependencies: ["OneSQLite", "OneSQLiteTesting"],
       swiftSettings: strict),

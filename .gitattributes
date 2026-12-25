@@ -1,8 +1,11 @@
 # What nobody here wrote by hand is marked, so that a review and GitHub's counts leave it out.
-# SQLite's amalgamation, untouched: the gate's check `vendored` holds these marks to the files NOTICE gives a SHA-256.
+# SQLite's amalgamation, with the patches of Sources/CSQLite/patches in it, which are read as any file here; and the tests
+# of SQLite's own that are carried as they are. The gate's check `vendored` holds these marks to the files NOTICE gives a
+# SHA-256 and to those that a line "Test:" at the head of a patch names.
 /Sources/CSQLite/sqlite3.c linguist-vendored
 /Sources/CSQLite/include/sqlite3.h linguist-vendored
 /Sources/sqlite3/shell.c linguist-vendored
+/Sources/unix-closerace1/unix-closerace1.c linguist-vendored
 # Written by scripts/update-sqlite.sh.
 /Tests/OneSQLiteTests/Pinned.swift linguist-generated
 # The dates GRDB wrote and read back, recorded once: no program here writes them again.
