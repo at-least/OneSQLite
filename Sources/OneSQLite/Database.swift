@@ -321,9 +321,11 @@ public final class SQLiteDatabase: Sendable {
   /// is for a program that looks before it confirms a write. Nothing is looked at by itself, between two calls or before the
   /// first.
   ///
-  /// The files are told by their numbers and by the volume that they are on, so one that was moved and put back is not lost, nor
-  /// is one whose disk was away and is back, and one is where another disk was mounted over its own. The log and the
-  /// `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
+  /// The files are told by their numbers and by the number of the volume that they are on. So one that was moved and put back is
+  /// not lost, and one is where another disk was mounted over its own. One whose disk was away and is back is lost or not by the
+  /// number that the volume has then: a folder that is mounted again can have the one from before, and a disk that was pulled out
+  /// and put in again can have another, and each of its files is told as replaced then, though they are the same ones. The log and
+  /// the `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
   /// are not told:
   /// - a file, or a log, that was written over in its place, as by `cp`, or that was cut and has bytes left;
   /// - a file that was emptied or cut short, where a write, `vacuum()`, `emptyWriteAheadLog()` or another program has copied the
