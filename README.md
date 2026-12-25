@@ -1125,30 +1125,36 @@ since, or one from long before, or no folder at all. An open cannot tell this fr
 own disk, and what you make at the path now is made on the wrong one. So take these steps before you make a folder on the
 way to `F`, and before you put a file there or move one away.
 
-`L`, `F` and the three rules are those of "A log without its database" above. That a disk was away is known by a person who
-runs the machine or by its own table of mounts, and never by what is or is not in the folder.
+`L`, `F` and the three rules are those of "A log without its database" above. That a disk belongs there is told by who runs
+the machine or by a line of its own table of mounts, and never by what is or is not in the folder.
 
 1. **See which disk the folder of `F` is on now, and which one it belongs on.** Where the folder is missing, take the
    nearest one above it that is there.
-   - *Now*: on Linux `findmnt -T '<folder>'` prints under `TARGET` the folder at which its disk is mounted, and under
-     `SOURCE` the disk. On macOS `df '<folder>'` prints the first under `Mounted on`, and the second under `Filesystem`.
-     Where the first is `/`, the folder is on the machine's own disk, or on macOS also where it is `/System/Volumes/Data`.
-   - *Where it belongs*: ask who runs the machine, and look into its own table of mounts: `findmnt --fstab` prints that of
-     Linux, and `cat /etc/fstab` that of macOS, where it has one. A line there whose `TARGET` is a folder on the way to `F`
-     names the disk that belongs there. Of several, it is the one with the longest `TARGET`. On macOS a disk is mounted at
-     `/Volumes/<its name>` without such a line, and `diskutil list` names every disk that is connected, also one that is not
-     mounted.
+   - *Now*: `df '<folder>'` prints under `Mounted on` the folder at which its disk is mounted, and under `Filesystem` the
+     disk. Where the first is `/`, the folder is on the machine's own disk, or on macOS also where it is
+     `/System/Volumes/Data`. One that is gone can be named still: where `df` or `ls '<folder>'` says an error of its own,
+     such as "Transport endpoint is not connected" or "Input/output error", count it as not mounted.
+   - *Where it belongs*: ask who runs the machine, and look into its own table of mounts: `findmnt --fstab --evaluate`
+     prints that of Linux, and `cat /etc/fstab` that of macOS, where it has one. A line there whose folder, on Linux under
+     `TARGET`, is on the way to `F`, and is not `/`, names the disk that belongs there, on Linux under `SOURCE`. Of several,
+     it is the one with the longest folder. **That there is no such line says nothing**: ZFS, a unit of systemd's and a
+     mount by hand need none, and on macOS a disk is mounted at `/Volumes/<its name>` without one, where `diskutil list`
+     names every disk that is connected, also one that is not mounted. Then who runs the machine says which disk it is, also
+     where it is that of `/`.
+   - The right disk is mounted where the folder and the disk are the same in both. Where the folder is and the disk is not,
+     as the table can name a disk by its label, who runs the machine says whether the two are one, before a program is
+     ended.
    - Ask too whether the disk was away for a time and is back.
 
    Then take the one of these that is so:
-   - *The disk that belongs there is mounted there, and nobody knows of a time in which it was not.* Go back to the step
-     that sent you here. You need not come here again for this loss.
+   - *The disk that belongs there is mounted there, by such a line or by the word of who runs the machine, and nobody knows
+     of a time in which it was not.* Go back to the step that sent you here. You need not come here again for this loss.
    - *Another disk is there than the one that belongs there, or that one is not mounted.* Go on to step 2.
    - *It was away, and is back.* Take step 1 of "A log without its database" above, then step 3 here with each program that
      has had the database open since before the disk went away, also with one that `sudo lsof 'F'` names, and then step 5.
      What the path had meanwhile is hidden below the disk now: ask who runs the machine to look whether something is there,
      as on Linux in a second place at which they mount the disk below by `sudo mount --bind`, and copy that as step 2 says.
-   - *Nobody can say which disk belongs there, and the table has no other.* Tell the owner of the data so, and that the
+   - *Nobody can say which disk belongs there, and the table has no such line.* Tell the owner of the data so, and that the
      database can be whole on a disk that is not there. Go back to the step that sent you.
 2. **Save what is at the path now, before the disk is mounted.** The mount hides it, and does not delete it. A program that
    makes a database where none is can have made one there, with rows that are in no other file.
@@ -1177,9 +1183,9 @@ runs the machine or by its own table of mounts, and never by what is or is not i
      does not name it, whether it runs or not.
 4. **Have who runs the machine put the right disk there**, by their own way. Where it is in the table of Linux that is
    `sudo mount '<TARGET>'`, and on macOS `diskutil mount '<its name>'`. Where another disk was mounted over it, that one is
-   unmounted instead. Then give the command of step 1 once more, and go on only when it prints the folder at which that disk
-   belongs, and who runs the machine says that the disk is the right one: the table can name it in another way than the
-   command, as by its label. macOS mounts a disk under another name, as `/Volumes/data 1`, where a folder stands at its own.
+   unmounted instead. Then give the `df` of step 1 once more, and go on only when it prints the folder at which that disk
+   belongs, and who runs the machine says that the disk is the right one. macOS mounts a disk under another name, as
+   `/Volumes/data 1`, where a folder stands at its own.
 
    Where the disk cannot be mounted, the database is on it alone. Tell the owner of the data so, and make nothing at the
    path until they say that the database is to go on without that disk. Then go back to the step that sent you, with what
