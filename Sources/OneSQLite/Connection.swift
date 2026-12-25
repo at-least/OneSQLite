@@ -1800,7 +1800,7 @@ struct ReadLimit: Sendable {
   /// Whether pages are gone that a copy needs, as the file was emptied or cut and the log does not hold them. It reads the
   /// database's first page and no other, so what this connection has in its memory stays there, and takes the size of the file
   /// from the system. True only where it is sure: where the pages that are gone may all be free ones, which a copy does not need,
-  /// or where the log or the file changed meanwhile, the copy itself shows it.
+  /// where the database has `auto_vacuum`, or where the log or the file changed meanwhile, the copy itself shows it.
   private func lacksPagesForACopy() throws(SQLiteError) -> Bool {
     let log = framesReadInTheLog
     let read: Int64?
@@ -1819,6 +1819,9 @@ struct ReadLimit: Sendable {
     let ofTheLocks = 0x4000_0000 / pageSize + 1
     let whole = size / pageSize
     guard whole < pages, let log else { return false }
+    // one that another program made so has pages, among the free ones too, that say where the others belong: a copy does not need
+    // them, and no count of free ones has them
+    guard try wholeNumber("PRAGMA auto_vacuum") == 0 else { return false }
     let gone = whole + 1...pages
     let needed = Int64(gone.count) - (gone.contains(ofTheLocks) ? 1 : 0)
     let free = try wholeNumber("PRAGMA freelist_count")

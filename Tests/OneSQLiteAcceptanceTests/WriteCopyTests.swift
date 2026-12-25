@@ -515,6 +515,52 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
 
   // iOS starts no other program.
   #if !os(iOS)
+    /// A database that another program made with `auto_vacuum` has pages that say where the others belong, and one of them is among
+    /// the free ones at the end. SQLite counts it as no free page, and a copy has no use for it.
+    @Test func aCopyIsWrittenOfADatabaseWithAutoVacuumWhereNoPageOfARowIsGone() async throws {
+      try await withScratch { folder in
+        let path = folder.appending(path: "test.db").path
+        let ended = try await onAThreadOfItsOwn {
+          try Child(
+            try productsFolder().appending(path: "sqlite3").path,
+            arguments: [
+              path, "PRAGMA page_size = 512", "PRAGMA auto_vacuum = INCREMENTAL",
+              "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT",
+              "CREATE TABLE \"long\" (\"data\" BLOB NOT NULL) STRICT",
+              "INSERT INTO \"t\" VALUES (1)",
+              "INSERT INTO \"long\" VALUES (randomblob(40000)), (randomblob(20000))",
+              "DELETE FROM \"long\" WHERE \"rowid\" = 2",
+            ], joiningErrors: true
+          ).toItsEnd(within: patience, awaiting: "the end of sqlite3")
+        }
+        #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
+        let db = try SQLiteDatabase(path: path, file: .mustExist)
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+        let (pages, free): (Int, Int) = try await db.read { tx in
+          (try tx.oneValue("PRAGMA page_count"), try tx.oneValue("PRAGMA freelist_count"))
+        }
+        // the page of 512 bytes that tells of 102 others is every 103rd, from page 2 on
+        let left = pages - free - 1
+        try #require(pages > 105, "the database has no second page of that kind")
+        try #require(left < 105, "\(free) of the \(pages) pages are free, and too few to reach it")
+        try #require(unsafe truncate(path, off_t(left * 512)) == 0)
+        let copy = folder.appending(path: "copy.db").path
+        try await db.writeCopy(to: copy)
+        #expect(try await rows(ofDatabaseAt: copy) == [1, 2])
+        await db.close()
+        let copied = try SQLiteDatabase(path: copy, file: .mustExist)
+        let (check, long): ([String], [Int]) = try await copied.read { tx in
+          (
+            try tx.values("PRAGMA integrity_check"),
+            try tx.values("SELECT length(\"data\") FROM \"long\"")
+          )
+        }
+        #expect(check == ["ok"])
+        #expect(long == [40000])
+        await copied.close()
+      }
+    }
+
     /// An index that a program with SQLite's older reading of quotes made: the package's own SQLite reads the rows, and
     /// refuses the definition.
     @Test func aDatabaseWhoseIndexSQLiteCannotMakeAgainIsRefusedWithSQLitesWordsAndItsRowsAreRead()

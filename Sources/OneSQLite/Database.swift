@@ -280,7 +280,8 @@ public final class SQLiteDatabase: Sendable {
   ///
   /// In every other case the reader that writes the copy lets go of what it has in its memory: a row of a file that was written
   /// over in its place, and has its length, can be gone by it. It is so too where a file is cut while the copy is written, and
-  /// where so few pages are gone that they may all be free ones, which no copy needs.
+  /// where so few pages are gone that they may all be free ones, which no copy needs, or where a part of the file is gone and the
+  /// database was made by another program with `auto_vacuum`.
   ///
   /// It throws too where SQLite cannot make a table or an index again by its definition, as of one that another program made with
   /// less strict settings: `db.read` still gives the rows.
