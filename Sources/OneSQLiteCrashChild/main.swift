@@ -1,8 +1,8 @@
 import Foundation
 import OneSQLite
 
-// ends this process by SIGALRM after 120 seconds, should the test that started it not kill it
-alarm(120)
+// ends this process by SIGALRM after 600 seconds, should the test that started it not kill it: BoundTests holds that no test lasts so long
+alarm(600)
 let arguments = CommandLine.arguments
 guard arguments.count == 2 else {
   FileHandle.standardError.write(

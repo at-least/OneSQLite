@@ -49,13 +49,13 @@ import Testing
       }
     }
 
-    /// It joins the group of the tests. Where nothing kills it, it exits by itself, and `kill` gives 0.
+    /// It joins the group of the tests. Where nothing kills it, it exits by itself once `patience` is over, and `kill` gives 0.
     @Test func aProgramThatLeftItsGroupIsKilledToo() async throws {
       let child = try Child(
         "/usr/bin/perl",
         arguments: [
           "-e",
-          "$| = 1; setpgrp(0, getpgrp(getppid)) or die $!; print getpgrp == $$ ? 'stayed' : 'left', qq(\\n); select(undef, undef, undef, 20)",
+          "$| = 1; setpgrp(0, getpgrp(getppid)) or die $!; print getpgrp == $$ ? 'stayed' : 'left', qq(\\n); select(undef, undef, undef, \(patienceInSeconds))",
         ], joiningErrors: true)
       let said = await child.nextLine()
       #expect(try child.kill() == SIGKILL)

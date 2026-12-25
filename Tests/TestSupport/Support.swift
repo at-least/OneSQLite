@@ -58,7 +58,7 @@ public let longCount: SQL =
 /// than anything that is only slow: other programs may load the machine with many times the work that it has processors for,
 /// and a few short programs, one after the other, have then lasted longer than 20 seconds. A long one costs nothing in a
 /// run that passes, as no test there waits to its end: one that has to see a wait run out gives a short time of its own.
-private let patienceInSeconds = 120
+public let patienceInSeconds = 120
 
 /// The longest a wait of this file lasts before it throws `NeverHappened`.
 public let patience = DispatchTimeInterval.seconds(patienceInSeconds)

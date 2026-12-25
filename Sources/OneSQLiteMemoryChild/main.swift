@@ -2,8 +2,8 @@ import Foundation
 import OneSQLite
 import OneSQLiteTesting
 
-// ends this process by SIGALRM after 180 seconds, should the test that started it not kill it
-alarm(180)
+// ends this process by SIGALRM after 600 seconds, should the test that started it not kill it: BoundTests holds that no wait for it lasts so long
+alarm(600)
 
 func end(saying words: String) -> Never {
   FileHandle.standardError.write(Data("OneSQLiteMemoryChild \(words)\n".utf8))
