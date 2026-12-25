@@ -613,7 +613,10 @@ steps. Take them too where they do not say so, or do not know where the old link
    - **Copy the file, and each one with bytes, each to a new folder of its own, before one is moved or a program opens the
      file**: what comes next can change them or delete them.
    - Where the two folders are one now, by a link, what is in it counts once.
-   - Where the old folder is gone, as it was renamed or moved as a whole, all that was in it is in the new one.
+   - Where the old folder is gone, or is empty, ask who moved the file, or who runs the machine, whether its disk is
+     mounted. Where the folder was renamed or moved as a whole, all that was in it is in the new one. Where the disk is not
+     mounted, the log can be on it: have them mount it before you go on. Where nobody can say it, go on as where nobody
+     knows the old path.
    - Where nobody knows the old path, no log and no journal counts as the file's own by its name, and that the new folder
      has none says nothing. Look on the whole machine then: `sudo find / -name '*-wal*' -size +0c` lists every log with
      bytes, also one that got a longer name. Where another program than one with this package wrote the database, look for
