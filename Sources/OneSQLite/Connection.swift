@@ -938,7 +938,7 @@ struct ReadLimit: Sendable {
         SQLiteLostFile(
           path: FileLayer.text(of: its.path),
           loss: FileIdentity(at: its.path) == nil ? .missing : .replaced))
-    } else if try sizeOfItsFile() == 0 {
+    } else if try sizeOfItsFile(during: .lostFiles) == 0 {
       lost.append(SQLiteLostFile(path: FileLayer.text(of: its.path), loss: .emptied))
     }
     for (path, opened) in [(pathOfItsLog, itsLog), (pathOfItsSharedMemory, itsSharedMemory)] {
@@ -1190,11 +1190,11 @@ struct ReadLimit: Sendable {
   }
 
   /// Of the file that SQLite has open, whatever is at its path. SQLite says 0 of a file of one byte too.
-  private func sizeOfItsFile() throws(SQLiteError) -> Int64 {
+  private func sizeOfItsFile(during step: SQLiteStep) throws(SQLiteError) -> Int64 {
     let (file, methods) = unsafe openFile
     var size: Int64 = 0
     let answer = unsafe methods.pointee.xFileSize(file, &size)
-    guard answer == SQLITE_OK else { throw refusalOfTheFile(answer, during: .lostFiles) }
+    guard answer == SQLITE_OK else { throw refusalOfTheFile(answer, during: step) }
     return size
   }
 
@@ -1679,6 +1679,17 @@ struct ReadLimit: Sendable {
     let reads = UnsafeMutablePointer<csqlite_short_reads>.allocate(capacity: 1)
     unsafe reads.initialize(to: csqlite_short_reads())
     defer { unsafe reads.deallocate() }
+    let pagesAreGone = SQLiteFailure(
+      code: SQLITE_IOERR, extendedCode: Self.shortRead,
+      message:
+        "the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them",
+      sql: "", step: .writeCopy, busyTimeout: busyWait.timeout)
+    // before the memory is let go: this connection can be the last to have a row in it, and no copy comes of such a file
+    do throws(SQLiteError) {
+      if try lacksPagesForACopy() { return pagesAreGone }
+    } catch {
+      return Self.failure(of: error).told(as: .writeCopy, sql: "")
+    }
     // a page of zeros that a read before this one met in place of one that is gone would be taken from memory, uncounted
     _ = unsafe sqlite3_db_release_memory(handle)
     let started = unsafe csqlite_start_counting_short_reads(handle, reads)
@@ -1693,12 +1704,9 @@ struct ReadLimit: Sendable {
       try runOwn("PRAGMA query_only = OFF")
       // Where the file has fewer pages than the database, and the log none to say how many that are, SQLite goes by the file's
       // size here, writes a copy of what is left, of no table at all where the file is empty, and answers SQLITE_OK. Asked
-      // before, as a write that is committed meanwhile says it in the log, and after, for a file that is cut meanwhile
-      lacksPages = try fileIsShorterThanTheDatabase()
-      if !lacksPages {
-        _ = try rowsOfOwn("VACUUM INTO ?1", binding: .text(path))
-        lacksPages = try fileIsShorterThanTheDatabase()
-      }
+      // before too, above, as a write that is committed meanwhile says it in the log, and here for a file that is cut meanwhile
+      _ = try rowsOfOwn("VACUUM INTO ?1", binding: .text(path))
+      lacksPages = try pagesOfTheDatabase() == nil
     } catch {
       failure = Self.failure(of: error).told(as: .writeCopy, sql: "")
     }
@@ -1717,21 +1725,109 @@ struct ReadLimit: Sendable {
     } catch {
       failure = failure ?? Self.failure(of: error).told(as: .writeCopy, sql: "")
     }
-    guard unsafe lacksPages || reads.pointee.count > 0 else { return failure }
-    return SQLiteFailure(
-      code: SQLITE_IOERR, extendedCode: Self.shortRead,
-      message:
-        "the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them",
-      sql: "", step: .writeCopy, busyTimeout: busyWait.timeout)
+    return unsafe lacksPages || reads.pointee.count > 0 ? pagesAreGone : failure
   }
 
-  /// As far as SQLite tells it where the log has no write: of an empty file it finds no page, and a file that is shorter than its
-  /// own first page says is refused as corrupt.
-  private func fileIsShorterThanTheDatabase() throws(SQLiteError) -> Bool {
-    do throws(SQLiteError) { return try answerOfOwn("PRAGMA page_count")[0] == "0" } catch {
-      guard Self.failure(of: error).code == SQLITE_CORRUPT else { throw error }
-      return true
+  /// Nil where the file is empty, or shorter than its own first page says, as far as SQLite tells it where the log has no write:
+  /// of an empty file it finds no page, and it refuses a shorter one as corrupt. Where the log has a write, it says how many
+  /// pages there are, and SQLite does not look at the file, but for its first page: where that is in no log and this connection
+  /// does not have it, SQLite reads zeros and says that they are no database's.
+  private func pagesOfTheDatabase() throws(SQLiteError) -> Int64? {
+    do throws(SQLiteError) {
+      let pages = try wholeNumber("PRAGMA page_count")
+      return pages == 0 ? nil : pages
+    } catch {
+      switch Self.failure(of: error).code {
+      case SQLITE_CORRUPT: return nil
+      case SQLITE_NOTADB where try sizeOfItsFile(during: .writeCopy) < Self.bytesOfAHeader:
+        return nil
+      default: throw error
+      }
     }
+  }
+
+  /// Of a database's file, at the beginning of its first page (https://sqlite.org/fileformat.html, 1.3).
+  private static let bytesOfAHeader = 100
+
+  /// Whether pages are gone that a copy needs, as the file was emptied or cut and the log does not hold them. It reads the
+  /// database's first page and no other, so what this connection has in its memory stays there, and takes the size of the file
+  /// from the system. True only where it is sure: where the pages that are gone may all be free ones, which a copy does not need,
+  /// or where the log or the file changed meanwhile, the copy itself shows it.
+  private func lacksPagesForACopy() throws(SQLiteError) -> Bool {
+    let log = framesReadInTheLog
+    guard let pages = try pagesOfTheDatabase() else { return true }
+    let pageSize = try wholeNumber("PRAGMA page_size")
+    let size = try sizeOfItsFile(during: .writeCopy)
+    // SQLite puts nothing on the page with the byte at 1 GB, by which it locks the file, and reads none of it
+    let ofTheLocks = 0x4000_0000 / pageSize + 1
+    let whole = size / pageSize
+    guard whole < pages, let log else { return false }
+    let gone = whole + 1...pages
+    let needed = Int64(gone.count) - (gone.contains(ofTheLocks) ? 1 : 0)
+    let free = try wholeNumber("PRAGMA freelist_count")
+    // the first alone tells it of a large database whose log is short
+    guard
+      needed - Int64(log.count) > free
+        || needed - pagesOfTheLog(log, among: gone, ofBytes: pageSize) > free
+    else { return false }
+    let sizeAfter = try sizeOfItsFile(during: .writeCopy)
+    return framesReadInTheLog == log && sizeAfter == size
+  }
+
+  /// The frames of the log, counted from 0, out of which SQLite reads: those that it has not copied into the file yet. A page
+  /// that it has copied it takes from the file, also where that was emptied since. Nil where SQLite does not say.
+  private var framesReadInTheLog: Range<Int64>? {
+    var (frames, copied) = (Int32(-1), Int32(-1))
+    // of all its kinds the one that copies nothing
+    let code = unsafe sqlite3_wal_checkpoint_v2(
+      handle, "main", SQLITE_CHECKPOINT_NOOP, &frames, &copied)
+    guard code == SQLITE_OK, copied >= 0, copied <= frames else { return nil }
+    return Int64(copied)..<Int64(frames)
+  }
+
+  /// How many pages that are looked for in one read of the log: a byte of memory each.
+  private static let pagesLookedForAtOnce = 1 << 20
+
+  /// How many of the pages `wanted` are in `frames`, by the number at the beginning of each
+  /// (https://sqlite.org/fileformat.html, 4.1). The log is read once for each `pagesLookedForAtOnce` of them.
+  private func pagesOfTheLog(
+    _ frames: Range<Int64>, among wanted: ClosedRange<Int64>, ofBytes pageSize: Int64
+  ) -> Int64 {
+    guard let log = unsafe logThatIsOpen, let methods = unsafe log.pointee.pMethods else {
+      return 0
+    }
+    let (bytesOfTheLogsHeader, bytesOfAFramesHeader) = (Int64(32), Int64(24))
+    var number = [UInt8](repeating: 0, count: 4)
+    var count: Int64 = 0
+    for first in stride(
+      from: wanted.lowerBound, through: wanted.upperBound, by: Self.pagesLookedForAtOnce)
+    {
+      let left = wanted.upperBound - first + 1
+      var isFound = [Bool](repeating: false, count: min(Int(left), Self.pagesLookedForAtOnce))
+      for frame in frames {
+        let place = bytesOfTheLogsHeader + frame * (bytesOfAFramesHeader + pageSize)
+        // a frame that is gone from a log that was cut holds no page
+        guard unsafe methods.pointee.xRead(log, &number, 4, place) == SQLITE_OK else { continue }
+        let page = number.reduce(Int64(0)) { $0 << 8 | Int64($1) }
+        guard isFound.indices.contains(Int(page - first)), !isFound[Int(page - first)] else {
+          continue
+        }
+        isFound[Int(page - first)] = true
+        count += 1
+      }
+    }
+    return count
+  }
+
+  /// The answer of a PRAGMA of the package's own that is always one.
+  private func wholeNumber(_ sql: String) throws(SQLiteError) -> Int64 {
+    let answer = try answerOfOwn(sql)[0]
+    guard let number = Int64(answer) else {
+      fatalError(
+        "a fault of OneSQLite: its own statement `\(sql)` answered \(answer), wanted a whole number; look at what the SQLite carried answers to it"
+      )
+    }
+    return number
   }
 
   /// SQLITE_IOERR_SHORT_READ, a macro Swift is not given.

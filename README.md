@@ -1315,9 +1315,10 @@ and then it told where.
   rows, in one new file, and stands in the place of all the steps below. What the program wrote after its own copy is not in
   that: have it write another, to a new path, where it has.
 - *One of these is so, or nobody can say.* **Ask for no copy before step 8 has you do so, not to see whether one can be made
-  either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. Take
-  all the steps below. A copy that the program wrote by itself before is one answer more. It is enough alone only where it is
-  whole, was made while the file was empty still, and nothing was written after it.
+  either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. It keeps
+  them only where it finds that the file is too short for a copy, and one that was written over or filled again can have its
+  length. Take all the steps below. A copy that the program wrote by itself before is one answer more. It is enough alone only
+  where it is whole, was made while the file was empty still, and nothing was written after it.
 
 This holds for each copy:
 

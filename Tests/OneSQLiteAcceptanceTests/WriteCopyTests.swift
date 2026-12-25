@@ -166,6 +166,90 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
     }
   }
 
+  /// What was done to a file whose pages one reader alone has in its memory, and to its log before.
+  private enum Shortened: String, CaseIterable, CustomTestStringConvertible {
+    case emptied = "emptied, with more writes in the log than the file had pages"
+    case emptiedOnceTheLogWasCopied =
+      "emptied, with every page in the log, which was copied into the file before"
+    case cut = "cut by its last page, with writes in the log"
+    case emptiedAndWrittenOver =
+      "emptied with no write in the log, and an older copy written into it after the copy that failed"
+    var testDescription: String { rawValue }
+  }
+
+  /// The copy is bound to fail, and what the reader has in its memory is in no other place. Three readers are held, so that the
+  /// fourth reads the row and is the one that is asked for a copy.
+  @Test(arguments: Shortened.allCases)
+  private func aRowThatAReaderAloneHasInItsMemoryIsStillReadAfterACopyThatFailed(
+    _ shortened: Shortened
+  ) async throws {
+    try await withScratch { folder in
+      let (path, copy) = (
+        folder.appending(path: "test.db").path, folder.appending(path: "copy.db").path
+      )
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"last\" (\"note\" TEXT NOT NULL) STRICT")
+      }
+      try await db.emptyWriteAheadLog()
+      let older = try Data(contentsOf: URL(filePath: path))
+      try await db.write { tx in try tx.execute("INSERT INTO \"last\" VALUES ('the row')") }
+      try await db.emptyWriteAheadLog()
+      switch shortened {
+      case .emptied, .cut:
+        for x in 1...10 {
+          try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+        }
+      case .emptiedOnceTheLogWasCopied: try await db.vacuum()
+      case .emptiedAndWrittenOver: break
+      }
+      let latches = (1..<db.readerCount).map { _ in Latch() }
+      let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
+      defer { for latch in latches { latch.release() } }
+      for latch in latches { try await latch.waitEntered() }
+      let row: SQL = "SELECT \"note\" FROM \"last\""
+      #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
+
+      let left = shortened == .cut ? older.count - 4096 : 0
+      try #require(unsafe truncate(path, off_t(left)) == 0)
+      if shortened != .emptiedAndWrittenOver {
+        #expect(try await db.read { tx in try tx.values(row) } == ["the row"], "before the copy")
+      }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      guard case .cannotWriteCopy(copy, let failure) = refused else {
+        Issue.record("the copy threw \(refused.map { "\($0)" } ?? "no SQLiteError")")
+        return
+      }
+      #expect(failure.extendedCode == 522)
+      if shortened == .emptiedAndWrittenOver { try older.write(to: URL(filePath: path)) }
+      #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
+      for latch in latches { latch.release() }
+      for other in others { try await other.value }
+      await db.close()
+    }
+  }
+
+  /// A copy has no use for them, and SQLite asks for none: one that is gone is no row.
+  @Test func aCopyIsWrittenWhereAFreePageAloneIsGone() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"long\" (\"data\" BLOB NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"long\" VALUES (randomblob(9000))")
+      }
+      try await db.write { tx in try tx.execute("DROP TABLE \"long\"") }
+      try await db.emptyWriteAheadLog()
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (4)") }
+      let free: Int = try await db.read { tx in try tx.oneValue("PRAGMA freelist_count") }
+      try #require(free > 0)
+      try Cut.withoutItsLastPageUnderAWrite.befall(path)
+      let copy = folder.appending(path: "copy.db").path
+      try await db.writeCopy(to: copy)
+      #expect(try await rows(ofDatabaseAt: copy) == [1, 2, 3, 4])
+      await db.close()
+    }
+  }
+
   @Test func aDamagedDatabaseGivesNoCopyAndSQLitesWords() async throws {
     try await withScratch { folder in
       let (db, path) = try await made(folder)
