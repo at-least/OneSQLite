@@ -8,8 +8,9 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     /// A read under way in another connection held the rest back. The programs that have that log open are the only ones to have it
     /// still.
     case copiedInPart(pages: Int, copied: Int)
-    /// SQLite could not copy them, by this code and these words of it. They are lost where no other program has that log
-    /// open.
+    /// SQLite could not copy them, by this code and these words of it, or, with the code SQLITE_READONLY_DBMOVED (1032) and words of
+    /// the package's, was not asked to: the database's file was away from its path as they were to be copied, and was back as the
+    /// open ended. They are lost where no other program has that log open.
     case notCopied(code: Int32, message: String)
   }
 

@@ -204,8 +204,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `failure.lostLog`, whose words say what became of the last writes and where the steps are: a program that has words of its
   own for a refused open says them too. No failure with `isNotADatabase` or `isCorrupt` has it, as what a reader of the open
   reads of a file without its log says nothing of the file: words of a program's own for one of the two need none for a lost
-  log beside it. `lostLog` is nil too where the file itself was moved, deleted or replaced meanwhile: its log may be lost
-  with it, and the words of the failure name the file then, unless something else refused the open too. A test has an open
+  log beside it. `lostLog` is nil too where the file itself was moved, deleted or replaced meanwhile and is not back: its log
+  may be lost with it, and the words of the failure name the file then, unless something else refused the open too. A test has an open
   that loses its log by OneSQLiteTesting's `losing(_:duringTheOpenOf:)`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
   it is 1811, a trigger's, where a key with RESTRICT refuses the change of the row referred to, and 787 everywhere else, also

@@ -89,6 +89,10 @@ enum VFSByFileName {
   /// after it was asked for the second time. `SQLiteDatabase` asks it once for each connection as the last of them is open.
   static let actedOnAroundTheQuestionsWhetherItMoved =
     "acted-on-around-the-questions-whether-it-moved.db"
+  /// The same, but right before the first of these questions and right after that one. A refused open asks it for the writer alone:
+  /// first as a lost log is to be saved, and last for the words.
+  static let actedOnAroundTheFirstQuestionWhetherItMoved =
+    "acted-on-around-the-first-question-whether-it-moved.db"
   private static let questionsWhetherItMoved = Mutex<[String: Int]>([:])
 
   /// Answers with what `ask` does. The act stays given until it was run twice.
@@ -104,7 +108,8 @@ enum VFSByFileName {
       guard answer == SQLITE_OK else { return answer }
     }
     let code = ask()
-    if number == 2, let act = takeAct(for: path) {
+    let last = path.hasSuffix(actedOnAroundTheFirstQuestionWhetherItMoved) ? 1 : 2
+    if number == last, let act = takeAct(for: path) {
       let answer = act()
       guard answer == SQLITE_OK else { return answer }
     }
@@ -264,7 +269,8 @@ enum VFSByFileName {
         VFSByFileName.noteAMoment(after: "the open of", of: path)
       }
       if code == SQLITE_OK,
-        path.hasSuffix(VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved),
+        path.hasSuffix(VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved)
+          || path.hasSuffix(VFSByFileName.actedOnAroundTheFirstQuestionWhetherItMoved),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods
       {
         VFSByFileName.watchedOpenFiles.withLock {

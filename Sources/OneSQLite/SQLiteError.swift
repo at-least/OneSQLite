@@ -69,7 +69,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
   /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone. One that is
   /// refused for another reason, as that the system gave a connection no thread, tells that reason, and does not say that the file
-  /// is another or gone.
+  /// is another or gone. Where the file was away only for the moment in which the log was to be copied, and nothing else refused the
+  /// open, this stands here and says by `SQLiteLostLog.Writes.notCopied` that nothing was copied.
   public private(set) var lostLog: SQLiteLostLog?
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
@@ -353,9 +354,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
-  /// a read of another connection held some back. It does so on every way out once the writer is open, also where the words begin with another failure.
-  /// That is never one with `isNotADatabase` or `isCorrupt`, which has no `lostLog`: what a connection reads of a file whose log is
-  /// lost says nothing of the file, and the open is refused for the lost log.
+  /// a read of another connection held some back, or where nothing was copied, as the file was away for that moment. It does so
+  /// on every way out once the writer is open, also where the words begin with another failure. That is never one with
+  /// `isNotADatabase` or `isCorrupt`, which has no `lostLog`: what a connection reads of a file whose log is lost says nothing of
+  /// the file, and the open is refused for the lost log.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///

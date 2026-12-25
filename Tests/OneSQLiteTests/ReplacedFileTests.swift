@@ -432,6 +432,93 @@ import Testing
     }
   }
 
+  /// What a refused open found of the files, but for a loss of the log at its one look.
+  enum Met: String, CaseIterable, CustomTestStringConvertible {
+    case fileForATime = "another file for a time"
+    case log = "not one log for all connections"
+    case sharedMemory = "not one -shm file for all connections"
+    var testDescription: String { rawValue }
+
+    var refused: SQLiteDatabase.Refused {
+      switch self {
+      case .fileForATime: .asItWasReplaced(orWhatIsBeside: nil)
+      case .log: .asItWasReplaced(orWhatIsBeside: .log)
+      case .sharedMemory: .asItWasReplaced(orWhatIsBeside: .sharedMemory)
+      }
+    }
+
+    /// The words where the file is at the path, and nil where the loss of the log is all there is to say.
+    func words(whereTheLogIsLost isLost: Bool) -> String? {
+      switch self {
+      case .fileForATime: ReplacedFileTests.isBack
+      case .log:
+        isLost
+          ? nil
+          : "another log or none was beside the file for a time, and the one from before is there again"
+      case .sharedMemory:
+        "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
+      }
+    }
+  }
+
+  /// The parts of a refused open, from its one look at the log on, for a database whose row is in its log alone.
+  private func refusal(
+    ofTheOpenOf path: String, for refused: SQLiteDatabase.Refused, once act: () throws -> Void
+  ) throws -> SQLiteFailure {
+    let wait = SQLiteDatabase.busyTimeoutLeftOut
+    let writer = try Connection(writing: path, file: .mustExist, busyTimeout: wait)
+    let reader = try Connection(reading: path, busyTimeout: wait)
+    try reader.openLog()
+    try act()
+    let refusal = SQLiteDatabase.refusal(path, for: refused, closing: writer, and: [reader])
+    guard case .cannotOpen(path, _, let failure) = refusal else { throw refusal }
+    return failure
+  }
+
+  @Test(arguments: Met.allCases)
+  func theOneFromBeforeIsSaidToBeThereWhereItsLogIsAtItsPath(_ met: Met) async throws {
+    try await withScratch { folder in
+      let path = try await killed("app.db", holding: 1, in: folder)
+      let failure = try refusal(ofTheOpenOf: path, for: met.refused) {}
+      #expect(failure.message == words(try #require(met.words(whereTheLogIsLost: false))))
+      #expect(failure.lostLog == nil)
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
+  /// The file is away as the lost log is to be copied into it, and back as the words are chosen: the row is in no file then.
+  @Test(arguments: Met.allCases)
+  func aLogThatIsLostWhileTheFileIsAwayForAMomentIsSaidToBeCopiedNowhere(_ met: Met) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnAroundTheFirstQuestionWhetherItMoved, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        let isMoved = unsafe acts.now == 1 ? rename(path, away) == 0 : rename(away, path) == 0
+        return isMoved ? SQLITE_OK : SQLITE_IOERR
+      }
+      let failure = try refusal(ofTheOpenOf: path, for: met.refused) {
+        try #require(unsafe unlink(path + "-wal") == 0)
+      }
+      #expect(acts.now == 2)
+      let ofTheLog =
+        Self.logIsLost
+        + "and SQLite could not copy the writes of the log from before into the file: \(Self.fileWasAway) (1032); they are lost where no other program has that log open"
+      #expect(
+        failure.message
+          == words(
+            [met.words(whereTheLogIsLost: true), ofTheLog].compactMap(\.self)
+              .joined(separator: "; ")))
+      #expect(
+        try failure.lostLog
+          == lost(path, .notCopied(code: 1032, message: Self.fileWasAway)))
+      #expect(try await rows(at: path) == [])
+    }
+  }
+
   /// In its place, with bytes that begin as no database does. False where the system refused it.
   private static func isWrittenOver(_ path: String) -> Bool {
     let bytes = [UInt8](repeating: UInt8(ascii: "!"), count: 4096)
@@ -441,6 +528,8 @@ import Testing
     return unsafe write(file, bytes, bytes.count) == bytes.count
   }
 
+  private static let fileWasAway =
+    "the file was away from its path at that moment, and nothing was copied"
   private static let logIsLost =
     "the log beside the file was deleted, or another was put in its place, "
   private static let itsLogIsInTheFile =

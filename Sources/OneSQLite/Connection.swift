@@ -928,15 +928,22 @@ struct ReadLimit: Sendable {
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
   /// `lost`. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
-  /// README's alone. `lostLog` is what `saveItsLostLog()` said.
+  /// README's alone.
   func refusalAsItsFileWasReplaced(
-    _ path: String, orWhatIsBeside lost: LostBeside?, lostLog: SQLiteLostLog?
+    _ path: String, orWhatIsBeside lost: LostBeside?, log: LogAtTheEnd
   ) -> SQLiteError {
     let resolved = FileLayer.resolved(path)
     var found = stat()
     let isAFileThere = unsafe stat(path, &found) == 0
     // asked again, and after that look: a file that was away as the connections were asked can be back by now
     let its = itsFile
+    let lostLog: SQLiteLostLog? =
+      switch log {
+      case .isThere: nil
+      case .isLost(let lostLog): lostLog
+      // where the file is away still its log may have gone with it, which nothing tells
+      case .isLostAndTheFileWasAway: its.isStillThere ? lostLogCopiedNowhere : nil
+      }
     let met: String? =
       if !isAFileThere {
         "the file was moved or deleted, and none is at the path"
@@ -961,22 +968,28 @@ struct ReadLimit: Sendable {
   }
 
   /// The refusal of an open that `error` ended, for its writer: `error` itself, with what became of a log that was lost.
-  func refusal(_ path: String, by error: SQLiteError, lostLog: SQLiteLostLog?)
-    -> SQLiteError
-  {
-    guard let lostLog else { return error }
+  func refusal(_ path: String, by error: SQLiteError, log: LogAtTheEnd) -> SQLiteError {
+    guard case .isLost(let lostLog) = log else { return error }
     guard case .cannotOpen(let path, let log, let failure) = error else {
       // a reader met no file or an empty one, and the one from before is there
-      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, lostLog: lostLog)
+      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log)
     }
     return .cannotOpen(path: path, log: log, failure.adding(lostLog))
   }
 
+  /// The writer's log at the one look of an open that is refused.
+  enum LogAtTheEnd {
+    case isThere
+    /// The file was at its path, and SQLite was asked to copy the log into it.
+    case isLost(SQLiteLostLog)
+    /// Nothing was copied. The file can be back by the time the words are chosen.
+    case isLostAndTheFileWasAway
+  }
+
   /// Copies the log that this connection has open, and that is gone from its path, into the file, and says what came of it: this
-  /// connection may be the last to have it, and its writes would go with a close that copies none. Nil where the file is not at
-  /// its path: nothing is copied then.
-  func saveItsLostLog() -> SQLiteLostLog? {
-    guard itsFile.isStillThere else { return nil }
+  /// connection may be the last to have it, and its writes would go with a close that copies none.
+  func saveItsLostLog() -> LogAtTheEnd {
+    guard itsFile.isStillThere else { return .isLostAndTheFileWasAway }
     var (pages, copied) = (Int32(0), Int32(0))
     let code = unsafe sqlite3_wal_checkpoint_v2(
       handle, "main", SQLITE_CHECKPOINT_PASSIVE, &pages, &copied)
@@ -989,7 +1002,17 @@ struct ReadLimit: Sendable {
       } else {
         .copied
       }
-    return SQLiteLostLog(path: FileLayer.text(of: pathOfItsLog), writes: writes)
+    return .isLost(SQLiteLostLog(path: FileLayer.text(of: pathOfItsLog), writes: writes))
+  }
+
+  /// Of `isLostAndTheFileWasAway`, where the file is back.
+  private var lostLogCopiedNowhere: SQLiteLostLog {
+    SQLiteLostLog(
+      path: FileLayer.text(of: pathOfItsLog),
+      writes: .notCopied(
+        // SQLITE_READONLY_DBMOVED, a macro Swift is not given
+        code: SQLITE_READONLY | (4 << 8),
+        message: "the file was away from its path at that moment, and nothing was copied"))
   }
 
   /// Before SQLite has the file open, which then tells it by `ownLog`. Nil where SQLite makes the name of no file of `path`.
