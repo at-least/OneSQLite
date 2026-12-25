@@ -407,14 +407,16 @@ import Testing
 
   /// The first PRAGMA runs before the writer has the log open, and the last is the last reader's. So
   /// `losing(_:duringTheOpenOf:)` of OneSQLiteTesting has one moment alone.
-  @Test func aLogThatGoesAtAnyMomentOfAnOpenRefusesItWithTheSameError() async throws {
+  @Test(arguments: [false, true])
+  func aLogThatGoesAtAnyMomentOfAnOpenRefusesItWithTheSameError(_ isReplaced: Bool) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let whole = try await openDatabase(losing: "-wal", beforePragma: nil, in: folder)
       #expect(whole.failure == nil)
       try #require(whole.pragmas > 5, "want one of the writer and one of each of four readers")
       for number in 2...whole.pragmas {
-        let open = try await openDatabase(losing: "-wal", beforePragma: number, in: folder)
+        let open = try await openDatabase(
+          losing: "-wal", beforePragma: number, isReplaced: isReplaced, in: folder)
         #expect(
           try open.failure?.message
             == words(Self.logIsLost + Self.itsLogIsInTheFile, at: open.path),
