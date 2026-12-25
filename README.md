@@ -465,7 +465,9 @@ of "A log without its database" below.
      the files then. Take step 1 of "See that the disk of a database is there" below. Where it finds that this is so, take
      that section to its end, in place of the steps 2 to 5 here.
 2. **Find out who has the rows.** Write down three numbers of each program that has the database open, those of its file, of
-   its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`. `ls -i` prints those at the path.
+   its log and of its `-shm` file: `sudo lsof -p <pid>` has them under `NODE`, and the disk of each under `DEVICE`. Two disks
+   can give one number to two files, so two are the same only where both are. That of a program is the one at the path only
+   where `sudo lsof` with that path, as `sudo lsof 'F'`, names the program: it goes by both.
 
    An open that was refused with the code 522 can have left two files that hold no row: a log of no bytes at `L`, and at `F`
    a new file of 4096 bytes, in a copy of which, in a new folder, `sqlite3` shows no table by `.tables`.
@@ -833,12 +835,12 @@ mounted, the database is whole on it, and these steps would make another one in 
    - Stop what gives these programs work: what they write after you saved their rows is lost.
    - Look what happened to the file. On Linux `sudo ls -l /proc/<pid>/fd` shows it: the file has a new name there where it
      was renamed, `(deleted)` after its name where it was deleted, and its old name alone where it was emptied. On macOS
-     `sudo lsof -p <pid>` gives the file a number under `NODE`. Where `ls -i 'F'` gives the same one, the file was emptied.
-     Otherwise `sudo find <volume> -xdev -inum <number>`, with the folder at which the volume is mounted, names the file
-     where it was renamed, and nothing where it was deleted.
+     `sudo lsof -p <pid>` gives the file a number under `NODE`. Where `sudo lsof 'F'` names the program, the file was
+     emptied. Otherwise `sudo find <volume> -xdev -inum <number>`, with the folder at which the volume is mounted, names the
+     file where it was renamed, and nothing where it was deleted.
    - **Look what happened to the log that each program has open: the one at `L` need not be its own.** `/proc/<pid>/fd` shows it
      in the same way, with `-wal` in its name. It is the one at `L` only where that name is shown there without `(deleted)`. On
-     macOS compare the number of the program's log under `NODE` with that of `ls -i 'L'`.
+     macOS it is so only where `sudo lsof 'L'` names the program.
    - **Take out what was deleted, the file, the log or both, before any program ends, and before you ask one for its rows.**
      The last writes may be in the log alone, and what was deleted is gone with the end of the last program that has it
      open. On Linux "Take a deleted file out of a program on Linux" below says how, and leaves the programs stopped. On
@@ -1050,7 +1052,9 @@ case take these steps. One that is taken wrong, or before its turn, can lose row
 An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, its log or
 its `-shm` file was not the same for all of its connections. `L`, `F` and the three rules are those of "A log without its
 database" above. Find first what put, moved or deleted the file, or changed the link, and see that it does not do so again.
-Then look with `ls -l 'F'` what is there now:
+The disk of the database can have gone away, or another one been mounted over it, and nothing took the files then. Take step
+1 of "See that the disk of a database is there" below. Where it finds that this is so, take that section to its end, in place
+of the steps here. Otherwise look with `ls -l 'F'` what is there now:
 
 - *No file is at `F`.* Take the steps of "An empty file without a log" above from its step 2 on: they hold here too. A file
   that was moved away goes back only where they say so, when every program is ended. Under a program that runs on, its return
@@ -1065,7 +1069,9 @@ Then look with `ls -l 'F'` what is there now:
      name programs that you did not think of. Run `sudo kill -STOP <pid>` for each that has it open, and go on when
      `ps -o state= -p <pid>` prints a `T`. End one that does not have it open and may try again.
    - Compare the numbers of the file, the log, the `-shm` file and the journal, which is `F` with `-journal` after its name:
-     `sudo lsof -p <pid>` has those that a program has open under `NODE`, and `ls -i` prints those at the path.
+     `sudo lsof -p <pid>` has those that a program has open under `NODE`, and the disk of each under `DEVICE`. Two are the
+     same only where both are. That of a program is the one at the path only where `sudo lsof` with that path names the
+     program.
    - Where a link in the path was changed there are two paths, that of the file now and that of the first one. Steps 2 to 4
      are for both.
 3. **Copy everything before you end a program**, each of these into a new folder:
