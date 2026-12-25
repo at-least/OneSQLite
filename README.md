@@ -1162,8 +1162,9 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      as the table can name a disk by its label, who runs the machine says whether the two are one, before a program is
      ended.
    - Ask too whether the disk was away for a time and is back, and whether another machine had it meanwhile, or has the
-     network folder too, with a program that wrote into the database. Where that one has the database open still, its work
-     stops too, and it gives its rows in step 3 as one here does.
+     network folder too, with a program that wrote into the database. Where such a program has it open still, it counts in
+     every step, here and in the section that sent you, as one with another `-shm` file, whatever the numbers say: its work
+     stops too, and it gives its rows before it ends. `lsof` on its own machine alone names it.
 
    Then take the one of these that is so:
    - *The disk that belongs there is mounted there, by such a line or by the word of who runs the machine, and nobody knows
