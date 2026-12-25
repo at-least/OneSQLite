@@ -78,6 +78,8 @@ import Testing
         ], patches: ["01-aaaaaaaaaa.patch": "CVE: CVE-2026-12\nCVE: CVE-2026-3\n"]
       ) { checkout in
         try Data("let pinnedVersion = \"3.10.0\"\n".utf8).write(to: checkout.pinned)
+        let notice = checkout.root.appending(path: "NOTICE")
+        try Data("  01-aaaaaaaaaa.patch SHA-256 abcd\n".utf8).write(to: notice)
         let mended = "mended by a patch carried here: CVE-2026-12 (01-aaaaaaaaaa.patch)\n"
         let vendored = try await checkout.run("upstream-check.sh", arguments: [])
         #expect(vendored.status == 0)
@@ -92,6 +94,19 @@ import Testing
           allMended.printed.contains(
             "SQLite: OSV knows none affecting this commit that no patch carried here mends\n"),
           "it said: \(allMended.printed)")
+
+        // as it is while a patch was added and scripts/update-sqlite.sh has not run yet
+        try Data("  02-aaaaaaaaaa.patch SHA-256 abcd\n".utf8).write(to: notice)
+        let notApplied = try await checkout.run("upstream-check.sh", arguments: [])
+        #expect(
+          notApplied.printed.contains("affecting this commit: CVE-2026-1 CVE-2026-12\n"),
+          "it said: \(notApplied.printed)")
+        #expect(
+          notApplied.printed.contains(
+            "which puts it in: CVE-2026-1 (01-aaaaaaaaaa.patch) CVE-2026-12 (01-aaaaaaaaaa.patch)\n"
+          ),
+          "it said: \(notApplied.printed)")
+        #expect(!notApplied.printed.contains("mended by"), "it said: \(notApplied.printed)")
 
         let released = try await checkout.run("upstream-check.sh", arguments: ["3.10.0"])
         #expect(released.status == 1)

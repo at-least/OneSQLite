@@ -4,11 +4,12 @@
 #   scripts/upstream-check.sh [x.y.z]
 # OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
 # commit ranges. Of the release vendored it tells those that a patch of Sources/CSQLite/patches mends, by the lines
-# "CVE: <id>" at the patches' heads, apart from the others. Each line it says begins "SQLite: ". With x.y.z it ends with 2
-# when a source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others said; else 1 when a newer release is out or a vulnerability is
-# known; else 0. With none it ends with 0 whatever it learnt: of the release vendored it is news, which is said and fails
-# no change, as the change brought none of it. Given what is no x.y.z, or none where Pinned.swift names no release, it
-# asks nobody and ends with 2.
+# "CVE: <id>" at the patches' heads, apart from the others: a patch that NOTICE names, as scripts/update-sqlite.sh names
+# there each one that it has put into sqlite3.c. Each line it says begins "SQLite: ". With x.y.z it ends with 2 when a
+# source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others said; else 1 when a newer release
+# is out or a vulnerability is known; else 0. With none it ends with 0 whatever it learnt: of the release vendored it is
+# news, which is said and fails no change, as the change brought none of it. Given what is no x.y.z, or none where
+# Pinned.swift names no release, it asks nobody and ends with 2.
 set -euo pipefail
 folder=$(dirname "$0")
 cd "$folder/.." || exit 2
@@ -52,23 +53,22 @@ print(" ".join(v["id"] for v in answer.get("vulns", [])))') ||
     known="?"
 fi
 
-# the patch carried here that mends the vulnerability $1, or nothing
-patch_mending() {
-  local patch
-  for patch in Sources/CSQLite/patches/*.patch; do
-    if [[ -e $patch ]] && grep -qxF "CVE: $1" "$patch"; then
-      basename "$patch"
-      return
-    fi
-  done
-}
 mended=
 unmended=
+not_applied=
 if [[ $known != "?" ]]; then
   for id in $known; do
+    by=
+    waiting=
     # a release that is asked for by its number is SQLite's own, with no patch
-    patch=$([[ $# -gt 0 ]] || patch_mending "$id")
-    if [[ -n $patch ]]; then mended+=" $id ($patch)"; else unmended+=" $id"; fi
+    if [[ $# -eq 0 ]]; then
+      for patch in Sources/CSQLite/patches/*.patch; do
+        if [[ ! -e $patch ]] || ! grep -qxF "CVE: $id" "$patch"; then continue; fi
+        name=$(basename "$patch")
+        if grep -qF "  $name SHA-256 " NOTICE; then by=$name; else waiting=" $id ($name)"; fi
+      done
+    fi
+    if [[ -n $by ]]; then mended+=" $id ($by)"; else unmended+=" $id" not_applied+=$waiting; fi
   done
 fi
 
@@ -104,6 +104,8 @@ if [[ -n $unmended ]]; then
   echo "SQLite: OSV knows, affecting this commit:$unmended"
   found=1
 fi
+[[ -z $not_applied ]] || echo "SQLite: not mended yet, as NOTICE does not name the patch, so that nothing says it is in" \
+  "sqlite3.c; run scripts/update-sqlite.sh, which puts it in:$not_applied"
 [[ -z $mended ]] || echo "SQLite: OSV knows, affecting this commit and mended by a patch carried here:$mended"
 if [[ $known != "?" ]] && [[ -z $unmended ]]; then
   echo "SQLite: OSV knows none affecting this commit${mended:+ that no patch carried here mends}"
