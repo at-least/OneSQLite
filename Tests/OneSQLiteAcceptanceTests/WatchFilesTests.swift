@@ -73,6 +73,24 @@ import Testing
     }
   }
 
+  private static let notAll =
+    "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+
+  /// As README has the person do it: the program is asked again for as long as its answer has the line that not all readers were
+  /// asked. It has that line too where one of the four reads got no turn within the program's second.
+  private func answerOfAllReaders(
+    of db: SQLiteDatabase, to statement: String, file: String = #fileID, line: Int = #line
+  ) async throws -> Set<String> {
+    var answer: Set<String> = []
+    try await until(
+      { !answer.contains(Self.notAll) },
+      after: { answer = await Program().askEachReader(of: db, statement) },
+      awaiting:
+        "an answer of askEachReader without the line \"\(Self.notAll)\", where no other read is under way",
+      file: file, line: line)
+    return answer
+  }
+
   private enum Fate: String, CaseIterable, CustomTestStringConvertible {
     case fileDeleted = "the file was deleted"
     case allDeleted = "the file, the log and the -shm file were deleted"
@@ -169,13 +187,10 @@ import Testing
       try file.close()
 
       for id in [125, 375, 625, 875] {
-        let given = await Program().askEachReader(
-          of: db, "SELECT \"id\" || ' ' || length(\"note\")\nFROM \"long\" WHERE \"id\" = \(id)")
+        let given = try await answerOfAllReaders(
+          of: db,
+          to: "SELECT \"id\" || ' ' || length(\"note\")\nFROM \"long\" WHERE \"id\" = \(id)")
         #expect(given.contains("\(id) 400"))
-        #expect(
-          !given.contains { $0.hasPrefix("-- not all readers were asked at once") },
-          "the four reads were not under way at once, so one reader can have been asked twice and another not at all"
-        )
         let failed = given.filter { $0 != "\(id) 400" }
         #expect(
           !failed.isEmpty, "the readers without the row read a file that lacks it, and say so")
@@ -192,15 +207,13 @@ import Testing
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       let statement = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
-      let notAll =
-        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
       let latch = Latch()
       let other = Task { try await db.read { _ in try latch.hold() } }
       try await latch.waitEntered()
-      #expect(await Program().askEachReader(of: db, statement) == ["1", notAll])
+      #expect(await Program().askEachReader(of: db, statement) == ["1", Self.notAll])
       latch.release()
       try await other.value
-      #expect(await Program().askEachReader(of: db, statement) == ["1"])
+      #expect(try await answerOfAllReaders(of: db, to: statement) == ["1"])
     }
   }
 
