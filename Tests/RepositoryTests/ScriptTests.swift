@@ -148,6 +148,66 @@ import Testing
       }
     }
 
+    /// Of the five files that it writes the third is cut to no bytes, as on a full disk, or is the last before a signal. A patch
+    /// that was deleted and not committed yet stays deleted by the command.
+    @Test(arguments: [("echo 'No space left on device' >&2; exit 1", 1), ("kill -TERM $PPID", 143)])
+    func updateSQLiteStoppedWhileItWritesSaysTheCommandThatBringsTheFilesBack(
+      fault: String, status: Int32
+    ) async throws {
+      var programs = aRelease(sourceID: "#define SQLITE_SOURCE_ID \"2026-12-20 abcd\"")
+      programs["cp"] = """
+        case "${@: -1}" in
+          *OneSQLite-update*) ;;
+          */shell.c) : >"${@: -1}"; \(fault) ;;
+        esac
+        exec /bin/cp "$@"
+        """
+      let deleted = "01-aaaaaaaaaa.patch"
+      try await withCheckout(programs: programs, patches: [deleted: "a patch\n"]) { checkout in
+        let sources = [
+          "Sources/CSQLite/sqlite3.c", "Sources/CSQLite/include/sqlite3.h",
+          "Sources/sqlite3/shell.c",
+        ]
+        for file in sources {
+          try Data("the last release\n".utf8).write(to: checkout.root.appending(path: file))
+        }
+        for words in [
+          ["init", "-q"], ["add", "-A"],
+          [
+            "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", "commit",
+            "-qm",
+            "t",
+          ],
+        ] {
+          _ = try await answer(
+            ["git"] + words, in: checkout.root, fix: "git's words above say what it lacks")
+        }
+        try FileManager.default.removeItem(at: checkout.patches.appending(path: deleted))
+        let before = try checkout.files()
+
+        // the tests' threads block most signals, and a program starts with what the thread that starts it blocks
+        let withNoneBlocked =
+          "import os, signal, sys; signal.pthread_sigmask(signal.SIG_SETMASK, []); os.execv(sys.argv[1], sys.argv[1:])"
+        let ended = try await runToItsEnd(
+          [
+            "python3", "-I", "-c", withNoneBlocked,
+            checkout.root.appending(path: "scripts/update-sqlite.sh").path,
+          ], in: checkout.root, searching: checkout.programs)
+        #expect(ended.status == status, "update-sqlite.sh said: \(ended.errors)")
+        let inPart = try checkout.files()
+        #expect(inPart["Sources/CSQLite/sqlite3.c"] == Data("a\nb\nc\n".utf8))
+        #expect(inPart["NOTICE"] == before["NOTICE"])
+        #expect(
+          ended.errors.contains("written in part"), "update-sqlite.sh said: \(ended.errors)")
+        let command = try #require(
+          ended.errors.split(separator: "\n").first { $0.hasPrefix("  git ") },
+          "update-sqlite.sh said: \(ended.errors)")
+        _ = try await answer(
+          ["bash", "-c", String(command)], in: checkout.programs, fix: "it is the script's command")
+        #expect(try checkout.files() == before)
+      }
+    }
+
     @Test(arguments: [true, false]) func updateSQLiteTakesNoHeaderWithoutASourceID(hasOne: Bool)
       async throws
     {
@@ -224,9 +284,11 @@ import Testing
         [root.appending(path: "scripts/\(script)").path] + arguments, in: root, searching: programs)
     }
 
-    /// The bytes of each file, by its path from the root.
+    /// The bytes of each file but git's own, by its path from the root.
     func files() throws -> [String: Data] {
-      let paths = try FileManager.default.subpathsOfDirectory(atPath: root.path)
+      let paths = try FileManager.default.subpathsOfDirectory(atPath: root.path).filter {
+        !$0.hasPrefix(".git/")
+      }
       return try Dictionary(
         uniqueKeysWithValues: paths.compactMap { path in
           let url = root.appending(path: path)

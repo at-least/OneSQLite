@@ -3,8 +3,8 @@
 # and Tests/OneSQLiteTests/Pinned.swift, once the zip is the one the page describes. Takes no argument.
 # The sources are written with the patches of Sources/CSQLite/patches in them, applied in the order of their names, each a
 # check-in of SQLite's own that no release had when it was taken. A patch's head has a line for each thing that a program
-# reads there: "Check-in: <URL>", "CVE: <id>" for each that it mends (scripts/upstream-check.sh), and
-# "Test: <path> SHA-256 <hex>" for a test of SQLite's own that is carried with it (Tests/RepositoryTests/VendoredTests.swift).
+# reads there: "Check-in: <URL>", "CVE: <id>" for each that it mends (scripts/upstream-check.sh), and "Test: <path>
+# SHA-256 <hex>" for a test of SQLite's own that is carried with it (Tests/RepositoryTests/VendoredTests.swift).
 # Needs curl, git, unzip and openssl 3.x (for sha3-256).
 set -euo pipefail
 [[ $# -eq 0 ]] || {
@@ -15,7 +15,25 @@ set -euo pipefail
 }
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/OneSQLite-update.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# the files of the checkout that a run writes, by their paths from its root
+written=(Sources/CSQLite/sqlite3.c Sources/CSQLite/include/sqlite3.h Sources/sqlite3/shell.c
+  Tests/OneSQLiteTests/Pinned.swift NOTICE)
+copying= # true from the first of them written to the last
+at_the_end() {
+  local status=$?
+  rm -rf "$work"
+  [[ -z $copying ]] || {
+    echo "scripts/update-sqlite.sh ended with $status while it copied SQLite $version into the checkout, whose files are" \
+      "now written in part, new ones beside old. This brings back each as the last commit has it, and no other file:" >&2
+    printf '  git -C %q checkout HEAD --%s\n' "$root" "$(printf ' %s' "${written[@]}")" >&2
+    echo "what stopped it is said above, or was a signal where it ended with 129, 130 or 143: mend that, and run it again" >&2
+  }
+}
+trap at_the_end EXIT
+# a signal ends the run by the trap above, once the program that runs has ended
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 sha256_of() { openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1; }
 
@@ -108,14 +126,9 @@ done
   exit 1
 }
 
-pinned=$root/Tests/OneSQLiteTests/Pinned.swift
-had=$([[ ! -e $pinned ]] || sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned")
-c=$root/Sources/CSQLite
-cp "$carried/Sources/CSQLite/sqlite3.c" "$c/sqlite3.c"
-cp "$carried/Sources/CSQLite/include/sqlite3.h" "$c/include/sqlite3.h"
-cp "$carried/Sources/sqlite3/shell.c" "$root/Sources/sqlite3/shell.c"
-
-cat >"$pinned" <<EOF
+# the rest of what a run writes, made here too, so that what is left to do in the checkout is to copy
+mkdir -p "$carried/Tests/OneSQLiteTests"
+cat >"$carried/Tests/OneSQLiteTests/Pinned.swift" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
 let pinnedVersion = "$version"
 let pinnedSourceID =
@@ -125,9 +138,9 @@ EOF
 sha256_c_released=$(sha256_of "$from/sqlite3.c")
 sha256_h_released=$(sha256_of "$from/sqlite3.h")
 sha256_shell_released=$(sha256_of "$from/shell.c")
-sha256_c=$(sha256_of "$c/sqlite3.c")
-sha256_h=$(sha256_of "$c/include/sqlite3.h")
-sha256_shell=$(sha256_of "$root/Sources/sqlite3/shell.c")
+sha256_c=$(sha256_of "$carried/Sources/CSQLite/sqlite3.c")
+sha256_h=$(sha256_of "$carried/Sources/CSQLite/include/sqlite3.h")
+sha256_shell=$(sha256_of "$carried/Sources/sqlite3/shell.c")
 today=$(date -u +%Y-%m-%d)
 {
   echo "OneSQLite carries SQLite $version (https://sqlite.org), released $released, source id"
@@ -154,8 +167,13 @@ today=$(date -u +%Y-%m-%d)
   echo "  taken $today by scripts/update-sqlite.sh"
   echo
   sed -n '/^SQLite is in the public domain/,$p' "$notice"
-} >"$work/NOTICE"
-mv "$work/NOTICE" "$notice"
+} >"$carried/NOTICE"
+
+pinned=$root/Tests/OneSQLiteTests/Pinned.swift
+had=$([[ ! -e $pinned ]] || sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned")
+copying=true
+for file in "${written[@]}"; do cp "$carried/$file" "$root/$file"; done
+copying=
 if [[ $had == "$version" ]]; then
   echo "SQLite $version ($released), SHA3-256 $sha3, was vendored already: its files are written again, in ${SECONDS} s:" \
     "run one-gate test where git status shows a change"
