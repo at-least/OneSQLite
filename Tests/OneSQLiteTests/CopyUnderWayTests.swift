@@ -194,6 +194,32 @@ import Testing
     }
   }
 
+  /// Nothing but these words keeps the part from being taken for a copy. The folder is made read-only right before the first
+  /// write, as SQLite's journal is there already: the superuser alone is refused no deletion there, and has nothing left.
+  @Test func aCopyThatFailsWhereItsPartCannotBeDeletedNamesWhatIsLeftAndThatItIsNoDatabaseToUse()
+    async throws
+  {
+    try await withScratch { folder in
+      let (db, _) = try await database(folder)
+      let home = try home(in: folder)
+      let copy = home.appending(path: VFSByFileName.actedOnBeforeItsFirstWrite).path
+      VFSByFileName.once(in: home) {
+        unsafe chmod(home.path, 0o500) == 0 ? SQLITE_FULL : SQLITE_IOERR
+      }
+      // withScratch cannot delete what is in it otherwise
+      defer { #expect(unsafe chmod(home.path, 0o700) == 0) }
+      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      let left = try FileManager.default.contentsOfDirectory(atPath: home.path).sorted()
+      #expect(
+        refused?.description
+          == "no copy of the database was written to `\(copy)` (13): database or disk is full; a part of the copy is left, which cannot be deleted and is no database to use: `\(copy)-journal` (Permission denied), `\(copy)` (Permission denied); free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
+      )
+      let name = VFSByFileName.actedOnBeforeItsFirstWrite
+      #expect(left == [name, name + "-journal"])
+      await db.close()
+    }
+  }
+
   private func home(in folder: URL) throws -> URL {
     let home = folder.appending(path: "home")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
