@@ -11,7 +11,9 @@ import Testing
   private struct Notebook {
     private let db: SQLiteDatabase
 
-    init(path: String) throws { db = try SQLiteDatabase(path: path, file: .mustExist) }
+    init(path: String) throws {
+      db = try SQLiteDatabase(path: path, file: .mustExist, busyTimeout: longerThanPatience)
+    }
 
     func save(_ number: Int) async throws -> Int {
       try await db.write { tx in
@@ -111,7 +113,7 @@ import Testing
 
   @Test func anEmptyingOfTheLogWaitsForAReadOfTheSameDatabase() async throws {
     try await withScratch { folder in
-      let db = try await freshDatabase(folder)
+      let db = try await freshDatabase(folder, busyTimeout: longerThanPatience)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       let latch = Latch()
       let holding = Task { try await db.read { _ in try latch.hold() } }

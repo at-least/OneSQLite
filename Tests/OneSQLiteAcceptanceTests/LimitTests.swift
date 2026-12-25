@@ -156,7 +156,7 @@ import Testing
       let db = try await freshDatabase(folder)
       await db.close()
       await #expect(throws: SQLiteError.closed) {
-        try await db.read(within: .seconds(60)) { _ in }
+        try await db.read(within: longerThanPatience) { _ in }
       }
     }
   }

@@ -66,7 +66,7 @@ func wholeReads(in plan: [String]) -> [String] {
           _ = try tx.row("SELECT 'row'")
           try tx.forEachRow("SELECT 'forEachRow'") { _ in }
         }
-        try await db.read(within: .seconds(60)) { tx in _ = try tx.rows("SELECT 'within'") }
+        try await db.read(within: longerThanPatience) { tx in _ = try tx.rows("SELECT 'within'") }
       }
       #expect(
         texts == [

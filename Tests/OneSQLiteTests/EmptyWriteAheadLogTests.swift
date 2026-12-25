@@ -168,7 +168,7 @@ import Testing
   /// read reads the file alone.
   @Test func aReadThatStartsOnceTheLogIsCopiedIsNotWaitedFor() async throws {
     try await withScratch { folder in
-      let db = try await freshDatabase(folder, readers: 2)
+      let db = try await freshDatabase(folder, readers: 2, busyTimeout: longerThanPatience)
       let reading = Latch()
       let read = Task { try await db.read { _ in try reading.hold() } }
       try await reading.waitEntered()

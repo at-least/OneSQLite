@@ -15,7 +15,19 @@ public func withScratch<T>(_ body: (URL) async throws -> T) async throws -> T {
 }
 
 public func freshDatabase(_ folder: URL) async throws -> SQLiteDatabase {
-  let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .mustBeNew)
+  try await withTableT(
+    SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .mustBeNew))
+}
+
+/// For a database whose call is to wait for a lock until the test ends that wait: give `longerThanPatience`. An open that
+/// names none waits ten seconds, and the call would be refused where one step of the test lasts longer.
+public func freshDatabase(_ folder: URL, busyTimeout: Duration) async throws -> SQLiteDatabase {
+  try await withTableT(
+    SQLiteDatabase(
+      path: folder.appending(path: "test.db").path, file: .mustBeNew, busyTimeout: busyTimeout))
+}
+
+private func withTableT(_ db: SQLiteDatabase) async throws -> SQLiteDatabase {
   try await db.write { tx in
     try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
   }

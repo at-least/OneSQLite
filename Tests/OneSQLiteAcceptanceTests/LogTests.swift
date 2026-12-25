@@ -198,12 +198,11 @@ extension FileTests {
     }
   }
 
-  /// The read has the newest rows, so the log is copied at once and only its cut waits: the new row's text in the file
-  /// says that the call is waiting.
+  /// The read has the newest rows, so the log is copied at once and only its cut waits.
   @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func emptyingTheLogWaitsForAReadUnderWayAndTheNextWriteWaitsForItWhileReadsGoOn() async throws {
     try await withScratch { folder in
-      let db = try await freshDatabase(folder)
+      let db = try await freshDatabase(folder, busyTimeout: longerThanPatience)
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT) STRICT")
         try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
@@ -213,13 +212,11 @@ extension FileTests {
       let read = Task { try await db.read { _ in try reading.hold() } }
       try await reading.waitEntered()
 
-      let emptying = Task { try await db.emptyWriteAheadLog() }
-      try await until(
-        {
-          try filesHolding("copied-by-now", ofDatabaseAt: folder.appending(path: "test.db").path)
-            .contains("test.db")
-        },
-        awaiting: "emptyWriteAheadLog() to copy the log into test.db while a read is under way")
+      let emptying = try await callWaitingForALock { try await db.emptyWriteAheadLog() }
+      #expect(
+        try filesHolding("copied-by-now", ofDatabaseAt: folder.appending(path: "test.db").path)
+          .contains("test.db"),
+        "emptyWriteAheadLog() waits for the read and has not copied the log into test.db before")
       let logPath = folder.appending(path: "test.db-wal")
       let logAtTheWrite = Task {
         try await db.write { tx in
