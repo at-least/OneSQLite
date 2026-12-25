@@ -1,5 +1,6 @@
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -414,6 +415,24 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try Data("a page of text".utf8).write(to: URL(filePath: path))
       let refused = try #require(
         #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path, file: .mustExist) })
+      #expect(try faultsOfTheLinksToSteps(in: refused.description) == [])
+    }
+  }
+
+  @Test
+  func theWordsForAFileThatWasReplacedDuringTheOpenLinkToTheOneHeadingOfREADMEThatHasTheSteps()
+    async throws
+  {
+    try await withScratch { folder in
+      await (try freshDatabase(folder)).close()
+      let path = folder.appending(path: "test.db").path
+      let refused = try #require(
+        await #expect(throws: SQLiteError.self) {
+          try await losing(.log, duringTheOpenOf: path) {
+            _ = try SQLiteDatabase(path: path, file: .mustExist)
+          }
+        })
+      #expect(refused.description.contains("#a-file-that-was-replaced-during-the-open"))
       #expect(try faultsOfTheLinksToSteps(in: refused.description) == [])
     }
   }
