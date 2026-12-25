@@ -52,6 +52,10 @@ Each with what would change it. None is raised again without that.
 
 - To refuse a log with bytes beside the journal of a first start that was cut short. By that journal SQLite cuts the right
   file, put back there, to no bytes. README's steps move the journal away. A user who loses rows by it would change this.
+- To write the bytes of a lost log into a new file beside the database, where the open has found the file damaged or no database
+  by that log and so copies nothing into it (`SQLiteLostLog.Writes.notCopied`). Where the log did belong to the file, its writes
+  are gone with that open. It takes a file damaged by itself and a log deleted within one open, and leaves a file more there that
+  README's steps have to name. A user who loses rows by it would change this.
 - `.mustBeNew` makes its file by a plain open and close, which can cost another connection of the same process its locks in
   the microseconds between the two. By SQLite's own layer it was 100 lines, and lost the system's reason ("No space left on
   device"). A third way is an empty file made and closed under a name of its own in the same folder, and then given the

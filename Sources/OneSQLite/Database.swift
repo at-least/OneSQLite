@@ -113,30 +113,36 @@ public final class SQLiteDatabase: Sendable {
   enum Refused: Error {
     /// Whatever became of the log: a reason that is not in what the file holds, as a connection reads that at its first read alone.
     case by(SQLiteError)
-    /// What a reader said at its first read. It counts only where the writer's log is at its path: a reader without that log
-    /// misses each page that was in it, so what it says of the file, that it is no database or is damaged, may be of the loss
-    /// alone, and the writer has rows which it says nothing of. So it is with the writer's own word that the file is no
-    /// database, is damaged or is empty, which it can have read without the pages of a log that went as it read.
+    /// What a reader said at its first read, or the writer of a file that is empty. It counts only where the writer's log is at
+    /// its path. A reader without that log misses each page that was in it, so its word that the file is no database or is damaged
+    /// may be of the loss alone, and the writer has rows of which it says nothing.
     case byAFirstRead(SQLiteError)
+    /// What the writer's own checks found with its log open: that the file is damaged or no database. The error is told where that
+    /// log is at its path, and SQLite's failure in it, which says so, forbids a copy of a log that is lost.
+    case byTheWritersFirstRead(SQLiteError, SQLiteFailure)
     /// Not all connections have the file at the path, or have it and not all one of what is beside it.
     case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
 
     /// What a connection's own checks found, before any other is asked.
     static func byTheOwnChecks(_ error: SQLiteError) -> Refused {
-      guard case .cannotOpen(_, _, let failure) = error, !failure.isNotADatabase, !failure.isCorrupt
-      else { return .byAFirstRead(error) }
-      return .by(error)
+      guard case .cannotOpen(_, _, let failure) = error else { return .byAFirstRead(error) }
+      return failure.isNotADatabase || failure.isCorrupt
+        ? .byTheWritersFirstRead(error, failure) : .by(error)
     }
   }
 
-  /// Closes all that the open had opened, which is the writer alone where its own checks refuse it. The error that it is refused with, which says what became of the writer's log.
+  /// Closes all that the open had opened, which is the writer alone where its own checks refuse it. Returns the error of the open,
+  /// which says what became of a writer's log that was lost.
   static func refusal(
     _ path: String, for refused: Refused, closing writer: Connection, and readers: [Connection]
   ) -> SQLiteError {
     // the one look by which all that follows goes: by two of them a log that goes in between would be there for the first and
     // lost for the second, and the refusal would tell of both. On every way out: the writer may be the last to have a log that is
     // gone from its path, and its close copies none
-    let log: Connection.LogAtTheEnd = writer.hasLostItsLog ? writer.saveItsLostLog() : .isThere
+    let foundWrong: SQLiteFailure? =
+      if case .byTheWritersFirstRead(_, let failure) = refused { failure } else { nil }
+    let log: Connection.LogAtTheEnd =
+      writer.hasLostItsLog ? writer.saveItsLostLog(unless: foundWrong) : .isThere
     // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
     // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
     // does either
@@ -144,7 +150,7 @@ public final class SQLiteDatabase: Sendable {
     let refusal =
       switch refused {
       case .by(let error): writer.refusal(path, by: error, log: log)
-      case .byAFirstRead(let error):
+      case .byAFirstRead(let error), .byTheWritersFirstRead(let error, _):
         if case .isThere = log {
           error
         } else {

@@ -107,27 +107,78 @@ import Testing
     try file.close()
   }
 
-  /// No program meets the two together, as the documentation of `SQLiteFailure.lostLog` says.
-  @Test func aWriterThatFindsNoDatabaseIsRefusedForThatOrForItsLostLogAndNeverForBoth()
-    async throws
-  {
+  /// What stands at the path as a program is started, beside the log of another file or of this one.
+  enum FoundWrong: String, CaseIterable, CustomTestStringConvertible {
+    /// The log is of a database of fewer pages, whose program was killed, and has not its first page. The backup was put there, and
+    /// the log is deleted next, as by a person who restores it.
+    case longerThanTheLogSays = "a sound backup that has more pages than the log says"
+    case noDatabase = "a file that is no database behind its first bytes"
+    var testDescription: String { rawValue }
+
+    var words: (code: Int32, message: String) {
+      switch self {
+      case .longerThanTheLogSays: (SQLITE_CORRUPT, "database disk image is malformed")
+      case .noDatabase: (SQLITE_NOTADB, "file is not a database")
+      }
+    }
+  }
+
+  private func putThere(_ found: FoundWrong, at path: String, in folder: URL) async throws {
+    switch found {
+    case .noDatabase: try madeNoDatabaseBehindItsFirstBytes(path)
+    case .longerThanTheLogSays:
+      let backup = folder.appending(path: "backup.db").path
+      let db = try SQLiteDatabase(path: backup, file: .mustBeNew)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL, \"data\" BLOB) STRICT")
+        for x in 11...13 {
+          try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), randomblob(9000))")
+        }
+      }
+      await db.close()
+      try #require(unsafe rename(backup, path) == 0)
+    }
+  }
+
+  /// The writer reads the file with that log, and finds that the two are no database: a copy of the log would write over a file
+  /// that may be the only one. Where the log is lost too the refusal is for that, and says what was found by `lostLog`; no
+  /// program meets the two together, as the documentation of `SQLiteFailure.lostLog` says.
+  @Test(arguments: FoundWrong.allCases)
+  func nothingIsWrittenIntoAFileThatTheWriterFindsDamagedOrNoDatabaseByALogThatIsLost(
+    _ found: FoundWrong
+  ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = try await killedDatabase(
         VFSByFileName.actedOnOnceItsLogIsOpen, holding: 1, in: folder)
-      try madeNoDatabaseBehindItsFirstBytes(path)
+      try await putThere(found, at: path, in: folder)
+      let file = try Data(contentsOf: URL(filePath: path))
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
-      let noDatabase = try failure(ofTheOpenOf: path)
-      #expect(noDatabase.isNotADatabase, "the code is \(noDatabase.code)")
-      #expect(noDatabase.lostLog == nil)
-      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log, "the log is as it was")
+      let ofTheFile = try failure(ofTheOpenOf: path)
+      #expect(ofTheFile.code == found.words.code)
+      #expect(ofTheFile.message == found.words.message)
+      #expect(ofTheFile.lostLog == nil)
+      #expect(try Data(contentsOf: URL(filePath: path)) == file)
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
+
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_INTERNAL
       }
-      let itsLogIsLost = try failure(ofTheOpenOf: path)
-      #expect(itsLogIsLost.code == SQLITE_MISUSE)
-      let lostLog = try #require(itsLogIsLost.lostLog)
-      #expect(itsLogIsLost.message == "\(lostLog)")
+      let ofTheLog = try failure(ofTheOpenOf: path)
+      #expect(
+        try Data(contentsOf: URL(filePath: path)) == file, "each byte of the file is as it was")
+      #expect(ofTheLog.code == SQLITE_MISUSE)
+      let lostLog = try lost(
+        path, .notCopied(code: found.words.code, message: found.words.message))
+      #expect(ofTheLog.lostLog == lostLog)
+      #expect(ofTheLog.message == "\(lostLog)")
+      #expect(
+        ofTheLog.message.contains(
+          "and the writes of the log from before were not copied into the file: \(found.words.message) (\(found.words.code)); they are lost where no other program has that log open. "
+        ), "it says: \(ofTheLog.message)")
+      if found == .longerThanTheLogSays {
+        #expect(try await rows(ofDatabaseAt: path) == [11, 12, 13])
+      }
     }
   }
 

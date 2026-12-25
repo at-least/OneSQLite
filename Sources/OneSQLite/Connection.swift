@@ -1019,16 +1019,24 @@ struct ReadLimit: Sendable {
   /// The writer's log at the one look of an open that is refused.
   enum LogAtTheEnd {
     case isThere
-    /// The file was at its path, and SQLite was asked to copy the log into it.
+    /// The file was at its path. What became of the writes is said there.
     case isLost(SQLiteLostLog)
     /// Nothing was copied. The file can be back by the time the words are chosen.
     case isLostAndTheFileWasAway
   }
 
   /// Copies the log that this connection has open, and that is gone from its path, into the file, and says what came of it: this
-  /// connection may be the last to have it, and its writes would go with a close that copies none.
-  func saveItsLostLog() -> LogAtTheEnd {
+  /// connection may be the last to have it, and its writes would go with a close that copies none. But nothing is written into a
+  /// file that this connection has read with that log and `foundWrong`, damaged or no database: the two may not go together, and
+  /// the file may be a sound one, with rows that are in no other.
+  func saveItsLostLog(unless foundWrong: SQLiteFailure?) -> LogAtTheEnd {
     guard itsFile.isStillThere else { return .isLostAndTheFileWasAway }
+    if let foundWrong {
+      return .isLost(
+        SQLiteLostLog(
+          path: FileLayer.text(of: pathOfItsLog),
+          writes: .notCopied(code: foundWrong.extendedCode, message: foundWrong.message)))
+    }
     var (pages, copied) = (Int32(0), Int32(0))
     let code = unsafe sqlite3_wal_checkpoint_v2(
       handle, "main", SQLITE_CHECKPOINT_PASSIVE, &pages, &copied)

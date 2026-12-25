@@ -531,7 +531,7 @@ import Testing
       #expect(acts.now == 2)
       let ofTheLog =
         Self.logIsLost
-        + "and SQLite could not copy the writes of the log from before into the file: \(Self.fileWasAway) (1032); they are lost where no other program has that log open"
+        + "and the writes of the log from before were not copied into the file: \(Self.fileWasAway) (1032); they are lost where no other program has that log open"
       #expect(
         try failure.message
           == words(
@@ -716,7 +716,7 @@ import Testing
         try refused.words
           == words(
             Self.logIsLost
-              + "and SQLite could not copy the writes of the log from before into the file: database or disk is full (13); they are lost where no other program has that log open",
+              + "and the writes of the log from before were not copied into the file: database or disk is full (13); they are lost where no other program has that log open",
             at: path))
     }
   }

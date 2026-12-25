@@ -8,9 +8,15 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     /// A read under way in another connection held the rest back. The programs that have that log open are the only ones to have it
     /// still.
     case copiedInPart(pages: Int, copied: Int)
-    /// SQLite could not copy them, by this code and these words of it, as where this process may read the file and not write it, or, with the code SQLITE_READONLY_DBMOVED (1032) and words of
-    /// the package's, was not asked to: the database's file was away from its path as they were to be copied, and was back as the
-    /// open ended. They are lost where no other program has that log open.
+    /// None is in the database's file, or not all are. They are lost where no other program has that log open. The code and the
+    /// words say why, and are one of these:
+    /// - SQLite's as it could not copy them, as where this process may read the file and not write it;
+    /// - SQLite's of the file, SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), as this open read it with that log: the file is damaged or
+    ///   no database, or the two do not go together, as a sound backup that was put beside the log of another. SQLite was not
+    ///   asked to copy then, and this open has written nothing into the file, which may be the only one. It costs the writes of a
+    ///   log that did belong to a damaged file;
+    /// - SQLITE_READONLY_DBMOVED (1032) and words of the package's: the file was away from its path as they were to be copied, and
+    ///   was back as the open ended. SQLite was not asked to copy.
     case notCopied(code: Int32, message: String)
   }
 
@@ -33,7 +39,7 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
       case .copiedInPart(let pages, let copied):
         "of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
       case .notCopied(let code, let message):
-        "SQLite could not copy the writes of the log from before into the file: \(message) (\(code)); they are lost where no other program has that log open"
+        "the writes of the log from before were not copied into the file: \(message) (\(code)); they are lost where no other program has that log open"
       }
     return "the log beside the file was deleted, or another was put in its place, and \(became)"
   }

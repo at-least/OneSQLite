@@ -62,7 +62,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// A failure with `isNotADatabase` or `isCorrupt` has none, so a program with words of its own for one of these needs none for a
   /// lost log beside it. A reader of the open that reads without the log misses the pages that were in it, so what it says at its
   /// first read says nothing of the file, whatever it is: such an open is refused for the lost log alone, with the code
-  /// SQLITE_MISUSE (21). Where the open is refused for a reason that comes from no such read, as that the system did not open the
+  /// SQLITE_MISUSE (21). Where the open itself had read the file with that log, and found it damaged or no database, the `writes`
+  /// of this say so by `notCopied`. Where the open is refused for a reason that comes from no such read, as that the system did not open the
   /// database's file for a reader or started no thread, the failure has that reason, and this beside it.
   ///
   /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
@@ -360,9 +361,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
   /// a read of another connection held some back, or where nothing was copied, as the file was away for that moment. It does so
-  /// on every way out once the writer is open, also where the words begin with another failure. That is never one with
-  /// `isNotADatabase` or `isCorrupt`, which has no `lostLog`: what a connection reads of a file whose log is lost says nothing of
-  /// the file, and the open is refused for the lost log.
+  /// on every way out once the writer is open, also where the words begin with another failure. But where the open had read the
+  /// file with that log and found it damaged or no database, it writes nothing into it, as a sound backup that was put beside the
+  /// log of another gives that word too: the writes of such a log are gone with the open, also where they did belong to the
+  /// file, unless another program has it open. The failure that the words begin with is never one with
+  /// `isNotADatabase` or `isCorrupt`, which has no `lostLog`: the open is refused for the lost log.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///
