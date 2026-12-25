@@ -1109,9 +1109,9 @@ of the steps here. Otherwise look with `ls -l 'F'` what is there now:
      a journal has cut to no bytes. Any other answer says that the copy is wrong, but for lines that begin with
      `malformed inverted index for FTS5 table` or `fts5: `, which speak of a full-text index alone, and with
      `CHECK constraint failed in` or `NULL value in`, which a right copy gives too for a row that broke the rule before.
-   - *Two are right, each of a database of its own*, as where two programs each had one at this path, and the owner wants
-     the rows of both: take "Join two databases that each have rows" below with the two, each with its own log. The file
-     that it ends with is the right one.
+   - *Two are right, each with rows that the other lacks*, as where two programs each had a database at this path, or a file
+     was put there in place of another, and the owner wants the rows of both: take "Join two databases that each have rows"
+     below with the two, each with its own log. The file that it ends with is the right one.
    - *No copy of the file is right*, with a log or without, as where a page of it is damaged on its disk. A sound backup is
      not the right one then: it lacks what came after it. Where a running program had the file open, it gives its rows
      first, as step 6 says. Otherwise take "Read the rows out of a damaged file" below from its step 2, with the file and its
