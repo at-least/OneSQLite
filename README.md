@@ -1216,9 +1216,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      below, and let the program run on by `sudo kill -CONT <pid>`, before the next point.
    - With every other one take "Have a running program give its rows" below, which also ends it. Its file counts as one that
      was renamed, as it is whole on its own disk. It counts as one that was emptied where its reads fail with a disk I/O
-     error, as the disk was pulled out, and where nobody can say that nothing else wrote to the file or its log since, here
-     or on another machine. A copy that it is asked for there goes to a new folder as that of step 2, on another
-     disk.
+     error, as the disk was pulled out, or where nobody can say that nothing else wrote to the file or its log since, here or
+     on another machine. A copy that it is asked for there goes to a new folder as that of step 2, on another disk.
    - Go on only when each is ended, and `sudo lsof -p <pid>` shows nothing of the database for it any more. `sudo lsof 'F'`
      does not name it, whether it runs or not.
 4. **Have who runs the machine put the right disk there**, by their own way. Where it is in the table of Linux that is
