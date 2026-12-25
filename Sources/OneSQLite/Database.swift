@@ -115,20 +115,28 @@ public final class SQLiteDatabase: Sendable {
     case by(SQLiteError)
     /// What a reader said at its first read. It counts only where the writer's log is at its path: a reader without that log
     /// misses each page that was in it, so what it says of the file, that it is no database or is damaged, may be of the loss
-    /// alone, and the writer has rows which it says nothing of.
+    /// alone, and the writer has rows which it says nothing of. So it is with the writer's own word that the file is no
+    /// database, is damaged or is empty, which it can have read without the pages of a log that went as it read.
     case byAFirstRead(SQLiteError)
     /// Not all connections have the file at the path, or have it and not all one of what is beside it.
     case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
+
+    /// What a connection's own checks found, before any other is asked.
+    static func byTheOwnChecks(_ error: SQLiteError) -> Refused {
+      guard case .cannotOpen(_, _, let failure) = error, !failure.isNotADatabase, !failure.isCorrupt
+      else { return .byAFirstRead(error) }
+      return .by(error)
+    }
   }
 
-  /// Closes all that the open had opened. The error that it is refused with, which says what became of the writer's log.
+  /// Closes all that the open had opened, which is the writer alone where its own checks refuse it. The error that it is refused with, which says what became of the writer's log.
   static func refusal(
     _ path: String, for refused: Refused, closing writer: Connection, and readers: [Connection]
   ) -> SQLiteError {
     // the one look by which all that follows goes: by two of them a log that goes in between would be there for the first and
     // lost for the second, and the refusal would tell of both. On every way out: the writer may be the last to have a log that is
     // gone from its path, and its close copies none
-    let log: Connection.LogAtTheEnd = writer.itsLogIsStillThere ? .isThere : writer.saveItsLostLog()
+    let log: Connection.LogAtTheEnd = writer.hasLostItsLog ? writer.saveItsLostLog() : .isThere
     // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
     // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
     // does either

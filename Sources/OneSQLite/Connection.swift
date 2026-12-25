@@ -879,7 +879,7 @@ struct ReadLimit: Sendable {
   /// files were lost would open another log then, or none, and could give no row. So the open has each connection read once.
   func openLog() throws(SQLiteError) {
     _ = try pragma("PRAGMA schema_version", during: .open)
-    itsLog = FileIdentity(at: pathOfItsLog)
+    noteItsLog()
     itsSharedMemory = FileIdentity(at: pathOfItsSharedMemory)
   }
 
@@ -892,11 +892,36 @@ struct ReadLimit: Sendable {
   /// The `-shm` file, by which the programs that have the database open share what is in the log.
   private var pathOfItsSharedMemory: [CChar] { FileLayer.path("-shm", beside: pathOfItsFile) }
 
-  /// The log at its path right after this connection opened it: SQLite does not tell which file it has open as its log. Nil
-  /// where none was there any more. Another put there between the two is taken for its own.
+  /// The log at its path right after the statement by which this connection opened it: SQLite does not tell which file it has
+  /// open as its log. Nil where none was there any more, and before. Another put there between the two is taken for its own.
   private(set) var itsLog: FileIdentity?
+  private var hasNotedItsLog = false
 
-  var itsLogIsStillThere: Bool { itsLog != nil && itsLog == FileIdentity(at: pathOfItsLog) }
+  /// Once, and not again where nothing was there: what is at the path later is not the file that this connection has.
+  private func noteItsLog() {
+    guard !hasNotedItsLog, unsafe logThatIsOpen != nil else { return }
+    hasNotedItsLog = true
+    itsLog = FileIdentity(at: pathOfItsLog)
+  }
+
+  /// Where this connection has a log open that is gone from its path, or another is there. One that has none open lost none, as
+  /// before its first read of a database, or of a file that is not in WAL.
+  var hasLostItsLog: Bool {
+    unsafe logThatIsOpen != nil && (itsLog == nil || itsLog != FileIdentity(at: pathOfItsLog))
+  }
+
+  /// SQLite's file of the log. In a journal mode that keeps no log it answers with the journal's, which is open in a
+  /// transaction alone.
+  private var logThatIsOpen: UnsafeMutablePointer<sqlite3_file>? {
+    var log: UnsafeMutablePointer<sqlite3_file>?
+    let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_JOURNAL_POINTER, &log)
+    guard code == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite did not say which log it has open (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_JOURNAL_POINTER"
+      )
+    }
+    return unsafe log?.pointee.pMethods == nil ? nil : log
+  }
 
   /// As `itsLog`. SQLite deletes the file as the last connection of all closes, and so none that this one has open.
   private(set) var itsSharedMemory: FileIdentity?
@@ -1136,7 +1161,10 @@ struct ReadLimit: Sendable {
       guard isADatabase || mayBeAFirstStart else { throw notADatabase }
     }
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
-    if try pragma("PRAGMA page_count", during: .open) == "0", file == .mustExist {
+    let pages = try pragma("PRAGMA page_count", during: .open)
+    // SQLite has the log open from this statement on, where the file is in WAL
+    noteItsLog()
+    if pages == "0", file == .mustExist {
       throw .emptyFile(path: path, log: ownLog)
     }
   }
@@ -1270,9 +1298,11 @@ struct ReadLimit: Sendable {
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
-      let refusal = refusalToOpen(path, for: error)
-      close()
-      throw refusal
+      // of a statement that failed once SQLite had opened the log by it
+      noteItsLog()
+      // a reader has read nothing yet, and so has no log that it could have lost
+      throw SQLiteDatabase.refusal(
+        path, for: .byTheOwnChecks(refusalToOpen(path, for: error)), closing: self, and: [])
     }
     setCopiesLogOnClose(true)
   }
@@ -1756,13 +1786,10 @@ struct ReadLimit: Sendable {
 
   /// SQLite leaves the cut of the log to the sync of a later write: a power cut before that would bring the old log back.
   private func syncLog() -> Int32 {
-    var log: UnsafeMutablePointer<sqlite3_file>?
-    let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_JOURNAL_POINTER, &log)
-    guard code == SQLITE_OK, let log = unsafe log,
-      let sync = unsafe log.pointee.pMethods?.pointee.xSync
+    guard let log = unsafe logThatIsOpen, let sync = unsafe log.pointee.pMethods.pointee.xSync
     else {
       fatalError(
-        "a fault of OneSQLite: db.emptyWriteAheadLog() cut the write-ahead log, and SQLite then gave no open file of it to sync (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_JOURNAL_POINTER"
+        "a fault of OneSQLite: db.emptyWriteAheadLog() cut the write-ahead log, and SQLite then gave no open file of it to sync; look at what the SQLite carried answers to SQLITE_FCNTL_JOURNAL_POINTER"
       )
     }
     // the kind of sync a commit has

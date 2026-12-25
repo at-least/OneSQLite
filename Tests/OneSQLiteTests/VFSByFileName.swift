@@ -116,6 +116,17 @@ enum VFSByFileName {
     return code
   }
 
+  /// On a file opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right after SQLite has
+  /// opened the log beside it for the first time, which is in the first statement that reads the database.
+  static let actedOnOnceItsLogIsOpen = "acted-on-once-its-log-is-open.db"
+  /// The same, but run before each PRAGMA that SQLite runs on the file, for as long as the test lasts. The writer of an open
+  /// has the log open at the second. A code other than SQLITE_OK is what that PRAGMA then fails with.
+  static let actedOnAtEachPragma = "acted-on-at-each-pragma.db"
+
+  fileprivate static func actAtAPragma(_ path: String) -> Int32 {
+    acts.withLock { $0[folderName(path)] }?() ?? SQLITE_OK
+  }
+
   private static let foldersOpenedOnce = Mutex<Set<String>>([])
 
   private static func isSecondOpen(of path: String) -> Bool {
@@ -230,6 +241,12 @@ enum VFSByFileName {
         let answer = act()
         guard answer == SQLITE_OK else { return answer }
       }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItsLogIsOpen + "-wal"),
+        let act = VFSByFileName.takeAct(for: path)
+      {
+        let answer = act()
+        guard answer == SQLITE_OK else { return answer }
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.onFAT), let file = unsafe file,
         let methods = unsafe file.pointee.pMethods
       {
@@ -286,6 +303,14 @@ enum VFSByFileName {
           $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
         }
         unsafe file.pointee.pMethods = unsafe methodsActingOnceItIsInWAL(as: methods)
+      }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnAtEachPragma),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingAtEachPragma(as: methods)
       }
       let isActedOnAtAWrite = path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstWrite)
       if code == SQLITE_OK,
@@ -398,6 +423,23 @@ private func methodsActingAroundTheQuestionsWhetherItMoved(
     return VFSByFileName.aroundAQuestionWhetherItMoved(watched.path) {
       unsafe watched.methods.pointee.xFileControl(file, question, answer)
     }
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the word of a PRAGMA, before which an act of `VFSByFileName.once(in:_:)` is run.
+private func methodsActingAtEachPragma(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xFileControl = { file, question, answer in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    if question == SQLITE_FCNTL_PRAGMA {
+      let acted = VFSByFileName.actAtAPragma(watched.path)
+      guard acted == SQLITE_OK else { return acted }
+    }
+    return unsafe watched.methods.pointee.xFileControl(file, question, answer)
   }
   return unsafe UnsafePointer(acting)
 }

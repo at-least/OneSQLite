@@ -19,24 +19,7 @@ import Testing
     return path
   }
 
-  /// A database of one row, `x`, as a program that was killed leaves it: the row is in its log alone.
-  private func killed(_ name: String, holding x: Int, in folder: URL) async throws -> String {
-    let (open, path) = (
-      folder.appending(path: name + ".open").path, folder.appending(path: name).path
-    )
-    let db = try SQLiteDatabase(path: open, file: .mustBeNew)
-    try await db.write { tx in try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
-    }
-    try await db.emptyWriteAheadLog()
-    try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
-    for end in ["", "-wal"] {
-      try FileManager.default.copyItem(atPath: open + end, toPath: path + end)
-    }
-    await db.close()
-    return path
-  }
-
-  /// As `killed(_:holding:in:)`, with the rows of `more` committed after that one, and the file's first page in the log with
+  /// As `killedDatabase(_:holding:in:)`, with the rows of `more` committed after that one, and the file's first page in the log with
   /// them, as where the program had made the file longer or changed its schema or its `user_version`.
   private func killedWithItsFirstPageInTheLog(
     _ name: String, holding x: Int, andThen more: [Int], in folder: URL
@@ -135,7 +118,7 @@ import Testing
     try await withScratch { folder in
       try requireVFSByFileName()
       let new = try await made("new.db", holding: 2, in: folder)
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       VFSByFileName.once(in: folder) { unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
       #expect(refusal(of: path) == words(Self.another))
@@ -150,8 +133,8 @@ import Testing
   @Test func theNewFileHasItsRowsWithTheLogThatWasPutThereWithIt() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let new = try await killed("new.db", holding: 2, in: folder)
-      let path = try await killed(
+      let new = try await killedDatabase("new.db", holding: 2, in: folder)
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       VFSByFileName.once(in: folder) {
         let areMoved = unsafe rename(new + "-wal", path + "-wal") == 0 && rename(new, path) == 0
@@ -168,8 +151,8 @@ import Testing
   /// A program that has the old file open can end by itself while the new one is at the path already.
   @Test func theEndOfAProgramWithTheOldFileOpenChangesNeitherTheNewFileNorItsLog() async throws {
     try await withScratch { folder in
-      let new = try await killed("new.db", holding: 2, in: folder)
-      let path = try await killed("app.db", holding: 1, in: folder)
+      let new = try await killedDatabase("new.db", holding: 2, in: folder)
+      let path = try await killedDatabase("app.db", holding: 1, in: folder)
       let old = try SQLiteDatabase(path: path, file: .mustExist)
       try await old.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
       let bytes = { (end: String) in try Data(contentsOf: URL(filePath: path + end)) }
@@ -186,7 +169,7 @@ import Testing
   @Test func anOpenWhoseFileIsMovedAwayIsRefusedAndTheNextNamesTheLogThatIsLeft() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnAroundItsSecondOpen, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       let acts = Counter()
@@ -212,7 +195,7 @@ import Testing
   {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let file = try Data(contentsOf: URL(filePath: path))
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
@@ -232,7 +215,7 @@ import Testing
     try await withScratch { folder in
       try requireVFSByFileName()
       let other = try await made("other.db", holding: 2, in: folder)
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnAroundItsSecondOpen, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       let acts = Counter()
@@ -255,7 +238,7 @@ import Testing
   @Test func aFileThatIsBackBeforeTheRefusalIsNotCalledAnotherAndKeepsItsLog() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
@@ -279,8 +262,8 @@ import Testing
   @Test func theOtherFilesLogIsAtThePathStillWhenTheRefusedOpenHasClosed() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let other = try await killed("other.db", holding: 2, in: folder)
-      let path = try await killed(
+      let other = try await killedDatabase("other.db", holding: 2, in: folder)
+      let path = try await killedDatabase(
         VFSByFileName.actedOnAroundTheQuestionsWhetherItMoved, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       let log = try Data(contentsOf: URL(filePath: other + "-wal"))
@@ -307,8 +290,8 @@ import Testing
   func anOpenWhoseLogIsLostBeforeItsReadersOpenItIsRefused(_ isReplaced: Bool) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let other = try await killed("other.db", holding: 2, in: folder)
-      let path = try await killed(
+      let other = try await killedDatabase("other.db", holding: 2, in: folder)
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let log = try Data(contentsOf: URL(filePath: other + "-wal"))
       VFSByFileName.once(in: folder) {
@@ -338,7 +321,7 @@ import Testing
   ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let other = try await killed("other.db", holding: 2, in: folder)
+      let other = try await killedDatabase("other.db", holding: 2, in: folder)
       let path = try await killedWithItsFirstPageInTheLog(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, andThen: [100, 101, 102], in: folder)
       VFSByFileName.once(in: folder) {
@@ -372,7 +355,7 @@ import Testing
   {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       VFSByFileName.once(in: folder) {
         guard Self.isWrittenOver(path) else { return SQLITE_IOERR }
@@ -399,7 +382,7 @@ import Testing
     _ isTheFileGoneToo: Bool
   ) async throws {
     try await withScratch { folder in
-      let path = try await killed("app.db", holding: 1, in: folder)
+      let path = try await killedDatabase("app.db", holding: 1, in: folder)
       let wait = SQLiteDatabase.busyTimeoutLeftOut
       let writer = try Connection(writing: path, file: .mustExist, busyTimeout: wait)
       let reader = try Connection(reading: path, busyTimeout: wait)
@@ -410,7 +393,7 @@ import Testing
         Issue.record("the reader's first read threw \(refusal), want one with isNotADatabase")
         return
       }
-      try #require(writer.itsLogIsStillThere)
+      try #require(!writer.hasLostItsLog)
       for end in isTheFileGoneToo ? ["-wal", ""] : ["-wal"] {
         try #require(unsafe unlink(path + end) == 0)
       }
@@ -478,7 +461,7 @@ import Testing
   @Test(arguments: Met.allCases)
   func theOneFromBeforeIsSaidToBeThereWhereItsLogIsAtItsPath(_ met: Met) async throws {
     try await withScratch { folder in
-      let path = try await killed("app.db", holding: 1, in: folder)
+      let path = try await killedDatabase("app.db", holding: 1, in: folder)
       let failure = try refusal(ofTheOpenOf: path, for: met.refused) {}
       #expect(failure.message == words(try #require(met.words(whereTheLogIsLost: false))))
       #expect(failure.lostLog == nil)
@@ -491,7 +474,7 @@ import Testing
   func aLogThatIsLostWhileTheFileIsAwayForAMomentIsSaidToBeCopiedNowhere(_ met: Met) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnAroundTheFirstQuestionWhetherItMoved, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       let acts = Counter()
@@ -584,7 +567,7 @@ import Testing
   @Test func anOpenRefusedForAnotherReasonDoesNotSayThatItsFileWasMoved() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       VFSByFileName.once(in: folder) {
@@ -607,7 +590,7 @@ import Testing
   {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       VFSByFileName.once(in: folder) {
@@ -632,7 +615,7 @@ import Testing
   @Test func anOpenWhoseLogWasDeletedSaysThatAReadElsewhereHeldItsLastWritesBack() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let first = try await killed("first.db", holding: 1, in: folder)
+      let first = try await killedDatabase("first.db", holding: 1, in: folder)
       let db = try SQLiteDatabase(
         path: first, file: .mustExist, readers: 1, busyTimeout: .seconds(5))
       let latch = Latch()
@@ -678,7 +661,7 @@ import Testing
   {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpenAndRefusesTheCopyOfItsLog, holding: 1, in: folder)
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
@@ -700,7 +683,7 @@ import Testing
   @Test func anOpenThatIsRefusedForAReaderLeavesTheLogAsItWas() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let path = try await killed(
+      let path = try await killedDatabase(
         VFSByFileName.refusedFromItsFourthOpen, holding: 1, in: folder)
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       #expect(refusal(of: path) == "unable to open database file")
@@ -719,7 +702,7 @@ import Testing
         let home = folder.appending(path: which)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
         try FileManager.default.moveItem(
-          atPath: try await killed("\(which).db", holding: x, in: folder),
+          atPath: try await killedDatabase("\(which).db", holding: x, in: folder),
           toPath: home.appending(path: name).path)
         try FileManager.default.moveItem(
           atPath: folder.appending(path: "\(which).db-wal").path,
