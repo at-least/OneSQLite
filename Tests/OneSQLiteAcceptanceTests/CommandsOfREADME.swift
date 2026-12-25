@@ -18,3 +18,17 @@ func shell(_ command: String, in folder: URL) async throws -> String {
     try child.toItsEnd(within: patience, awaiting: "the end of \(command)")
   }.printed
 }
+
+/// The lines of a function of Swift in README or in a test's own file, from its first line of documentation to its end, without
+/// the margin that it has there: so a test holds that README has the very function that it runs.
+func function(in text: String, beginningWith firstWords: String) throws -> [String] {
+  let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+  let start = try #require(
+    lines.firstIndex { $0.drop { $0 == " " }.hasPrefix(firstWords) },
+    "no line begins with \"\(firstWords)\"")
+  let margin = lines[start].prefix { $0 == " " }
+  let end = try #require(
+    lines[start...].firstIndex { $0 == margin + "}" },
+    "no line ends the function whose documentation begins with \"\(firstWords)\"")
+  return lines[start...end].map { String($0.dropFirst(margin.count)) }
+}

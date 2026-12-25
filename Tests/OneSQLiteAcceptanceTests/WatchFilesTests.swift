@@ -206,22 +206,15 @@ import Testing
 
   @Test(arguments: ["/// Called until it returns true", "/// What the readers of `db` give"])
   func theProgramOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
-    func program(in text: String) throws -> [String] {
-      let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-      let start = try #require(
-        lines.firstIndex { $0.drop { $0 == " " }.hasPrefix(firstWords) })
-      let margin = lines[start].prefix { $0 == " " }
-      let end = try #require(lines[start...].firstIndex { $0 == margin + "}" })
-      return lines[start...end].map { String($0.dropFirst(margin.count)) }
-    }
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    let tested = try program(in: String(contentsOfFile: #filePath, encoding: .utf8))
+    let tested = try function(
+      in: String(contentsOfFile: #filePath, encoding: .utf8), beginningWith: firstWords)
     #expect(
       readme.contains("\n## Watch the files of an open database\n"),
       "the words of a copy that failed link to a heading of README that is gone: change adviceOnCopying in SQLiteError.swift with it"
     )
     #expect(
-      try program(in: readme) == tested,
+      try function(in: readme, beginningWith: firstWords) == tested,
       "README's program under \"Watch the files of an open database\" is not the one of this file: write there what stands here"
     )
   }

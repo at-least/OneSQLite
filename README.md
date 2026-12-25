@@ -1854,22 +1854,31 @@ beside a file nobody has open it leaves a `-shm` and an empty `-wal`, which the 
 
 A test holds the plan of one statement through `rows`, by `EXPLAIN QUERY PLAN \(sql: statement)`. Of a list of statements so
 held, a new one is missing until somebody adds it. OneSQLiteTesting's `statementsWithPlans(runOn:_:)` gives each statement that
-ran on a database while its closure did, with the lines of its plan, so a test refuses each `SCAN` that it does not excuse, in
-a statement that nobody told it of too:
+ran on a database while its closure did, with the lines of its plan, so a test refuses each line of a table read whole that it
+does not excuse, in a statement that nobody told it of too:
 
 ```swift
 import OneSQLite
 import OneSQLiteTesting
 import Testing
 
-/// Lines of plans: a table that stays small, and the list of an `IN (\(ids))`.
-let mayScan: Set = ["SCAN settings", "SCAN json_each VIRTUAL TABLE INDEX 1:"]
+/// The lines of a plan that can be of a table read whole. Excused are a table that stays small, and a list of the call's own.
+func wholeReads(in plan: [String]) -> [String] {
+  let excused: Set = [
+    "SCAN settings", "SCAN json_each VIRTUAL TABLE INDEX 1:",
+    "SEARCH json_each VIRTUAL TABLE INDEX 1:",
+  ]
+  return plan.filter { line in
+    let isMinOrMax = line.hasPrefix("SEARCH ") && !line.contains(" USING ")
+    return (line.hasPrefix("SCAN ") || line.contains(" AUTOMATIC ") || isMinOrMax)
+      && !excused.contains(line)
+  }
+}
+
 let statements = try await statementsWithPlans(runOn: db) { try await deleteOldNotes(in: db) }
 for statement in statements {
-  let scans = try statement.plan.filter {
-    ($0.hasPrefix("SCAN ") || $0.contains(" AUTOMATIC ")) && !mayScan.contains($0)
-  }
-  #expect(scans.isEmpty, "`\(statement.sql)` reads all of a table: give it an index, or excuse it in mayScan")
+  let found = wholeReads(in: try statement.plan)
+  #expect(found.isEmpty, "`\(statement.sql)` can read all of a table: give it an index, or excuse the line")
 }
 ```
 
@@ -1878,10 +1887,27 @@ for statement in statements {
   and `SCAN 2-ROW VALUES CLAUSE` read no table; a CTE or a subquery that is scanned has its own name in the line. But
   `SCAN notes USING INDEX …` reads all of the index. A table that the statement gives an alias has that in its line, and not
   its name.
-- A table can be read whole with no such line. `SEARCH … USING AUTOMATIC …`, which the sample refuses too, makes an index of
-  the whole table for the one statement. `SEARCH notes` with nothing after it is a `min()` or a `max()`, which reads all rows where
-  no index has them in order. A DELETE of all rows and an `INSERT INTO … SELECT *` between two tables of the same columns have no
-  line at all, and the statements of a trigger have none in the plan of the one that fires it.
+- A table can be read whole with no such line, and the sample refuses two that tell of it. `SEARCH … USING AUTOMATIC …` makes
+  an index of the whole table for the one statement. `SEARCH notes` with nothing after it is a `min()` or a `max()`, which reads
+  all rows where no index has them in order. The `max()` of an `INTEGER PRIMARY KEY` has that line too and reads one row: excuse
+  it, and know that the line then passes for every other `min()` and `max()` of that table. `SEARCH json_each VIRTUAL TABLE …` is
+  one over a list.
+- A table can be read whole with no line at all, which no test of the lines tells. A DELETE of all rows has none where its
+  table has no trigger and no foreign key, neither one of its own nor one that refers to it, and there an `INSERT INTO …
+  SELECT *` from a table of the same columns can have none too. The statements of a trigger have none in the plan of the one
+  that fires it.
+- A foreign key has a line of its own in a statement that can leave a row without the one it refers to: the look for such rows,
+  `SCAN children` where that table has no index for the key, and `SEARCH children USING …` where it has one. So the sample
+  refuses a foreign key without an index in each of these that ran in the closure, and it needs no test of its own there:
+  - a DELETE from the table referred to, and a REPLACE into it, which has the line also where it replaces nothing;
+  - an UPDATE of it that sets a column referred to, and an upsert whose DO UPDATE does. One that sets other columns has no such
+    line;
+  - an INSERT of several rows into it, and one of a single row where the key is `DEFERRABLE INITIALLY DEFERRED`.
+
+  An INSERT into the table that refers has none, as it finds the row referred to by that one's own key. Of `ON DELETE CASCADE`,
+  `SET NULL` and each other action the plan shows the same look and no more: the statement by which SQLite then deletes or
+  changes the rows found has no line, and neither has the look for rows that refer to those. So a key without an index that is
+  met only through another key's action is refused once a statement on the table that it refers to itself runs in the closure.
 - SQLite chooses a plan by the schema and the statistics (`ANALYZE`) of that very database: where the program's own has other
   statistics than the test's, or an older schema, it may choose another there. A second `ANALYZE` reaches the connections of an
   open database only once it is opened again.

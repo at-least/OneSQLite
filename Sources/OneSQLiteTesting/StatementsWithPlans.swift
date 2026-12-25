@@ -8,8 +8,14 @@ public struct StatementWithPlan: Sendable {
   private let answer: Result<[String], SQLiteError>
 
   /// The lines that `EXPLAIN QUERY PLAN` gives for it, as `SCAN notes` or `SEARCH notes USING INTEGER PRIMARY KEY (rowid=?)`.
-  /// None does not say that no table is read: an INSERT of one row and most PRAGMAs have none, and so have a DELETE of all rows,
-  /// `INSERT INTO … SELECT *` between two tables of the same columns, `ANALYZE` and each change of the schema.
+  /// None does not say that no table is read: most INSERTs of one row and most PRAGMAs have none, and so have `ANALYZE` and
+  /// most changes of the schema. A DELETE of all rows has none where its table has no trigger and no foreign key, neither one
+  /// of its own nor one that refers to it, and there an `INSERT INTO … SELECT *` from a table of the same columns can have none
+  /// too.
+  ///
+  /// A foreign key has lines of its own in the statements on the table that it refers to, by which a key without an index is
+  /// found. README says in which, under "Ask a statement's plan". They are there also for a statement that
+  /// `writeWithoutForeignKeys` ran, which looked for no such row: the plan is made with the keys enforced.
   ///
   /// Throws what SQLite says where it takes the statement no more by the schema after the body, as a CREATE TABLE of a table that
   /// is there by then, and each statement on a table that is gone, by a DROP or as the write that made it rolled back. So it is
@@ -38,9 +44,9 @@ public struct StatementWithPlan: Sendable {
 /// - an `EXPLAIN` of the program's own, which runs nothing;
 /// - what the package runs by itself: the begin and the end of a transaction, its looks at the schema, and all of `vacuum()`,
 ///   `writeCopy(to:)` and `emptyWriteAheadLog()`;
-/// - what SQLite runs inside a statement: the plan of one that fires a trigger has no line for the trigger's statements, and a
-///   full-text index's work on its own tables is one line, `SCAN … VIRTUAL TABLE …`, where it is read, and none where it is
-///   written;
+/// - what SQLite runs inside a statement: the plan of one that fires a trigger has no line for the trigger's statements, that of
+///   one by which a foreign key acts (`ON DELETE CASCADE`) none for what the action deletes or changes, and a full-text index's
+///   work on its own tables is one line, `SCAN … VIRTUAL TABLE …`, where it is read, and none where it is written;
 /// - what runs on another `SQLiteDatabase`, one at the same path too.
 ///
 /// The plans are made after the body, by the schema that `db` has then, each on the connection that ran the statement first. SQLite

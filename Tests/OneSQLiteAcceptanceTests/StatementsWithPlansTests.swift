@@ -4,6 +4,19 @@ import OneSQLiteTesting
 import TestSupport
 import Testing
 
+/// The lines of a plan that can be of a table read whole. Excused are a table that stays small, and a list of the call's own.
+func wholeReads(in plan: [String]) -> [String] {
+  let excused: Set = [
+    "SCAN settings", "SCAN json_each VIRTUAL TABLE INDEX 1:",
+    "SEARCH json_each VIRTUAL TABLE INDEX 1:",
+  ]
+  return plan.filter { line in
+    let isMinOrMax = line.hasPrefix("SEARCH ") && !line.contains(" USING ")
+    return (line.hasPrefix("SCAN ") || line.contains(" AUTOMATIC ") || isMinOrMax)
+      && !excused.contains(line)
+  }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct StatementsWithPlansTests {
   private func texts(
     ofWhatRunsOn db: SQLiteDatabase, _ body: () async throws -> Void
@@ -251,6 +264,177 @@ import Testing
       }
       #expect(statements.map(\.sql) == ["SELECT \"x\" FROM \"t\""])
       #expect(throws: SQLiteError.self) { try statements[0].plan }
+      await db.close()
+    }
+  }
+
+  @Test func theFunctionOfREADMEIsTheOneTestedHere() throws {
+    let firstWords = "/// The lines of a plan that can be of a table read whole"
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    #expect(
+      try function(in: readme, beginningWith: firstWords)
+        == function(
+          in: String(contentsOfFile: #filePath, encoding: .utf8), beginningWith: firstWords),
+      "README's wholeReads(in:) under \"Ask a statement's plan\" is not the one of this file: write there what stands here"
+    )
+  }
+
+  /// What the sample of README finds in the plan of each statement, by the text of the statement.
+  private func wholeReads(
+    ofWhatRunsOn db: SQLiteDatabase, _ body: @escaping @Sendable (SQLiteWriteTx) throws -> Void
+  ) async throws -> [String: [String]] {
+    let statements = try await statementsWithPlans(runOn: db) { try await db.write(body) }
+    return try Dictionary(
+      uniqueKeysWithValues: statements.map {
+        ($0.sql, OneSQLiteAcceptanceTests.wholeReads(in: try $0.plan))
+      })
+  }
+
+  @Test func theSampleOfREADMERefusesAMinOfAColumnWithoutAnIndexAndNoneOfAList() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"settings\" (\"n\" INTEGER) STRICT")
+        try tx.execute(
+          "CREATE TABLE \"n\" (\"id\" INTEGER PRIMARY KEY, \"a\" INTEGER, \"b\" INTEGER) STRICT")
+        try tx.execute("CREATE INDEX \"byA\" ON \"n\" (\"a\")")
+      }
+      let found = try await wholeReads(ofWhatRunsOn: db) { tx in
+        _ = try tx.rows("SELECT min(\"b\") FROM \"n\"")
+        _ = try tx.rows("SELECT max(\"a\") FROM \"n\"")
+        _ = try tx.rows("SELECT max(\"id\") FROM \"n\"")
+        _ = try tx.rows("SELECT \"b\" FROM \"n\"")
+        _ = try tx.rows("SELECT \"b\" FROM \"n\" WHERE \"id\" IN (\([1, 2]))")
+        _ = try tx.rows("SELECT min(\"value\") FROM json_each(\("[1, 2]"))")
+        _ = try tx.rows("SELECT 1 FROM \"t\" JOIN \"n\" ON \"t\".\"x\" = \"n\".\"b\"")
+        _ = try tx.rows("SELECT \"n\" FROM \"settings\"")
+      }
+      #expect(
+        found == [
+          "SELECT min(\"b\") FROM \"n\"": ["SEARCH n"],
+          "SELECT max(\"a\") FROM \"n\"": [],
+          // it reads one row, and its line does not tell
+          "SELECT max(\"id\") FROM \"n\"": ["SEARCH n"],
+          "SELECT \"b\" FROM \"n\"": ["SCAN n"],
+          "SELECT \"b\" FROM \"n\" WHERE \"id\" IN (SELECT \"value\" FROM json_each(:value1))": [],
+          "SELECT min(\"value\") FROM json_each(:value1)": [],
+          "SELECT 1 FROM \"t\" JOIN \"n\" ON \"t\".\"x\" = \"n\".\"b\"": [
+            "SCAN t", "SEARCH n USING AUTOMATIC COVERING INDEX (b=?)",
+          ],
+          "SELECT \"n\" FROM \"settings\"": [],
+        ])
+      await db.close()
+    }
+  }
+
+  /// A parent `p`, a child with an index for its key and one without, one whose key is deferred, and one that goes with its
+  /// parent and is a parent itself.
+  private func databaseWithKeys(_ folder: URL) async throws -> SQLiteDatabase {
+    let db = try await freshDatabase(folder)
+    try await db.writeWithoutForeignKeys { tx in
+      try tx.execute(
+        "CREATE TABLE \"p\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL) STRICT")
+      try tx.execute(
+        "CREATE TABLE \"with\" (\"id\" INTEGER PRIMARY KEY, \"p\" INTEGER REFERENCES \"p\" (\"id\") ON DELETE CASCADE) STRICT"
+      )
+      try tx.execute("CREATE INDEX \"byP\" ON \"with\" (\"p\")")
+      try tx.execute(
+        "CREATE TABLE \"without\" (\"p\" INTEGER REFERENCES \"p\" (\"id\") ON DELETE SET NULL) STRICT"
+      )
+      try tx.execute(
+        "CREATE TABLE \"grandchild\" (\"with\" INTEGER REFERENCES \"with\" (\"id\") ON DELETE CASCADE) STRICT"
+      )
+      try tx.execute("CREATE TABLE \"d\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT) STRICT")
+      try tx.execute(
+        "CREATE TABLE \"later\" (\"d\" INTEGER REFERENCES \"d\" (\"id\") DEFERRABLE INITIALLY DEFERRED) STRICT"
+      )
+      try tx.execute("INSERT INTO \"p\" VALUES (1, 'a')")
+    }
+    return db
+  }
+
+  /// What README says of the lines by which SQLite looks for the rows that refer to one.
+  @Test func aForeignKeyHasLinesInEachStatementThatCanLeaveARowWithoutItsParent() async throws {
+    try await withScratch { folder in
+      let db = try await databaseWithKeys(folder)
+      let statements = try await statementsWithPlans(runOn: db) {
+        try await db.write { tx in
+          try tx.execute("DELETE FROM \"p\" WHERE \"id\" = 9")
+          try tx.execute("UPDATE \"p\" SET \"id\" = 8 WHERE \"id\" = 9")
+          try tx.execute("UPDATE \"p\" SET \"name\" = 'b' WHERE \"id\" = 9")
+          try tx.execute("REPLACE INTO \"p\" VALUES (2, 'b')")
+          try tx.execute(
+            "INSERT INTO \"p\" VALUES (1, 'b') ON CONFLICT (\"id\") DO UPDATE SET \"id\" = 3")
+          try tx.execute(
+            "INSERT INTO \"p\" VALUES (2, 'b') ON CONFLICT (\"id\") DO UPDATE SET \"name\" = 'c'")
+          try tx.execute("INSERT INTO \"p\" VALUES (4, 'd')")
+          try tx.execute("INSERT INTO \"p\" VALUES (5, 'e'), (6, 'f')")
+          try tx.execute("INSERT INTO \"without\" VALUES (4)")
+          try tx.execute("INSERT INTO \"d\" VALUES (1, 'a')")
+          try tx.execute("DELETE FROM \"with\" WHERE \"id\" = 9")
+        }
+        try await db.writeWithoutForeignKeys { tx in
+          try tx.execute("DELETE FROM \"p\" WHERE \"id\" = 10")
+        }
+      }
+      let search = "SEARCH p USING INTEGER PRIMARY KEY (rowid=?)"
+      // `grandchild` is in none of them: what a key's action does has no line
+      let children = ["SCAN without", "SEARCH with USING COVERING INDEX byP (p=?)"]
+      let plans = try statements.map { try $0.plan }
+      try #require(plans.count == 12)
+      #expect(plans[0] == [search] + children)
+      #expect(plans[1] == [search] + children + children)
+      #expect(plans[2] == [search])
+      for lookedFor in [plans[3], plans[4]] {
+        #expect(Set(lookedFor) == Set(children))
+      }
+      #expect(plans[5] == [])
+      #expect(plans[6] == [])
+      #expect(plans[7] == ["SCAN 2-ROW VALUES CLAUSE"] + children)
+      #expect(plans[8] == [])
+      #expect(plans[9] == ["SCAN later"])
+      #expect(plans[10] == ["SEARCH with USING INTEGER PRIMARY KEY (rowid=?)", "SCAN grandchild"])
+      #expect(plans[11] == [search] + children)
+      #expect(
+        OneSQLiteAcceptanceTests.wholeReads(in: plans[0]) == ["SCAN without"],
+        "README's sample refuses the key without an index, and not the one with it")
+      await db.close()
+    }
+  }
+
+  /// The table that is written to decides, for a DELETE of all rows and for a copy of a whole table.
+  @Test func aWriteOfAWholeTableHasALineWhereAForeignKeyOrATriggerIsOnIt() async throws {
+    try await withScratch { folder in
+      let db = try await databaseWithKeys(folder)
+      try await db.write { tx in
+        for table in ["plain", "plain2", "fired", "indexed"] {
+          try tx.execute(
+            "CREATE TABLE \(identifier: table) (\"id\" INTEGER PRIMARY KEY, \"p\" INTEGER) STRICT")
+        }
+        try tx.execute("CREATE INDEX \"byPToo\" ON \"indexed\" (\"p\")")
+        try tx.execute(
+          "CREATE TRIGGER \"gone\" AFTER DELETE ON \"fired\" BEGIN DELETE FROM \"plain\" WHERE \"p\" = OLD.\"p\"; END"
+        )
+      }
+      let statements = try await statementsWithPlans(runOn: db) {
+        try await db.write { tx in
+          try tx.execute("DELETE FROM \"plain\"")
+          try tx.execute("DELETE FROM \"fired\"")
+          try tx.execute("DELETE FROM \"grandchild\"")
+          try tx.execute("DELETE FROM \"p\"")
+          try tx.execute("INSERT INTO \"plain\" SELECT * FROM \"plain2\"")
+          try tx.execute("INSERT INTO \"plain\" SELECT * FROM \"with\"")
+          try tx.execute("INSERT INTO \"with\" SELECT * FROM \"plain\"")
+          try tx.execute("INSERT INTO \"indexed\" SELECT * FROM \"plain\"")
+        }
+      }
+      let children = ["SCAN without", "SEARCH with USING COVERING INDEX byP (p=?)"]
+      let plans = try statements.map { try $0.plan }
+      #expect(
+        plans == [
+          [], ["SCAN fired"], ["SCAN grandchild"], ["SCAN p"] + children, [], [],
+          ["SCAN plain", "SCAN grandchild"], ["SCAN plain"],
+        ])
       await db.close()
     }
   }
