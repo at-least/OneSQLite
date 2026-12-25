@@ -3,7 +3,7 @@ import Testing
 
 @testable import OneSQLite
 
-@Suite(.timeLimit(.minutes(1))) struct TransactionTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct TransactionTests {
   /// No test can make the checkpoint fail once VACUUM has committed: its words, by values.
   @Test func aCheckpointThatFailsAfterVacuumSaysTheRebuildWasCommitted() {
     let refused = SQLiteError.failed(
@@ -29,7 +29,7 @@ import Testing
   /// The busy timeout here is longer than a test's patience, so a vacuum that waits is one that never came.
   @Test func aVacuumWaitsForNoReadUnderWay() async throws {
     try await withScratch { folder in
-      let db = try await freshDatabase(folder, readers: 1, busyTimeout: .seconds(60))
+      let db = try await freshDatabase(folder, readers: 1, busyTimeout: longerThanPatience)
       let latch = Latch()
       let read = Task {
         try await db.read { tx in

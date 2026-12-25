@@ -7,7 +7,7 @@ private enum Caller {
 }
 
 /// What a body sees of the task that called it, and what that task's cancellation does not reach.
-@Suite(.timeLimit(.minutes(1))) struct CallerTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct CallerTests {
   @Test func aTaskLocalHasItsDefaultInABodyAndItsValueWhereItWasReadBeforeTheCall() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

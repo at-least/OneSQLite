@@ -6,7 +6,7 @@ import Testing
 // iOS starts no other program.
 #if !os(iOS)
   /// SQLite's own program, built beside the package: what it says of a statement's plan is what the package does.
-  @Suite(.timeLimit(.minutes(1))) struct ProgramTests {
+  @Suite(.timeLimit(.minutes(testLimitInMinutes))) struct ProgramTests {
     /// By the option that the program has more, SQL can write over any page of the file: the library is to be without it.
     @Test func theProgramIsThePackagesOwnSQLiteWithTheSameOptionsAndTheOneThatRecoverNeeds()
       async throws

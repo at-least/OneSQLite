@@ -27,6 +27,11 @@
           "fix": "a test forces its order and bounds its wait: use TestSupport (Latch, until, waitOffPool, waitFor), each of which throws when patience runs out; a program is waited for with Child's toItsEnd(within:awaiting:), and in Tests/RepositoryTests with runToItsEnd(_:in:searching:)"
         },
         {
+          "check": "limits",
+          "refuse-lines": { "pattern": "timeLimit\\(\\.minutes\\([0-9]\\)", "among": ["Tests"], "endings": [".swift"] },
+          "fix": "a limit of a few minutes can stop a test before its wait has said what it waited for: write .timeLimit(.minutes(testLimitInMinutes)), which TestSupport makes from patience"
+        },
+        {
           "check": "programs",
           "refuse-lines": {
             "pattern": "^(?!\\s*//).*\\bProcess\\b",
@@ -52,6 +57,11 @@
           "stops-after": 300
         },
         {
+          "check": "bounds",
+          "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["BoundTests"] },
+          "stops-after": 300
+        },
+        {
           "check": "vendored",
           "swift-test": { "package": ".", "targets": ["RepositoryTests"], "suites": ["VendoredTests"] },
           "stops-after": 300
@@ -65,8 +75,9 @@
       "steps": [
         {
           "step": "test",
+          "why": "it is stopped long after the limit of one test (testLimitInMinutes of TestSupport), on a machine that is slowed many times over too: a wait that never ends has then said what it waited for and where",
           "swift-test": { "package": ".", "targets": ["OneSQLiteAcceptanceTests", "OneSQLiteTests"] },
-          "stops-after": 300,
+          "stops-after": 900,
           "reads": ["Package.swift", "README.md", "Sources", "Tests"],
           "fix": "when the run was stopped past its bound: a test that waits does so through TestSupport (Latch, until, waitOffPool, waitFor), bounded by patience, so give such a wait to each test named above as started and not ended"
         },

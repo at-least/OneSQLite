@@ -4,7 +4,7 @@ import Testing
 
 @testable import OneSQLite
 
-@Suite(.timeLimit(.minutes(1))) struct LimitTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct LimitTests {
   /// One reader, so the read after the limited one runs on its connection.
   @Test func aReaderStoppedAtALimitServesTheNextRead() async throws {
     try await withScratch { folder in

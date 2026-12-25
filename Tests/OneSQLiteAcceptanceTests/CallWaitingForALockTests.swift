@@ -6,7 +6,7 @@ import Testing
 
 /// Of a call of a reader, `WaitForALockTests` holds it: what makes one wait is another program in the middle of its reading of a
 /// log, which takes SQLite's own C API.
-@Suite(.timeLimit(.minutes(1))) struct CallWaitingForALockTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct CallWaitingForALockTests {
   /// As a type of a program's own, whose database no test sees.
   private struct Notebook {
     private let db: SQLiteDatabase
@@ -161,7 +161,8 @@ import Testing
     try await withScratch { folder in
       let other = try await freshDatabase(folder)
       let db = try SQLiteDatabase(
-        path: folder.appending(path: "test.db").path, file: .mustExist, busyTimeout: .seconds(120))
+        path: folder.appending(path: "test.db").path, file: .mustExist,
+        busyTimeout: longerThanPatience)
       let held = try await HeldWrite(on: other)
       defer { held.release() }
       let waiting = try await callWaitingForALock { try await db.write { _ in } }

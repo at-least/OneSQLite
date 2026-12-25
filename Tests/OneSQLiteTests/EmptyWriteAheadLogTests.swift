@@ -6,7 +6,7 @@ import Testing
 
 @testable import OneSQLite
 
-@Suite(.timeLimit(.minutes(1))) struct EmptyWriteAheadLogTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct EmptyWriteAheadLogTests {
   private func busy(_ whatHeldTheLog: String, after busyTimeout: Duration) -> SQLiteError {
     .busy(
       SQLiteFailure(
@@ -115,10 +115,11 @@ import Testing
   }
 
   /// SQLite takes the lock of a checkpoint and then waits for the reads: the other connection's busy handler is called
-  /// with that lock held. The wait of the database here is longer than the test's limit, so a call that waits fails it.
+  /// with that lock held. The wait of the database here is longer than `patience`, by which both latches let go, so a call
+  /// that waits throws nothing and fails the test.
   @Test func aLogAnotherConnectionIsCopyingIsToldSoAtOnce() async throws {
     try await withScratch { folder in
-      let db = try await databaseHoldingTheText(folder, busyTimeout: .seconds(120))
+      let db = try await databaseHoldingTheText(folder, busyTimeout: longerThanPatience)
       let reading = Latch()
       let read = Task { try await db.read { _ in try reading.hold() } }
       try await reading.waitEntered()
@@ -148,7 +149,7 @@ import Testing
       await #expect(
         throws: busy(
           "another connection was copying the log into the file, or recovering the log after a crash, which SQLite does not wait for",
-          after: .seconds(120)
+          after: longerThanPatience
         )
       ) { try await db.emptyWriteAheadLog() }
 

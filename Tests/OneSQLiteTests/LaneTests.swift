@@ -4,7 +4,7 @@ import Testing
 
 @testable import OneSQLite
 
-@Suite(.timeLimit(.minutes(1))) struct LaneTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct LaneTests {
   private func connections(_ count: Int, in folder: URL) throws -> [Connection] {
     let path = folder.appending(path: "test.db").path
     return try (0..<count).map { _ in

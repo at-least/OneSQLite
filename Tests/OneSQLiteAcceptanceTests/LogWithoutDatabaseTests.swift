@@ -297,7 +297,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   /// alone holds its rows. The first itself goes on by the log it has open, refusal or not. It reads inside a write, as
   /// README says under "A log without its database": SQLite cannot open the log for a reader that has read nothing before
   /// the file went.
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func theLogOfAProgramWhoseFileIsMovedWhileItIsOpenIsKeptFromAnotherProcessThatOpensThePath()
     async throws
   {
@@ -334,7 +334,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
 
   /// The `-shm` file stays, by which the second process takes the first's log to be there. What it leaves is what README names
   /// under "Watch the files of an open database". The first goes on with its own files.
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func anOpenAfterTheFileAndItsLogWereMovedNamesTheRunningProgramAndLeavesTwoFilesWithoutARow()
     async throws
   {

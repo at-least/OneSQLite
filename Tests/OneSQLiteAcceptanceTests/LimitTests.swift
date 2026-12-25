@@ -3,7 +3,7 @@ import OneSQLite
 import TestSupport
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct LimitTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct LimitTests {
   /// Long enough that a body starts within it while the compilers of CompileTests run beside.
   private let limit = Duration.seconds(5)
 

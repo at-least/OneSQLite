@@ -5,7 +5,7 @@ import Testing
 // iOS starts no other program.
 #if !os(iOS)
   /// What the tests that start a program need of TestSupport's `Child`.
-  @Suite(.timeLimit(.minutes(1))) struct ChildTests {
+  @Suite(.timeLimit(.minutes(testLimitInMinutes))) struct ChildTests {
     @Test func theOutputOfAChildEndsOnceTheChildClosesIt() async throws {
       // it stays, stopped, so that only its close can end the output
       let child = try Child("/bin/sh", arguments: ["-c", "exec 1>&-; kill -STOP $$"])

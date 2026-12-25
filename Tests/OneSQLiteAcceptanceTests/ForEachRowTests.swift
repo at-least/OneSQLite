@@ -3,7 +3,7 @@ import OneSQLite
 import TestSupport
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct ForEachRowTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct ForEachRowTests {
   private static let all: SQL = "SELECT \"x\" FROM \"t\" ORDER BY \"x\""
 
   /// `t` holds 1, 2 and 3, and `log` nothing.

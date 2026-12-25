@@ -17,7 +17,7 @@ func wholeReads(in plan: [String]) -> [String] {
   }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct StatementsWithPlansTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct StatementsWithPlansTests {
   private func texts(
     ofWhatRunsOn db: SQLiteDatabase, _ body: () async throws -> Void
   ) async throws -> [String] {

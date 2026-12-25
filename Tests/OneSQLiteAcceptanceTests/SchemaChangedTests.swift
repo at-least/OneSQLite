@@ -176,7 +176,7 @@ enum Changer: String, CaseIterable, Sendable {
   }
 
   /// Each reader keeps its own statements, and reads the schema by itself.
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func eachOfTheFourReadersReadsATableAsAnotherConnectionLeftIt() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

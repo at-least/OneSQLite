@@ -8,10 +8,10 @@ import Testing
 
 /// What a cancel and a read's limit do to a call that has its thread and waits there for another connection's lock. The
 /// wait of the database is longer than a test's patience: a caller told only at its end is one that is never told.
-@Suite(.timeLimit(.minutes(1))) struct WaitForALockTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct WaitForALockTests {
   private func database(_ folder: URL) throws -> (SQLiteDatabase, path: String) {
     let path = folder.appending(path: "test.db").path
-    return (try SQLiteDatabase(path: path, file: .mustBeNew, busyTimeout: .seconds(120)), path)
+    return (try SQLiteDatabase(path: path, file: .mustBeNew, busyTimeout: longerThanPatience), path)
   }
 
   enum Write: CaseIterable, Sendable {

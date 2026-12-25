@@ -36,8 +36,6 @@ private final class Anchor {}
 #if !os(iOS)
   /// As many compilers at a time as there are cores.
   private let compilers = DispatchSemaphore(value: ProcessInfo.processInfo.activeProcessorCount)
-  /// Longer than `patience`: many wait, for a compiler to begin and for it to end.
-  private let compilersPatience = DispatchTimeInterval.seconds(180)
 
   func compile(_ body: String, in folder: URL) async throws -> Compiled {
     try await compile(
@@ -58,8 +56,8 @@ private final class Anchor {}
     -> Compiled
   {
     try await onAThreadOfItsOwn {
-      guard compilers.wait(timeout: .now() + compilersPatience) == .success else {
-        throw NeverHappened("the end of another swiftc, to start one", waited: compilersPatience)
+      guard compilers.wait(timeout: .now() + patienceForLongWork) == .success else {
+        throw NeverHappened("the end of another swiftc, to start one", waited: patienceForLongWork)
       }
       defer { compilers.signal() }
       return try compiled(files, flags: flags, in: folder)
@@ -86,7 +84,7 @@ private final class Anchor {}
         "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSQLite/include/module.modulemap").path)",
       ] + flags + paths, joiningErrors: true)
     let ended = try swiftc.toItsEnd(
-      within: compilersPatience, awaiting: "the end of swiftc on the sources\n\(files)\n")
+      within: patienceForLongWork, awaiting: "the end of swiftc on the sources\n\(files)\n")
     return Compiled(exit: ended.status, diagnostics: ended.printed)
   }
 

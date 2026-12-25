@@ -4,7 +4,7 @@ import OneSQLite
 import TestSupport
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct TransactionTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct TransactionTests {
   @Test(arguments: [false, true]) func aCommitDuringAReadIsNotSeen(afterFirstSelect: Bool)
     async throws
   {

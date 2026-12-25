@@ -18,7 +18,7 @@ import Testing
     return answer ?? "not told: see standard error"
   }
 
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func aSecondOpenOfAnOpenDatabaseLeavesTheFirstItsLock() async throws {
     try await withScratch { folder in
       let first = try await freshDatabase(folder)
@@ -35,7 +35,8 @@ import Testing
     }
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  @Test(
+    .timeLimit(.minutes(testLimitInMinutes)), arguments: [SQLiteFile.mustExist, .madeIfMissing])
   func aRefusedOpenOfAnOpenDatabaseLeavesTheFirstItsLock(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
       let first = try await freshDatabase(folder)

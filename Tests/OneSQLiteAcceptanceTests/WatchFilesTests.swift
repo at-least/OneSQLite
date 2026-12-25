@@ -153,7 +153,7 @@ import Testing
           group.addTask {
             let count = try await db.read { tx in
               begun.leave()
-              try #require(begun.wait(timeout: .now() + 60) == .success)
+              try #require(begun.wait(timeout: .now() + patience) == .success)
               return try tx.rows(
                 "SELECT \"note\" FROM \"long\" WHERE \"id\" > \(quarter * 250) AND \"id\" <= \(quarter * 250 + 250)"
               ).count

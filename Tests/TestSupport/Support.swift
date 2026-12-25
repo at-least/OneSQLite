@@ -41,8 +41,25 @@ public func rows(ofDatabaseAt path: String) async throws -> [Int64] {
 public let longCount: SQL =
   "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 100000000) SELECT count(*) AS \"n\" FROM \"c\""
 
+/// The one length that every wait of the tests goes by. It is there to end a wait for what never comes, and has to be longer
+/// than anything that is only slow: other programs may load the machine with many times the work that it has processors for,
+/// and a few short programs, one after the other, have then lasted longer than 20 seconds. A long one costs nothing in a
+/// run that passes, as no test there waits to its end: one that has to see a wait run out gives a short time of its own.
+private let patienceInSeconds = 120
+
 /// The longest a wait of this file lasts before it throws `NeverHappened`.
-public let patience = DispatchTimeInterval.seconds(20)
+public let patience = DispatchTimeInterval.seconds(patienceInSeconds)
+
+/// In place of `patience` for a program whose own work is long, as a compiler that many others run beside.
+public let patienceForLongWork = DispatchTimeInterval.seconds(2 * patienceInSeconds)
+
+/// For the wait of a database that a test holds to be ended by something else: a caller told only at its end is, by
+/// `patience`, one that is never told.
+public let longerThanPatience = Duration.seconds(2 * patienceInSeconds)
+
+/// For `.timeLimit(.minutes(_:))`: a wait that never ends says by `patience` what it waited for and where, before the limit
+/// stops its test with neither.
+public let testLimitInMinutes = (2 * patienceInSeconds + 59) / 60
 
 public func waitFor(
   _ semaphore: DispatchSemaphore, awaiting event: String,

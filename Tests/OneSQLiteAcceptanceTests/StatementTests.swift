@@ -3,7 +3,7 @@ import OneSQLite
 import TestSupport
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct StatementTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct StatementTests {
   @Test func aSecondStatementInOneCallIsRefusedAndNothingRuns() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

@@ -10,7 +10,7 @@ import Testing
 #endif
 
 @Suite struct CrashTests {
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func aProcessKilledMidWriteLeavesTheFileWholeAndTheHalfWriteAbsent() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "crash.db").path

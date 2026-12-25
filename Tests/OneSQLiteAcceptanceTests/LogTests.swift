@@ -200,7 +200,7 @@ extension FileTests {
 
   /// The read has the newest rows, so the log is copied at once and only its cut waits: the new row's text in the file
   /// says that the call is waiting.
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(testLimitInMinutes)))
   func emptyingTheLogWaitsForAReadUnderWayAndTheNextWriteWaitsForItWhileReadsGoOn() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
