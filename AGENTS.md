@@ -1,11 +1,11 @@
 # OneSQLite
 
 - The gate is `one-gate test`, OneGate's command, which one-gate.json describes: run before each stage's commit, it runs
-  every check and the test steps whose `reads` hold a change. `one-gate test --all`, every step of the system it runs on,
-  runs at a push to main, Linux's on GitHub's machine (.github/workflows/gate.yml, OneGate's workflow) and macOS's on the
-  mini, by its `one-gate test-main`. Each notes the commit's pass, and a tag waits for `one-gate passed origin/main` to say
-  so for both; a run by hand before a tag notes it only as `one-gate test --all --note`. It needs the network. Built and
-  gated on boss (x86_64).
+  every check and the test steps whose `reads` hold a change. `one-gate test --all` runs every step of the system it runs on.
+  Linux's runs at a push to main, on GitHub's machine (.github/workflows/gate.yml, OneGate's workflow). macOS's runs by night
+  on the tip of main, by `fleet gates`, or is sent for a commit of main before a tag, by `fleet gate macos one-sqlite <commit>`.
+  Each notes the commit's pass, and a tag waits for `one-gate passed <commit>` to say so for both; a run by hand before a tag
+  notes it only as `one-gate test --all --note`. It needs the network. Built and gated on boss (x86_64).
 - A rule on the repository's own files that no regex over lines says whole is a test in Tests/RepositoryTests, whose
   error says what to write; the tests of scripts/ stand there too. one-gate.json runs each of its suites as a check.
 - NOTICE's first section and Tests/OneSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never
