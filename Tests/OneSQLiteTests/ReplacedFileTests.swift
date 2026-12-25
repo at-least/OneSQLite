@@ -343,6 +343,43 @@ import Testing
     }
   }
 
+  /// The failure of an open whose log goes right before its PRAGMA of that number, with the path that it opened, and how many
+  /// it came to.
+  private func openLosingItsLog(beforePragma number: Int?, in folder: URL) async throws
+    -> (path: String, failure: SQLiteFailure?, pragmas: Int)
+  {
+    let own = folder.appending(path: number.map(String.init) ?? "whole")
+    try FileManager.default.createDirectory(at: own, withIntermediateDirectories: false)
+    let path = try await killedDatabase(VFSByFileName.actedOnAtEachPragma, holding: 1, in: own)
+    let pragmas = Counter()
+    VFSByFileName.once(in: own) {
+      pragmas.add()
+      guard pragmas.now == number else { return SQLITE_OK }
+      return unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
+    }
+    return (path, failure(ofTheOpenOf: path), pragmas.now)
+  }
+
+  /// The first PRAGMA runs before the writer has the log open, and the last is the last reader's. So
+  /// `losing(_:duringTheOpenOf:)` of OneSQLiteTesting has one moment alone.
+  @Test func aLogThatGoesAtAnyMomentOfAnOpenRefusesItWithTheSameError() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let whole = try await openLosingItsLog(beforePragma: nil, in: folder)
+      #expect(whole.failure == nil)
+      try #require(whole.pragmas > 5, "want one of the writer and one of each of four readers")
+      for number in 2...whole.pragmas {
+        let open = try await openLosingItsLog(beforePragma: number, in: folder)
+        #expect(
+          try open.failure?.message
+            == words(Self.logIsLost + Self.itsLogIsInTheFile, at: open.path),
+          "lost before PRAGMA \(number) of \(whole.pragmas)")
+        #expect(try open.failure?.lostLog == lost(open.path, .copied))
+        #expect(open.failure?.code == SQLITE_MISUSE)
+      }
+    }
+  }
+
   /// What the file and the log at the path were when a reader's first read met a file that is no database.
   enum LogAtThatRead: String, CaseIterable, CustomTestStringConvertible {
     case isThere = "the log is at its path"

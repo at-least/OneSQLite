@@ -21,6 +21,9 @@ public enum SQLiteFileBeside: Hashable, Sendable {
 /// open that comes so far: one refused before, as where no file or no database is at `path`, loses nothing, and neither does any
 /// after it. No other connection has the database open meanwhile, in this process or in another, as it would lose the file too.
 ///
+/// The one moment stands for all: a log that goes at another one, once the open's writer has read by it and before the last reader
+/// has, refuses the open with the same error. One that goes later refuses none, and `lostFiles()` tells it.
+///
 /// Returns or throws what `body` does. Where `body` opened no database at `path` it throws `SQLiteTestingError`, as it does where
 /// another call of this for the same path is under way.
 ///
