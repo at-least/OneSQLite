@@ -418,6 +418,53 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
+  /// On Linux such a path is a link whose text names no file, so by the path that SQLite makes of it nothing is found, and the
+  /// system finds the pipe by the caller's.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func aPipeGivenByItsDescriptorsPathIsToldByWhatItIs(_ file: SQLiteFile) throws {
+    var ends: [Int32] = [-1, -1]
+    try #require(unsafe pipe(&ends) == 0)
+    defer { for end in ends { close(end) } }
+    let path = "/dev/fd/\(ends[0])"
+    let refused = #expect(throws: SQLiteError.self) {
+      _ = try SQLiteDatabase(path: path, file: file)
+    }
+    #expect(
+      refused?.description
+        == "cannot open `\(path)`: a pipe is there, which holds no database: give the path of a file on disk"
+    )
+  }
+
+  /// What the documentation of `.mustBeNew` and README say of such a path. The system's words are Linux's.
+  @Test(arguments: ["folder", "pipe", "file"])
+  func aFileThatMustBeNewIsRefusedByAPathWithASlashAtItsEndAsTheSystemRefusesIt(_ name: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let there = folder.appending(path: name).path
+      switch name {
+      case "folder":
+        try FileManager.default.createDirectory(
+          atPath: there, withIntermediateDirectories: false)
+      case "pipe": try #require(unsafe mkfifo(there, 0o600) == 0)
+      default: try Data("mine".utf8).write(to: URL(filePath: there))
+      }
+      let path = there + "/"
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      #if os(Linux)
+        guard case .cannotOpen(path, _, let failure) = refused else {
+          Issue.record("want cannotOpen: \(refused.map { "\($0)" } ?? "no SQLiteError")")
+          return
+        }
+        #expect(failure.code == 14)
+        #expect(failure.message == "Is a directory")
+      #endif
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [name])
+    }
+  }
+
   /// SQLite opens a pipe that this process may only read for reading, and that open waits until another program writes to it. The
   /// superuser may write to each, so for him SQLite's open would not wait. The system finds nothing by a path that has a `/`
   /// after the pipe's name, and SQLite drops that `/`.

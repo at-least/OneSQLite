@@ -183,7 +183,7 @@ public struct SQLiteFailure: Hashable, Sendable {
 
   /// The file is of another kind (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or inside `failed`
   /// where the file was overwritten since. False of an empty file: `.mustExist` refuses one by `SQLiteError.emptyFile`.
-  /// False also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21.
+  /// False also of a folder, a pipe and a device, which `.mustExist` and `.madeIfMissing` refuse by `cannotOpen` with the code 21.
   public var isNotADatabase: Bool { code == SQLITE_NOTADB }
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
   /// statement that reads them, so inside `cannotOpen` or `failed`. True also where a full-text index does not fit the table

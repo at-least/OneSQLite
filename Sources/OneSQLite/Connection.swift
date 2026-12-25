@@ -754,12 +754,14 @@ struct ReadLimit: Sendable {
     try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
     // before SQLite opens it: its open of a pipe that this process may only read waits until another program writes to it, of
     // another pipe it fails as at a broken disk, and a device opens as an empty file. By the path that SQLite makes of the
-    // caller's, by which the system may find nothing: SQLite drops a `/` at the end, and takes a `..` off by the text, behind a
-    // missing folder or a file too. By the caller's own where SQLite makes none of it, as of `/`. As .mustBeNew the file is made
-    // by a call that refuses whatever is there
+    // caller's first, as by the caller's the system may find nothing where SQLite opens something: SQLite drops a `/` at the end,
+    // and takes a `..` off by the text, behind a missing folder or a file too. Then by the caller's own, where SQLite makes no
+    // path of it, as of `/`, or one at which nothing is: `/dev/stdin` and `/dev/fd/<n>` are links on Linux whose text names no
+    // file where a pipe is open there. As .mustBeNew the file is made by a call that refuses whatever is there
     var found = stat()
-    let opened = FileLayer.resolved(path) ?? Array(path.utf8CString)
-    if file != .mustBeNew, unsafe stat(opened, &found) == 0 {
+    let isFoundBySQLitesPath =
+      FileLayer.resolved(path).map { unsafe stat($0, &found) == 0 } ?? false
+    if file != .mustBeNew, unsafe isFoundBySQLitesPath || stat(path, &found) == 0 {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
