@@ -110,6 +110,36 @@ import Testing
     }
   }
 
+  /// A read that waits for the lock before its limit is over, that limit, and what is signalled at its end. One whose limit
+  /// passed before it came to the lock, as where the system gave its thread no turn for so long, is made again with twice the
+  /// limit, until `patience` is over.
+  private func readWaitingForALock(
+    of db: SQLiteDatabase, _ body: @escaping @Sendable () -> Void
+  ) async throws -> (read: Task<Void, any Error>, limit: Duration, ended: DispatchSemaphore) {
+    let deadline = DispatchTime.now() + patience
+    var next = Duration.seconds(1)
+    while true {
+      let limit = next
+      let (timedOut, ended) = (Counter(), DispatchSemaphore(value: 0))
+      let began = ContinuousClock.now
+      do {
+        let read = try await callWaitingForALock {
+          defer { ended.signal() }
+          do { try await db.read(within: limit) { _ in body() } } catch {
+            if case SQLiteError.timedOut = error { timedOut.add() }
+            throw error
+          }
+        }
+        return (read, limit, ended)
+      } catch let neverWaited as SQLiteTestingError {
+        guard timedOut.now == 1, ContinuousClock.now - began >= limit,
+          DispatchTime.now() < deadline
+        else { throw neverWaited }
+      }
+      next = limit * 2
+    }
+  }
+
   @Test func aReadWhoseLimitPassesWhileItWaitsForTheLockIsToldThenAndItsBodyNeverRuns()
     async throws
   {
@@ -117,13 +147,7 @@ import Testing
       let (db, path) = try database(folder)
       let recovery = try Recovery(ofTheLogOf: path)
       let ran = Counter()
-      // `callWaitingForALock` throws where the read does not reach the lock within it, and the wait for its end lasts longer
-      let limit = Duration.seconds(12)
-      let ended = DispatchSemaphore(value: 0)
-      let limited = try await callWaitingForALock {
-        defer { ended.signal() }
-        try await db.read(within: limit) { _ in ran.add() }
-      }
+      let (limited, limit, ended) = try await readWaitingForALock(of: db) { ran.add() }
       await #expect(throws: Never.self) {
         try await waitOffPool(
           for: ended, awaiting: "the end of a read past its limit whose lock is still held")

@@ -9,9 +9,12 @@ import Testing
   @Test func aReaderStoppedAtALimitServesTheNextRead() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder, readers: 1)
-      let limit = Duration.seconds(2)
-      await #expect(throws: SQLiteError.timedOut(sql: longCount.text, limit: limit)) {
-        try await db.read(within: limit) { tx in try tx.rows(longCount).count }
+      let read = try await limitedRead(of: db) { tx, _, reached in
+        reached()
+        return try tx.rows(longCount).count
+      }
+      #expect(throws: SQLiteError.timedOut(sql: longCount.text, limit: read.limit)) {
+        try read.result.get()
       }
       // written since: the stopped read's snapshot is gone too
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
@@ -83,8 +86,9 @@ import Testing
       await #expect(throws: SQLiteError.timedOut(sql: counting, limit: limit.duration)) {
         try await interrupted(on: connection) { connection in
           try connection.limited(to: limit) {
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
+            // the interrupting thread can be without a turn for a while, after its first interrupt too
+            let deadline = DispatchTime.now() + patience
+            while DispatchTime.now() < deadline {
               _ = try connection.rows(
                 counting, binding: [], pieces: [counting], readOnly: true,
                 atMostOne: true,

@@ -4,14 +4,15 @@ import TestSupport
 import Testing
 
 @Suite(.timeLimit(.minutes(testLimitInMinutes))) struct LimitTests {
-  /// Long enough that a body starts within it while the compilers of CompileTests run beside.
-  private let limit = Duration.seconds(5)
-
   @Test func aStatementRunningPastTheLimitIsStopped() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      await #expect(throws: SQLiteError.timedOut(sql: longCount.text, limit: limit)) {
-        try await db.read(within: limit) { tx in try tx.rows(longCount).count }
+      let read = try await limitedRead(of: db) { tx, _, reached in
+        reached()
+        return try tx.rows(longCount).count
+      }
+      #expect(throws: SQLiteError.timedOut(sql: longCount.text, limit: read.limit)) {
+        try read.result.get()
       }
     }
   }
@@ -19,19 +20,19 @@ import Testing
   @Test func manyShortStatementsAreStoppedAtTheLimitOfTheirBody() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let stopped = await #expect(throws: SQLiteError.self) {
-        try await db.read(within: limit) { tx in
-          let started = ContinuousClock.now
-          var n = 0
-          while ContinuousClock.now - started < limit * 3 {
-            n += 1
-            _ = try tx.rows("SELECT \(literal: n) AS \"x\"")
-          }
+      let read = try await limitedRead(of: db) { tx, _, reached in
+        reached()
+        // `limitedRead` has given it up by then: the end is there so that one that is not stopped blocks no thread for good
+        let end = ContinuousClock.now + longerThanPatience
+        var n = 0
+        while ContinuousClock.now < end {
+          n += 1
+          _ = try tx.rows("SELECT \(literal: n) AS \"x\"")
         }
       }
-      guard case .timedOut(sql: .some, limit: limit) = stopped else {
+      guard case .failure(SQLiteError.timedOut(sql: .some, limit: read.limit)) = read.result else {
         Issue.record(
-          "db.read(within: \(limit)) of a body that runs short statements for three times as long threw \(stopped.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.timedOut with that limit and the sql of one of them"
+          "db.read(within: \(read.limit)) of a body that runs short statements until it is stopped gave \(read.result), want SQLiteError.timedOut with that limit and the sql of one of them"
         )
         return
       }
@@ -41,13 +42,15 @@ import Testing
   @Test func aBodyThatCatchesTheStopReadsNothingMoreAndItsCallerIsTold() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let stopped = SQLiteError.timedOut(sql: longCount.text, limit: limit)
-      await #expect(throws: stopped) {
-        try await db.read(within: limit) { tx in
-          #expect(throws: stopped) { try tx.rows(longCount) }
-          #expect(throws: stopped) { try tx.rows("SELECT 1 AS \"x\"") }
-          #expect(throws: stopped) { try tx.prepare("SELECT 1 AS \"x\"") }
-        }
+      let read = try await limitedRead(of: db) { tx, limit, reached in
+        reached()
+        let stopped = SQLiteError.timedOut(sql: longCount.text, limit: limit)
+        #expect(throws: stopped) { try tx.rows(longCount) }
+        #expect(throws: stopped) { try tx.rows("SELECT 1 AS \"x\"") }
+        #expect(throws: stopped) { try tx.prepare("SELECT 1 AS \"x\"") }
+      }
+      #expect(throws: SQLiteError.timedOut(sql: longCount.text, limit: read.limit)) {
+        try read.result.get()
       }
     }
   }
@@ -56,11 +59,11 @@ import Testing
     struct AskForLess: Error {}
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      await #expect(throws: AskForLess.self) {
-        try await db.read(within: limit) { tx in
-          do { _ = try tx.rows(longCount) } catch SQLiteError.timedOut { throw AskForLess() }
-        }
+      let read = try await limitedRead(of: db) { tx, _, reached in
+        reached()
+        do { _ = try tx.rows(longCount) } catch SQLiteError.timedOut { throw AskForLess() }
       }
+      #expect(throws: AskForLess.self) { try read.result.get() }
     }
   }
 
@@ -68,12 +71,14 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let late: SQL = "SELECT 1 AS \"x\""
-      await #expect(throws: SQLiteError.timedOut(sql: late.text, limit: limit)) {
-        try await db.read(within: limit) { tx in
-          let deadline = ContinuousClock.now + limit
-          while ContinuousClock.now < deadline {}
-          return try tx.rows(late).count
-        }
+      let read = try await limitedRead(of: db) { tx, limit, reached in
+        reached()
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {}
+        return try tx.rows(late).count
+      }
+      #expect(throws: SQLiteError.timedOut(sql: late.text, limit: read.limit)) {
+        try read.result.get()
       }
     }
   }
@@ -81,13 +86,15 @@ import Testing
   @Test func aBodyThatReadAllItAskedForReturnsItThoughItsOwnCodeOutlastsTheLimit() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let found = try await db.read(within: limit) { tx in
+      let read = try await limitedRead(of: db) { tx, limit, reached in
         let rows = try tx.rows("SELECT 1 AS \"x\"").count
+        // not before: a read that the limit met is stopped by right
+        reached()
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {}
         return rows
       }
-      #expect(found == 1)
+      #expect(try read.result.get() == 1)
     }
   }
 
@@ -97,6 +104,7 @@ import Testing
       let held = (0..<db.readerCount).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
+      let limit = Duration.seconds(1)
       let ran = Counter()
       let ended = DispatchSemaphore(value: 0)
       let waiting = Task {

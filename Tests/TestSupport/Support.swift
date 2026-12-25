@@ -36,10 +36,11 @@ public func rows(ofDatabaseAt path: String) async throws -> [Int64] {
   return rows
 }
 
-/// A statement that counts to 100,000,000. It runs far past any test's limit, yet ends: a limit that stops nothing
-/// fails its test and blocks no thread for good.
+/// A statement that counts to 10,000,000,000, which takes some minutes on a fast machine and more than `patience` on any: a
+/// limit that stops it only once the system gives its timer a turn, long after it passed, still finds it running. It ends by
+/// itself all the same, so one that nothing stops blocks no thread for good.
 public let longCount: SQL =
-  "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 100000000) SELECT count(*) AS \"n\" FROM \"c\""
+  "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 10000000000) SELECT count(*) AS \"n\" FROM \"c\""
 
 /// The one length that every wait of the tests goes by. It is there to end a wait for what never comes, and has to be longer
 /// than anything that is only slow: other programs may load the machine with many times the work that it has processors for,
@@ -201,6 +202,49 @@ public final class CallOrder: TaskExecutor {
 
   public func allCalled() async {
     await Task(executorPreference: self) {}.value
+  }
+}
+
+/// How a read that was given a limit ended, and that limit.
+public struct LimitedRead<T: Sendable>: Sendable {
+  public let limit: Duration
+  public let result: Result<T, any Error>
+}
+
+/// Calls `db.read(within:)` with a body that has to come to a point before its limit is over: there it calls `reached`, and what
+/// the limit does after that is the test's to see. Where the limit had passed before, as where the system gave the thread of the
+/// read no turn for so long, the read has shown nothing: it is made again, each time with twice the limit, until `patience` is
+/// over. One that is told so before its limit has passed is given back as it ended. A read that has not ended by `patience` is one
+/// that its limit does not stop.
+public func limitedRead<T: Sendable>(
+  of db: SQLiteDatabase, file: String = #fileID, line: Int = #line,
+  _ body:
+    @escaping @Sendable (SQLiteReadTx, _ limit: Duration, _ reached: () -> Void) throws -> T
+) async throws -> LimitedRead<T> {
+  let deadline = DispatchTime.now() + patience
+  var next = Duration.seconds(1)
+  while true {
+    let limit = next
+    let (reached, ended) = (Counter(), DispatchSemaphore(value: 0))
+    let began = ContinuousClock.now
+    let read = Task {
+      defer { ended.signal() }
+      return try await db.read(within: limit) { tx in try body(tx, limit, reached.add) }
+    }
+    try await waitOffPool(
+      for: ended, awaiting: "the end of a db.read(within: \(limit))", file: file, line: line)
+    let result = await read.result
+    guard case .failure(SQLiteError.timedOut) = result, reached.now == 0,
+      ContinuousClock.now - began >= limit
+    else {
+      return LimitedRead(limit: limit, result: result)
+    }
+    if DispatchTime.now() > deadline {
+      throw NeverHappened(
+        "the body of a db.read(within:) to come to where it calls reached() before its limit, the last of \(limit)",
+        file: file, line: line)
+    }
+    next = limit * 2
   }
 }
 
