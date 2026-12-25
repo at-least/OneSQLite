@@ -765,7 +765,7 @@ missing from the moment on that it is open:
   journal that are beside it now to a new folder, and open the copy there with `sqlite3`. What the last key was, only the
   programs that ran and the people who use them may know;
 - which files and logs you keep. Each may hold rows that are not in the database, also a log or a file of another database
-  that was at the path.
+  that was at the path. Where they want such rows in it, "Join two databases that each have rows" below comes first.
 
 Where rows are missing, or can be, have them say whether it is opened so. Then start a program that uses it, which opens it
 as `.mustExist` where a step names no other way. See first that the path it is set to is `F`, or a link to it, also where it
@@ -1003,11 +1003,12 @@ there, no file is at the path or an empty one, and the database is whole on that
      and do not take step 2.
    - In every other case, and where you cannot find it out, go on to step 2.
 
-2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: there is
-   none to copy in its step 1, and `lsof 'L'` names a program only where a log of no bytes is there. A program can still have
-   the log, deleted, or it was renamed with the file: steps 2 and 4 there look for it. A program that has the database open can
-   also have written a log at `L` since. So look with `ls -l 'L'` again before you ask a program for its rows and before you end
-   one, and where one with bytes is there, copy it to a new folder.
+2. **Take the steps of "A log without its database", from its first on.** They hold here too, though no log is at `L`: its
+   step 1 has a file with bytes copied all the same, where one is at `F` by now, and `lsof 'L'` names a program only where a
+   log of no bytes is there. A program can still have the log, deleted, or it was renamed with the file: steps 2 and 4 there
+   look for it. A program that has the database open can also have written a log at `L` since, or another one a file at `F`,
+   which the end of the first writes over. So look with `ls -l 'F' 'L'` again before you ask a program for its rows and
+   before you end one, and copy those of the two that have bytes together to a new folder.
 
 ## A file that is no database
 
