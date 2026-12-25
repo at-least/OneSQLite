@@ -238,6 +238,45 @@ import Testing
     }
   }
 
+  /// SQLite has the right file open, and the system tells of the other as the package looks which one that is. Were it taken for
+  /// the open's own, a sound open would be refused, and a log that is lost in it neither saved nor told.
+  @Test(arguments: [false, true])
+  func aFileThatStoodAtThePathAsTheWriterHadOpenedItsOwnIsNotTakenForThat(_ isTheLogLost: Bool)
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let other = try await made("other.db", holding: 2, in: folder)
+      let path = try await killedDatabase(
+        VFSByFileName.actedOnOnceOpenedAndAtEachPragma, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        let isDone =
+          switch acts.now {
+          case 1: unsafe rename(path, away) == 0 && rename(other, path) == 0
+          // the writer's first PRAGMA, by which SQLite opens the log
+          case 2: unsafe rename(path, other) == 0 && rename(away, path) == 0
+          case 3 where isTheLogLost: unsafe unlink(path + "-wal") == 0
+          default: true
+          }
+        return isDone ? SQLITE_OK : SQLITE_IOERR
+      }
+      if isTheLogLost {
+        let refused = refusalAndLostLog(of: path)
+        #expect(try refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
+        #expect(try refused.lostLog == lost(path, .copied))
+      } else {
+        let db = try SQLiteDatabase(path: path, file: .mustExist)
+        #expect(try await db.lostFiles() == [])
+        await db.close()
+        #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the close copied the log")
+      }
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
   /// Away as each connection is asked for its file, and back before the words are chosen: it is no other file.
   @Test func aFileThatIsBackBeforeTheRefusalIsNotCalledAnotherAndKeepsItsLog() async throws {
     try await withScratch { folder in

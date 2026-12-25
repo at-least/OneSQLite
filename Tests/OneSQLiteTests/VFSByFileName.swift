@@ -85,8 +85,9 @@ enum VFSByFileName {
   static let actedOnBeforeItsSecondOpen = "acted-on-before-its-second-open.db"
   /// The same, but run twice: right before that second open, and right after it.
   static let actedOnAroundItsSecondOpen = "acted-on-around-its-second-open.db"
-  /// The same, run twice too: right before SQLite's layer is asked for the first time whether the file was moved, and right
-  /// after it was asked for the second time. `SQLiteDatabase` asks it once for each connection as the last of them is open.
+  /// The same, run twice too, in an open with one reader: right before SQLite's layer is asked whether the file was moved for the
+  /// first time after both connections are open, and right after it was asked for the second time then. `SQLiteDatabase` asks it
+  /// once for each connection as the last of them is open. What each asks as it opens the file is not counted.
   static let actedOnAroundTheQuestionsWhetherItMoved =
     "acted-on-around-the-questions-whether-it-moved.db"
   /// The same, but right before the first of these questions and right after that one. A refused open asks it for the writer alone:
@@ -94,6 +95,8 @@ enum VFSByFileName {
   static let actedOnAroundTheFirstQuestionWhetherItMoved =
     "acted-on-around-the-first-question-whether-it-moved.db"
   private static let questionsWhetherItMoved = Mutex<[String: Int]>([:])
+  /// Of the writer and one reader, before and after each looks at the file that it has opened.
+  private static let questionsOfTheOpens = 4
 
   /// Answers with what `ask` does. The act stays given until it was run twice.
   fileprivate static func aroundAQuestionWhetherItMoved(_ path: String, _ ask: () -> Int32) -> Int32
@@ -101,7 +104,7 @@ enum VFSByFileName {
     let folder = folderName(path)
     let number = questionsWhetherItMoved.withLock {
       $0[folder, default: 0] += 1
-      return $0[folder, default: 0]
+      return $0[folder, default: 0] - questionsOfTheOpens
     }
     if number == 1, let act = acts.withLock({ $0[folder] }) {
       let answer = act()
@@ -122,6 +125,9 @@ enum VFSByFileName {
   /// The same, but run before each PRAGMA that SQLite runs on the file, for as long as the test lasts. The writer of an open
   /// has the log open at the second. A code other than SQLITE_OK is what that PRAGMA then fails with.
   static let actedOnAtEachPragma = "acted-on-at-each-pragma.db"
+  /// The same, and also run each time right after SQLite has opened the file: the first time before the package looks at what is
+  /// at the path then.
+  static let actedOnOnceOpenedAndAtEachPragma = "acted-on-once-opened-and-" + actedOnAtEachPragma
 
   fileprivate static func actAtAPragma(_ path: String) -> Int32 {
     acts.withLock { $0[folderName(path)] }?() ?? SQLITE_OK
@@ -311,6 +317,10 @@ enum VFSByFileName {
           $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
         }
         unsafe file.pointee.pMethods = unsafe methodsActingAtEachPragma(as: methods)
+        if path.hasSuffix(VFSByFileName.actedOnOnceOpenedAndAtEachPragma) {
+          let answer = VFSByFileName.actAtAPragma(path)
+          guard answer == SQLITE_OK else { return answer }
+        }
       }
       let isActedOnAtAWrite = path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstWrite)
       if code == SQLITE_OK,

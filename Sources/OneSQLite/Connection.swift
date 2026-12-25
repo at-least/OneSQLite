@@ -858,13 +858,18 @@ struct ReadLimit: Sendable {
   }
 
   /// The file at its path right after SQLite had opened it: SQLite does not tell on which volume the file is that it has open.
-  /// Nil where the system found none there any more, and then the number alone counts.
+  /// Nil where SQLite said before that look or after it that its file is not at the path: what is there then is another's, or
+  /// nothing, and the number alone counts.
   private var itsFileOnceOpened: FileIdentity?
 
-  /// SQLite asks the system by the path, and compares the inode alone. Two volumes can give one number to two files, as two disks
-  /// that were made alike do, so the volume is asked for here, as it is for the log and the `-shm` file. Linux gives a volume its
-  /// number as it is mounted, and keeps it for as long as a file there is open, also where the folder is mounted a second time.
-  var itsFile: ItsFile {
+  private func noteItsFile() {
+    guard !hasItsFileMoved else { return }
+    let found = FileIdentity(at: pathOfItsFile)
+    itsFileOnceOpened = hasItsFileMoved ? nil : found
+  }
+
+  /// By the number alone.
+  private var hasItsFileMoved: Bool {
     var hasMoved: Int32 = 0
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &hasMoved)
     guard code == SQLITE_OK else {
@@ -872,9 +877,17 @@ struct ReadLimit: Sendable {
         "a fault of OneSQLite: SQLite did not say whether the file it has open is still at its path (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_HAS_MOVED"
       )
     }
+    return hasMoved != 0
+  }
+
+  /// SQLite asks the system by the path, and compares the inode alone. Two volumes can give one number to two files, as two disks
+  /// that were made alike do, so the volume is asked for here, as it is for the log and the `-shm` file. Linux gives a volume its
+  /// number as it is mounted, and keeps it for as long as a file there is open, also where the folder is mounted a second time.
+  var itsFile: ItsFile {
+    let hasMoved = hasItsFileMoved
     let path = pathOfItsFile
     let isOnItsVolume = itsFileOnceOpened == nil || itsFileOnceOpened == FileIdentity(at: path)
-    return ItsFile(path: path, isStillThere: hasMoved == 0 && isOnItsVolume)
+    return ItsFile(path: path, isStillThere: !hasMoved && isOnItsVolume)
   }
 
   /// Its bytes and the 0 that ends them, as in the two after it.
@@ -1287,7 +1300,7 @@ struct ReadLimit: Sendable {
           busyTimeout: busyTimeout, log: log))
     }
     unsafe handle = unsafe opened
-    itsFileOnceOpened = FileIdentity(at: pathOfItsFile)
+    noteItsFile()
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
     unsafe sqlite3_set_authorizer(handle, authorize, box)
     // PRAGMA busy_timeout reads 0 with a handler of the connection's own

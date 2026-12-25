@@ -330,7 +330,8 @@ public final class SQLiteDatabase: Sendable {
   /// - a log that was cut to no bytes by something else than SQLite, as `emptyWriteAheadLog()` leaves one so too;
   /// - a log or a `-shm` file that was put in the other's place in the moment between SQLite's open of it and the look at its
   ///   number, both while the database was opened: it is taken for its own. The database's file has such a moment for a file
-  ///   of the same number alone, on another volume that is mounted in it;
+  ///   of the same number alone, on another volume that is mounted in it. Where another file was at the path for that moment
+  ///   and the right one came back, the volume is not looked at from then on, and the number alone tells;
   /// - what was lost before this open. So it is too with a `-shm` file that another database of the same process has open:
   ///   SQLite takes one such file for all connections of a process, and that one tells the loss;
   /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves.
