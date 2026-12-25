@@ -114,8 +114,11 @@ final class Lane: Sendable {
     within limit: ReadLimit? = nil, in frame: Frame = .none,
     _ work: @Sendable (Connection) throws -> T
   ) async throws -> T {
+    // here, in the caller's task: a connection's thread stands outside it. Nil in every program
+    let listener = LockWaitListener.ofThisTask
+    listener?.aCallIsMade()
     // the job holds `work` only until it runs or is refused, both before the caller resumes: it never escapes
-    try await withoutActuallyEscaping(work) { work in
+    return try await withoutActuallyEscaping(work) { work in
       let job = Job(work)
       let timer = limit.map { limit in
         Task {
@@ -132,7 +135,11 @@ final class Lane: Sendable {
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           guard job.arm(continuation) else { return }
-          if !enqueue({ job.run(on: $0, in: frame) }) { job.refuse(SQLiteError.closed) }
+          let isTaken = enqueue { connection in
+            connection.beginsACall(toldTo: listener)
+            job.run(on: connection, in: frame)
+          }
+          if !isTaken { job.refuse(SQLiteError.closed) }
         }
       } onCancel: {
         job.refuse(CancellationError())

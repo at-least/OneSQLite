@@ -611,6 +611,8 @@ private let authorize:
 final class BusyWait {
   let timeout: Duration
   private var paused = Duration.zero
+  /// Of the call that the connection does now, and nil once it was told of that call's first pause.
+  private var listener: LockWaitListener?
 
   init(timeout: Duration) { self.timeout = timeout }
 
@@ -641,6 +643,14 @@ final class BusyWait {
     paused += clock.now - began
     return true
   }
+
+  func tellsTheNextPause(to listener: LockWaitListener?) { self.listener = listener }
+
+  func tellOfAPause() {
+    guard let listener else { return }
+    self.listener = nil
+    listener.itWaits()
+  }
 }
 
 private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = {
@@ -648,7 +658,10 @@ private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> 
   guard let box = unsafe box else { return 0 }
   // the connection holds its BusyWait, and SQLite calls this only inside the connection's own calls
   let wait = unsafe Unmanaged<BusyWait>.fromOpaque(box).takeUnretainedValue()
-  return wait.pausesBeforeNextTry(afterTries: tries, pausing: pause) ? 1 : 0
+  return wait.pausesBeforeNextTry(afterTries: tries) {
+    wait.tellOfAPause()
+    pause($0)
+  } ? 1 : 0
 }
 
 func pause(_ pause: Duration) {
@@ -657,32 +670,6 @@ func pause(_ pause: Duration) {
   let milliseconds =
     parts.seconds * 1000 + (parts.attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
   _ = sqlite3_sleep(Int32(clamping: milliseconds))
-}
-
-/// `waitForTheLock` for a test, which tells of each pause as it begins. No connection has it but by `tellsItsWaits(to:)`.
-private let tellAndWaitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = {
-  box, tries in
-  guard let box = unsafe box else { return 0 }
-  let told = unsafe Unmanaged<ToldWait>.fromOpaque(box).takeUnretainedValue()
-  return told.wait.pausesBeforeNextTry(afterTries: tries) {
-    told.listener.tell()
-    pause($0)
-  } ? 1 : 0
-}
-
-/// Who hears that a connection waits for another one's lock: OneSQLiteTesting alone. Told from one by which object it is.
-final class LockWaitListener: Sendable {
-  let tell: @Sendable () -> Void
-  init(_ tell: @escaping @Sendable () -> Void) { self.tell = tell }
-}
-
-private final class ToldWait {
-  let wait: BusyWait
-  let listener: LockWaitListener
-  init(_ wait: BusyWait, to listener: LockWaitListener) {
-    self.wait = wait
-    self.listener = listener
-  }
 }
 
 /// The one call SQLite takes from another thread than the connection's. `@safe`: a `Job` holds one only while its body runs,
@@ -716,9 +703,7 @@ struct ReadLimit: Sendable {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
   private let busyWait: BusyWait
-  /// Of a test alone. SQLite has it by its address.
-  private var toldWait: ToldWait?
-  /// Of a test alone too: nil in every program, which pays for it with the look whether it is.
+  /// Of a test alone: nil in every program, which pays for it with the look whether it is.
   private var statementNotes: StatementNotes?
 
   static let keptLimit = 128
@@ -1282,15 +1267,10 @@ struct ReadLimit: Sendable {
     }
   }
 
-  /// Each wait for another connection's lock is told to `listener` from here on, in the place of one from before. False where
-  /// it is so already.
-  func tellsItsWaits(to listener: LockWaitListener) -> Bool {
-    if let toldWait, toldWait.listener === listener { return false }
-    let told = ToldWait(busyWait, to: listener)
-    unsafe sqlite3_busy_handler(
-      handle, tellAndWaitForTheLock, unsafe Unmanaged.passUnretained(told).toOpaque())
-    toldWait = told
-    return true
+  /// For the call that begins on this connection, whose first pause for another connection's lock `listener` is told of: nil in
+  /// every program, and for each call that no test listens to, which so takes the listener of the call before it away.
+  func beginsACall(toldTo listener: LockWaitListener?) {
+    busyWait.tellsTheNextPause(to: listener)
   }
 
   /// False where they are noted already.
