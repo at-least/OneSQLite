@@ -773,10 +773,11 @@ missing from the moment on that it is open:
   ask who runs the programs. The database has a part of it then, though no confirmed row is lost, and the rest is to be done
   still.
 
-Where rows are missing, or can be, have them say whether it is opened so. Then start a program that uses it, which opens it
-as `.mustExist` where a step names no other way. See first that the path it is set to is `F`, or a link to it, also where it
-was started with another since: beside the file at that one the two would part again. From then on, and not before, you may
-also look at it at `F` with `sqlite3`.
+Where rows are missing, or can be, have them say whether it is opened so. Where the path leads to a disk of its own, have who
+runs the machine see that it is mounted before each start, from now on too. Then start a program that uses it, which opens it
+as `.mustExist` where a step names no other way: as `.madeIfMissing` it makes another one where that disk is not there. See
+first that the path it is set to is `F`, or a link to it, also where it was started with another since: beside the file at
+that one the two would part again. From then on, and not before, you may also look at it at `F` with `sqlite3`.
 
 **Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way
 that it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do these
@@ -1261,9 +1262,7 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      Then open the database again, once the owner was told, as is said above the steps of "A log without its database". You
      are done, and take no step of the section that sent you here. **Nothing was lost only where the owner and who runs the
      programs say that none that uses the database ran on while the disk was away, or where what it gave is in the database
-     now.** Have the owner see that the last rows are there, and keep every copy until then. Have who runs the machine see
-     too that the disk is mounted before a program that uses the database starts the next time, and have such a program open
-     it as `.mustExist` from now on: as `.madeIfMissing` it would make another one on the wrong disk.
+     now.** Have the owner see that the last rows are there, and keep every copy until then.
 
 ## Take a deleted file out of a program on Linux
 
