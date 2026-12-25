@@ -378,8 +378,8 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   can copy the log into it within a tenth of a second. So never copy a backup over the file of a database that a program has
   open, but end every program that has it open first. And where a read, a write or `writeCopy(to:)` fails with "malformed",
   with "not a database" or with a disk I/O error of the code 522 (the error's `isCorrupt`, its `isNotADatabase` or its
-  `extendedCode`), let the program do what it does for a lost file: stop its work, write a copy, tell a person, and not end.
-  Nor does a program see a loss from before it opened the database.
+  `extendedCode`), let the program stop its work, tell a person, and not end, as for a lost file, but write no copy: that can
+  cost rows which its memory alone has. Nor does a program see a loss from before it opened the database.
 - Give the program a way to be told four things by a person while it runs, before that is needed, as the code above gives it
   none: to stop its work, to write another copy to a new path, to do the reads of "Have a running program give its rows"
   below in a `write` each, and to do them by `askEachReader` below. The first copy lacks what another program wrote after
@@ -489,7 +489,8 @@ of "A log without its database" below.
    - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: "A log without its
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
      meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
-     - Where it told of a whole copy, and `F` is still empty, go on with the next case.
+     - Where it told of a whole copy, nothing was written after it, and `F` is still empty, go on with the next case, and ask
+       for no other copy there: that one will do.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` and at `L` together to a new folder too,
        as the end of a program writes into the file, and write down its owner and its permissions. Then take "Have a running
        program give its rows" below with each program that has the database open, which also ends it, and then steps 3 and 5
