@@ -857,7 +857,13 @@ struct ReadLimit: Sendable {
     let isStillThere: Bool
   }
 
-  /// SQLite asks the system once, by the path, and compares the inode.
+  /// The file at its path right after SQLite had opened it: SQLite does not tell on which volume the file is that it has open.
+  /// Nil where the system found none there any more, and then the number alone counts.
+  private var itsFileOnceOpened: FileIdentity?
+
+  /// SQLite asks the system by the path, and compares the inode alone. Two volumes can give one number to two files, as two disks
+  /// that were made alike do, so the volume is asked for here, as it is for the log and the `-shm` file. Linux gives a volume its
+  /// number as it is mounted, and keeps it for as long as a file there is open, also where the folder is mounted a second time.
   var itsFile: ItsFile {
     var hasMoved: Int32 = 0
     let code = unsafe sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &hasMoved)
@@ -866,7 +872,9 @@ struct ReadLimit: Sendable {
         "a fault of OneSQLite: SQLite did not say whether the file it has open is still at its path (code \(code)); look at what the SQLite carried answers to SQLITE_FCNTL_HAS_MOVED"
       )
     }
-    return ItsFile(path: pathOfItsFile, isStillThere: hasMoved == 0)
+    let path = pathOfItsFile
+    let isOnItsVolume = itsFileOnceOpened == nil || itsFileOnceOpened == FileIdentity(at: path)
+    return ItsFile(path: path, isStillThere: hasMoved == 0 && isOnItsVolume)
   }
 
   /// Its bytes and the 0 that ends them, as in the two after it.
@@ -1258,6 +1266,7 @@ struct ReadLimit: Sendable {
           busyTimeout: busyTimeout))
     }
     unsafe handle = unsafe opened
+    itsFileOnceOpened = FileIdentity(at: pathOfItsFile)
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
     unsafe sqlite3_set_authorizer(handle, authorize, box)
     // PRAGMA busy_timeout reads 0 with a handler of the connection's own
@@ -1347,7 +1356,12 @@ struct ReadLimit: Sendable {
     ).map { row throws(SQLiteError) in try row["detail"] }
   }
 
+  /// Where another file is at the path, or none, SQLite copies no log and deletes none. But it looks by the number alone, and
+  /// deletes the log by its path: that of another database, where another disk was mounted there whose file has the same number.
+  /// So the volume is looked at here. The log stays then beside its file on its own disk, and the next open there reads both. A
+  /// disk that is mounted in the moment between this look and SQLite's own is not seen.
   func close() {
+    if !itsFile.isStillThere { setCopiesLogOnClose(false) }
     for entry in kept.values { unsafe entry.parsed.statement.finalize() }
     kept = [:]
     for statement in ownKept.values { unsafe statement.finalize() }

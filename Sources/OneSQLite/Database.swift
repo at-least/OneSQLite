@@ -169,9 +169,11 @@ public final class SQLiteDatabase: Sendable {
   /// The writer closes last, and SQLite then copies the log (the `-wal` file) into the database file and removes it, so that
   /// the file alone is the whole database. It does so only where nothing else has the file open, neither another program nor
   /// another `SQLiteDatabase` of this one, and where the copy can be made. Otherwise, as on a full disk, the log stays and may
-  /// hold the last committed writes, and nothing tells the caller; none is lost, as the next open reads both. Before a copy of
-  /// the file alone, call `emptyWriteAheadLog()`, which throws where it cannot copy the log, and then this, with no write of
-  /// any program from the first until the copy is made: one may be in the log alone again.
+  /// hold the last committed writes, and nothing tells the caller; none is lost, as the next open reads both. So it is too
+  /// where the file is not at its path, or where another disk is mounted over its own: the log stays beside it, and what is at
+  /// the path is left as it is. Before a copy of the file alone, call `emptyWriteAheadLog()`, which throws where it cannot copy
+  /// the log, and then this, with no write of any program from the first until the copy is made: one may be in the log alone
+  /// again.
   public func close() async {
     writer.stopTakingCalls()
     await readers.closeAndWait()
@@ -305,7 +307,8 @@ public final class SQLiteDatabase: Sendable {
   /// is for a program that looks before it confirms a write. Nothing is looked at by itself, between two calls or before the
   /// first.
   ///
-  /// The files are told by their numbers, so one that was moved and put back is not lost. The log and the
+  /// The files are told by their numbers and by the volume that they are on, so one that was moved and put back is not lost, nor
+  /// is one whose disk was away and is back, and one is where another disk was mounted over its own. The log and the
   /// `-shm` file cannot be missing by a close of another program, which leaves both while this one has the database open. These
   /// are not told:
   /// - a file, or a log, that was written over in its place, as by `cp`, or that was cut and has bytes left;
@@ -313,11 +316,11 @@ public final class SQLiteDatabase: Sendable {
   ///   log into it since: it has bytes again, or its length, and pages may be missing;
   /// - a log that was cut to no bytes by something else than SQLite, as `emptyWriteAheadLog()` leaves one so too;
   /// - a log or a `-shm` file that was put in the other's place in the moment between SQLite's open of it and the look at its
-  ///   number, both while the database was opened: it is taken for its own. The database's file has no such moment;
+  ///   number, both while the database was opened: it is taken for its own. The database's file has such a moment for a file
+  ///   of the same number alone, on another volume that is mounted in it;
   /// - what was lost before this open. So it is too with a `-shm` file that another database of the same process has open:
   ///   SQLite takes one such file for all connections of a process, and that one tells the loss;
-  /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves;
-  /// - a file with the same number on another volume that was mounted there.
+  /// - a link in the path given to the open that was pointed elsewhere since: the paths are those of the files themselves.
   ///
   /// On macOS a database on a FAT or exFAT volume may have its log named as replaced when it is not, as such a volume gives a
   /// file of no bytes, which a log is at first, another number than it has with its first byte.
