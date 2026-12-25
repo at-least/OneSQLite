@@ -87,23 +87,29 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called, but for those of the turn that the next point has. Inside it: `execute` (returns the count of rows its
   statement changed), `insert` (returns the id of the one row its INSERT made, read with a RETURNING of the rowid it
-  adds, or of the row updated where its ON CONFLICT … DO UPDATE updated one in place of the insert; an INSERT that may insert none, by OR IGNORE, ON CONFLICT DO NOTHING or
-  INSERT … SELECT, is run with `value` and a RETURNING of the id, `let id: Int64? = try
-  tx.value("INSERT … ON CONFLICT DO NOTHING RETURNING \"id\"")`, which gives nil where no row was inserted), and
-  everything a read has.
-- `db.write(turn: .beforeOrdinaryWritesThatWait) { tx in … }` goes before the writes that wait and were called without that
-  argument, and after those with it that wait already. It never interrupts the write under way. It is for a write that a
-  person waits for, as at the press of a button, in a program that has many others waiting. The ordinary ones wait without
-  end where writes of that turn come without a pause, so work that comes by itself does not take it.
-  `writeWithoutForeignKeys`, `vacuum()`, `emptyWriteAheadLog()` and `pagesWritten()` have no such argument and wait among the
-  ordinary writes, so a write of that turn goes before them too. A waiting write of either turn that is cancelled never runs, and
-  `close()` lets every write called before it, of either turn, run to its end.
+  adds, or of the row updated where its ON CONFLICT … DO UPDATE updated one in place of the insert; an INSERT that may
+  insert none, by OR IGNORE, ON CONFLICT DO NOTHING or INSERT … SELECT, is run with `value` and a RETURNING of the id,
+  `let id: Int64? = try tx.value("INSERT … ON CONFLICT DO NOTHING RETURNING \"id\"")`, which gives nil where no row was
+  inserted), and everything a read has.
+- `db.write(turn: .beforeOrdinaryWritesThatWait) { tx in … }` goes before the writes that wait and were called without
+  that argument, and after those with it that wait already. It never interrupts the write under way, and one that waits
+  for another program's lock is under way: every other write waits behind it, of either turn, for the `busyTimeout` of
+  the open at the longest. The turn is for a write that a person waits for, as at the press of a button, in a program
+  that has many others waiting. The ordinary ones wait without end where writes of that turn come without a pause, so
+  work that comes by itself does not take it. **A write of that turn does not see what the writes that it goes before
+  will write**: one that deletes a row which a waiting write inserts changes 0 rows, with no error, and the row is
+  there afterwards. Where it depends on one of them, await that one first. `writeWithoutForeignKeys`, `vacuum()`,
+  `emptyWriteAheadLog()` and `pagesWritten()` have no such argument and wait among the ordinary writes, so a write of
+  that turn goes before them too. A waiting write of either turn that is cancelled never runs, and `close()` lets every
+  write called before it, of either turn, run to its end.
 - Any number of calls may wait for the writer, or for one of the four readers: none is refused for their count. Each
   waiting call is kept in memory with what its body captured, and its caller waits for it, so the program's own callers
-  bound them. The caller of one that is cancelled goes on at once, and what its body captured is let go then. A program that
-  starts writes faster than the writer ends them, such as one that makes a task for each message it receives, awaits each
-  write before it starts the next, or keeps a fixed number under way: otherwise its memory grows with what waits. Many small
-  writes that belong together are one `write`, which also syncs once.
+  bound them. The caller of one that is cancelled goes on at once, and what its body captured is let go then. A small
+  entry that holds nothing of the caller's stays until its turn, which for an ordinary write may not come while writes
+  with the turn `.beforeOrdinaryWritesThatWait` come without a pause. A program that starts writes faster than the
+  writer ends them, such as one that makes a task for each message it receives, awaits each write before it starts the
+  next, or keeps a fixed number under way: otherwise its memory grows with what waits. Many small writes that belong
+  together are one `write`, which also syncs once.
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
@@ -187,8 +193,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A caller cancelled before its body starts gets `CancellationError` at once and the body never runs, also where the call
   waits for another program's lock: the transaction that then begins is empty and is rolled back. The calls behind it wait
   for that lock as they would have. A body that has started runs to its end (a read's limit apart), and its transaction
-  commits or rolls back as it would have. `vacuum()`, `emptyWriteAheadLog()` and `writeCopy(to:)` have no body: once the calls
-  before them have ended they run to their end, their waits for a lock included, whether or not the caller is cancelled.
+  commits or rolls back as it would have. `vacuum()`, `emptyWriteAheadLog()` and `writeCopy(to:)` have no body: once their
+  turn has come they run to their end, their waits for a lock included, whether or not the caller is cancelled.
   A write that must run even though its caller was cancelled (one that corrects a row after the cancel) is called inside
   `withTaskCancellationShield` (Linux, macOS 27, iOS 27) or, on an older system, in a task of its own:
   `try await Task { try await db.write { … } }.value`.

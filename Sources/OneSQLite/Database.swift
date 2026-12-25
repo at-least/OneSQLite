@@ -21,7 +21,8 @@ public enum SQLiteFile: Hashable, Sendable {
   case madeIfMissing
 }
 
-/// Which of the calls that wait for the one writer a `write` goes before. It never stops or interrupts the one under way.
+/// Which of the calls that wait for the one writer a `write` goes before. It never stops or interrupts the one under way, and one
+/// that waits for another program's lock is under way.
 public enum SQLiteWriteTurn: Hashable, Sendable {
   /// After every call that waits for the writer already. `writeWithoutForeignKeys`, `vacuum()`, `emptyWriteAheadLog()` and
   /// `pagesWritten()` always wait so.
@@ -32,6 +33,9 @@ public enum SQLiteWriteTurn: Hashable, Sendable {
   /// It is for a write that a person waits for, as at the press of a button, where a program has many others under way. **The
   /// ordinary ones wait without end where writes of this turn come without a pause**: nothing takes one of them out of its turn
   /// for having waited long. So work that comes by itself, as from a queue or a timer, is `ordinary`.
+  ///
+  /// **It does not see what the writes that it goes before will write.** One that deletes a row which a waiting write inserts
+  /// changes 0 rows, with no error, and the row is there afterwards. Where it depends on one of them, await that one first.
   case beforeOrdinaryWritesThatWait
 }
 
@@ -211,8 +215,9 @@ public final class SQLiteDatabase: Sendable {
   /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before `body` starts, also while the write
   /// waits for another program's lock: `CancellationError` at once, and `body` never runs. Once started, it runs to its end.
   ///
-  /// A cancelled write whose caller has gone on may hold the writer still: until its wait for another program's lock is over,
-  /// by the lock or by the end of the `busyTimeout`, every other write waits behind it, whatever its turn.
+  /// A write that waits for another program's lock is under way: until that wait is over, by the lock or by the end of the
+  /// `busyTimeout`, every other write waits behind it, whatever its turn. It is so too where its caller was cancelled and has gone
+  /// on.
   ///
   /// `body` runs on the writer's thread, outside the caller's task: a `@TaskLocal` has its default value there and
   /// `Task.isCancelled` is false. Read either before the call, into a constant `body` captures.

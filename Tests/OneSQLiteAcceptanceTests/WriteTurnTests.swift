@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import OneSQLite
+import OneSQLiteTesting
 import TestSupport
 import Testing
 
@@ -31,12 +32,17 @@ import Testing
       return Ending(task: task, ended: ended)
     }
 
-    /// A write that notes `name` once its body runs, and adds a row to `t`.
-    func write(_ name: String, turn: SQLiteWriteTurn) async -> Ending {
+    /// A write that notes `name` once its body runs, and adds a row to `t`. Where `turn` is nil it is called without the argument.
+    func write(_ name: String, turn: SQLiteWriteTurn?) async -> Ending {
       await call { [db, ran] in
-        try await db.write(turn: turn) { tx in
+        let body: @Sendable (SQLiteWriteTx) throws -> Void = { tx in
           ran.add(name)
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        }
+        if let turn {
+          try await db.write(turn: turn, body)
+        } else {
+          try await db.write(body)
         }
       }
     }
@@ -60,7 +66,7 @@ import Testing
   }
 
   private func inTheOrderTheyRan(
-    _ calls: [(name: String, turn: SQLiteWriteTurn)]
+    _ calls: [(name: String, turn: SQLiteWriteTurn?)]
   ) async throws -> [String] {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -77,15 +83,17 @@ import Testing
     }
   }
 
-  @Test func aWriteOfThatTurnGoesBeforeTheOrdinaryOnesThatWait() async throws {
+  @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBeforeThem() async throws {
     let ran = try await inTheOrderTheyRan([
-      ("ordinary 1", .ordinary), ("ordinary 2", .ordinary),
+      ("ordinary", .ordinary), ("without the argument", nil),
       ("a person's", .beforeOrdinaryWritesThatWait),
     ])
-    #expect(ran == ["a person's", "ordinary 1", "ordinary 2"])
+    #expect(ran == ["a person's", "ordinary", "without the argument"])
   }
 
-  @Test func writesOfThatTurnRunInTheOrderCalledAmongThemselves() async throws {
+  @Test func writesWithTheTurnBeforeOrdinaryWritesThatWaitRunInTheOrderCalledAmongThemselves()
+    async throws
+  {
     let ran = try await inTheOrderTheyRan([
       ("a person's 1", .beforeOrdinaryWritesThatWait), ("ordinary", .ordinary),
       ("a person's 2", .beforeOrdinaryWritesThatWait),
@@ -95,7 +103,9 @@ import Testing
   }
 
   /// The write under way is held inside a statement, which an interrupt of SQLite's would end.
-  @Test func aWriteOfThatTurnDoesNotInterruptTheOneUnderWay() async throws {
+  @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitDoesNotInterruptTheOneUnderWay()
+    async throws
+  {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let (latch, order, ran) = (Latch(), CallOrder(), Events())
@@ -178,7 +188,7 @@ import Testing
   }
 
   /// The rows deleted leave free pages, which the vacuum takes away.
-  @Test func aWriteOfThatTurnGoesBeforeAVacuumThatWaits() async throws {
+  @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBeforeAVacuum() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in
@@ -203,7 +213,9 @@ import Testing
     }
   }
 
-  @Test func aWriteOfThatTurnGoesBeforeAWriteWithoutForeignKeysAndTheEmptyingOfTheLogThatWait()
+  @Test
+  func
+    aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBeforeAWriteWithoutForeignKeysAndTheEmptyingOfTheLog()
     async throws
   {
     try await withScratch { folder in
@@ -227,6 +239,57 @@ import Testing
       #expect(ran.list == ["a person's, with a log", "without foreign keys"])
       #expect(try Data(contentsOf: log).isEmpty, "the log was emptied")
       await db.close()
+    }
+  }
+
+  /// `pagesWritten()` has no body in which to note its turn: what it counts tells which write went before it.
+  @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBeforeACountOfThePagesWritten()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let before = try await db.pagesWritten()
+      let waiting = try await CallsThatWait(on: db)
+      let ran = waiting.ran
+      let count = await waiting.call {
+        let pages = try await db.pagesWritten()
+        ran.add(pages > before ? "counted with the write" : "counted without the write")
+      }
+      let write = await waiting.write("a person's", turn: .beforeOrdinaryWritesThatWait)
+      try await waiting.letGo()
+      try await write.value(of: "the write called behind a pagesWritten()")
+      try await count.value(of: "the pagesWritten()")
+      #expect(ran.list == ["a person's", "counted with the write"])
+      await db.close()
+    }
+  }
+
+  /// That one is under way, though its body has not begun.
+  @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBehindOneThatWaitsForALock()
+    async throws
+  {
+    try await withScratch { folder in
+      let other = try await freshDatabase(folder)
+      let db = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist,
+        busyTimeout: longerThanPatience)
+      let (latch, order, ran) = (Latch(), CallOrder(), Events())
+      let holder = Task { try await other.write { _ in try latch.hold() } }
+      try await latch.waitEntered()
+      let underWay = try await callWaitingForALock {
+        try await db.write { _ in ran.add("the one that waits for the lock") }
+      }
+      let next = Task(executorPreference: order) {
+        try await db.write(turn: .beforeOrdinaryWritesThatWait) { _ in ran.add("the next") }
+      }
+      await order.allCalled()
+      latch.release()
+      try await holder.value
+      try await underWay.value
+      try await next.value
+      #expect(ran.list == ["the one that waits for the lock", "the next"])
+      await db.close()
+      await other.close()
     }
   }
 }
