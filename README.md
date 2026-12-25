@@ -1277,8 +1277,8 @@ programs are ended or run on.
    when `grep State /proc/<pid>/status` says `T (stopped)` for each of them. From then on none of them writes.
 2. Find the number of the file in `sudo ls -l /proc/<pid>/fd` of each of them. A deleted file is shown there with `(deleted)`
    after the path it had, which is a new one in place of `F` or `L` where it was renamed first. Of several numbers of one
-   file, which have the same first number in `sudo ls -lLi /proc/<pid>/fd`, take any one. Those with another first number
-   there are another file or log, also under the same name: take out each.
+   file, which have the same `DEVICE` and the same `NODE` in `sudo lsof -p <pid>`, take any one. Those of which one of the
+   two is another are another file or log, also under the same name: take out each.
 3. Look at its owner and its permissions with `sudo ls -lL /proc/<pid>/fd/<number>`, and write them down.
 4. Make one new folder for all that you take out here, and a further one for each different file or log of the same name. Run
    `sudo cp /proc/<pid>/fd/<number> <new folder>/<name>`, with the name of `F` for the file, the name of `L` for the log, and
