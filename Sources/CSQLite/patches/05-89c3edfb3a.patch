@@ -12,6 +12,10 @@ CVE: CVE-2026-154742
 SQLite's words:
   Fix a buffer overflow in fts5 when merging prefix indexes. Report 2026-12-16T02:03:22Z.
 
+No test of this package fails without the change of ext/fts5/fts5_buffer.c alone. AddressSanitizer shows what it mends,
+a buffer written past its end where an index is damaged, by the case 1.2 of SQLite's ext/fts5/test/fts5corruptD.test at
+89c3edfb3a.
+
 --- a/Sources/CSQLite/sqlite3.c
 +++ b/Sources/CSQLite/sqlite3.c
 @@ -252027,8 +252027,13 @@ static int sqlite3Fts5PoslistNext64(

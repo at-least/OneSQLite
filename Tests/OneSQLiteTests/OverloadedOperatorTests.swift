@@ -2,8 +2,9 @@ import CSQLite
 import Testing
 
 /// SQLite's check-in 72c47a9d75, by the statements of its fts5aux2.test 2.0 and 2.1: a program that gives FTS5 a function by the
-/// name of an operator has it called with the cursor of the operator's right side, which may have come to its end. The package
-/// adds no function, so the connection is SQLite's own.
+/// name of an operator has it called with the cursor of the operator's right side, which may have come to its end. It
+/// is also what holds the check of a cursor at its end that c4b3ee0d69 brought: e9fd3210bc took it out, and 72c47a9d75 put it
+/// back. The package adds no function, so the connection is SQLite's own.
 @Suite struct OverloadedOperatorTests {
   @Test func aCursorAtItsEndIsRefusedByAFunctionNamedAsAnOperator() throws {
     let db = try unsafe otherConnection(

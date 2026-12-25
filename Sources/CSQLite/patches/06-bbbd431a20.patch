@@ -12,6 +12,10 @@ CVE: CVE-2026-154739
 SQLite's words:
   Address another heap buffer overflow in fts5. Report 2026-12-16T02:05:18Z.
 
+No test of this package fails without the zero padding of ext/fts5/fts5_expr.c. AddressSanitizer shows what it mends, one
+byte read past the end of a buffer where an index is damaged, by the case 34.9.3 of SQLite's ext/fts5/test/fts5misc.test
+at bbbd431a20.
+
 --- a/Sources/CSQLite/sqlite3.c
 +++ b/Sources/CSQLite/sqlite3.c
 @@ -248585,6 +248585,14 @@ typedef sqlite3_uint64 u64;

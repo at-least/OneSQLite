@@ -4,8 +4,9 @@ import Testing
 
 /// The statements by which SQLite's own tests show the faults of FTS5 that the patches of Sources/CSQLite/patches mend. Each
 /// test names the check-in and the case of that check-in's test file. One of them fails where sqlite3.c has not the change of
-/// the check-in, in a patch or in the release. For 72c47a9d75 see OverloadedOperatorTests, as the package has no way to add a
-/// function.
+/// the check-in, in a patch or in the release. OverloadedOperatorTests has the test for 72c47a9d75, as the package has no way to
+/// add a function, and with it the one for the check of c4b3ee0d69, which the test here does not hold. Where a change has a
+/// place that no test holds, the head of its patch says so.
 @Suite(.timeLimit(.minutes(testLimitInMinutes))) struct SQLiteCheckInTests {
   /// Runs `body` in a write of a new database, which is one connection from its first statement to its last.
   private func inANewDatabase(_ body: @Sendable (SQLiteWriteTx) throws -> Void) async throws {
@@ -33,7 +34,9 @@ import Testing
   private let alphaBeta: SQL =
     "INSERT INTO t1 VALUES (replace(hex(zeroblob(1024)), '00', 'alpha beta '))"
 
-  /// c4b3ee0d69, fts5aux.test 18.2: `highlight()` is given the number of a cursor that has come to its end.
+  /// c4b3ee0d69, fts5aux.test 18.2 as that check-in has it: `highlight()` is given the number of a cursor that has come to its
+  /// end. This fails where sqlite3.c has neither that check-in nor e9fd3210bc, which refuses each number, whatever the cursor.
+  /// So it does not hold the check of a cursor at its end: OverloadedOperatorTests does.
   @Test func aCursorAtItsEndIsRefusedByAnAuxiliaryFunction() async throws {
     try await inANewDatabase { tx in
       try tx.execute("CREATE VIRTUAL TABLE t1 USING fts5(x)")
@@ -107,14 +110,17 @@ import Testing
   }
 
   /// 89c3edfb3a, fts5secure.test 11.1 and 11.2: a row deleted and put in again while fts5vocab reads the same index. The first
-  /// wrote a wrong rowid into the index, and the second memory that is not its own.
+  /// wrote a wrong rowid into the index, and the second memory that is not its own. An index with `detail=none` is read by a
+  /// function of its own, which the check-in mends too, with no case of its own for it: the row was not found there.
   @Test(
-    arguments: ["'aa aa'", "'aa ' || replace(hex(zeroblob(253)), '00', 'x ') || 'aa'"] as [SQL])
-  func aRowPutInAgainWhileItsIndexIsReadIsFound(_ body: SQL) async throws {
+    arguments: ["'aa aa'", "'aa ' || replace(hex(zeroblob(253)), '00', 'x ') || 'aa'"] as [SQL],
+    ["full", "none"] as [SQL])
+  func aRowPutInAgainWhileItsIndexIsReadIsFound(_ body: SQL, detail: SQL) async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in
-        try tx.execute("CREATE VIRTUAL TABLE ft USING fts5(body, content='')")
+        try tx.execute(
+          "CREATE VIRTUAL TABLE ft USING fts5(body, content='', detail=\(sql: detail))")
         try tx.execute("INSERT INTO ft (ft, rank) VALUES ('secure-delete', 1)")
         try tx.execute("INSERT INTO ft (rowid, body) VALUES (3, 'aa'), (4, 'zz')")
         try tx.execute("CREATE VIRTUAL TABLE vv USING fts5vocab(ft, instance)")
