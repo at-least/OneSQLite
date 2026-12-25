@@ -1171,9 +1171,10 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    - *Another disk is there than the one that belongs there, or that one is not mounted.* Go on to step 2.
    - *It was away, and is mounted there again.* What the path had meanwhile is hidden below the disk now. Look first what is
      at `F`.
-     - No file, an empty one, or one that counts as emptied, as "A log without its database" above says before its steps:
-       the database was lost on this disk, which is here. A program that ran on meanwhile is shown with the paths of its
-       file and its log without the beginning, as `/app.db`, which is no new name of either. Tell the owner of the data that
+     - No file, an empty one, one that counts as emptied, as "A log without its database" above says before its steps, or one
+       that was put there in place of the database, as somebody says, or as an error or a program said and nobody can deny:
+       the database was lost on this disk, which is here. A program that ran on meanwhile is shown with the paths of its file
+       and its log without the beginning, as `/app.db`, which is no new name of either. Tell the owner of the data that
        something can be hidden below the disk, and go back to the step that sent you here.
      - Any other file, also one into which a program on another machine wrote: take step 1 of "A log without its database"
        first. Then end by `sudo kill -KILL <pid>`, for the
