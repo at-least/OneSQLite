@@ -488,7 +488,8 @@ of "A log without its database" below.
      steps 3 to 5 here, as one whom the words of an error sent there.
    - *The file that the program has open is at `F`, and it or its log was emptied, cut or written over*: "A log without its
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
-     meant, but the third case. Its numbers are those at the path, and yet it alone has the rows. End nothing.
+     meant, but the case of two such files below. Its numbers are those at the path, and yet it alone has the rows. End
+     nothing.
      - Where it told of a whole copy, nothing was written after it, and `F` is still empty, go on with the next case, and ask
        for no other copy there: that one will do.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` and at `L` together to a new folder too,
