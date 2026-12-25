@@ -1180,8 +1180,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
        `sudo lsof -p <pid>` shows with the file, but neither `sudo lsof 'F'` nor `sudo lsof +L1` names: it made a database
        below the disk, and what it wrote stays there. Ask who runs the machine to look below the disk, as on Linux in a
        second place at which they mount the folder above by `sudo mount --bind`, copy what has bytes there together into one
-       new folder, and then move the files themselves to a further one. Then take step 3 with each other program that has
-       the database open, also with one that `sudo lsof 'F'` names, and step 5.
+       new folder, then move the files themselves to a further one, and unmount that second place again. Then take step 3
+       with each other program that has the database open, also with one that `sudo lsof 'F'` names, and step 5.
    - *Nobody can say which disk belongs there, and the table has no such line.* Tell the owner of the data so, and that the
      database can be whole on a disk that is not there. Go back to the step that sent you.
 2. **Save what is at the path now, before the disk is mounted.** The mount hides it, and does not delete it. A program that
