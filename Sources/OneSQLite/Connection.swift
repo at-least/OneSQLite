@@ -978,11 +978,15 @@ struct ReadLimit: Sendable {
       // where the file is away still its log may have gone with it, which nothing tells
       case .isLostAndTheFileWasAway: its.isStillThere ? lostLogCopiedNowhere : nil
       }
+    // SQLite's own path of the file has no link in it, so the caller's led to it by one where it leads elsewhere now, or to no
+    // name of a file while that file is at its own path still. Asked first: the file can be whole, and none where the link leads
+    let isALinkChanged = resolved.map { $0 != its.path } ?? its.isStillThere
+    let first = "`\(FileLayer.text(of: its.path))`"
     let met: String? =
-      if !isAFileThere {
+      if isALinkChanged {
+        "a link in the path was pointed from \(first) to \(isAFileThere ? "another file" : "a path where none is")"
+      } else if !isAFileThere {
         "the file was moved or deleted, and none is at the path"
-      } else if resolved != its.path {
-        "a link in the path was pointed to another file"
       } else if !its.isStillThere {
         "another file was put at the path"
       } else if lost == .log {
@@ -1000,9 +1004,10 @@ struct ReadLimit: Sendable {
     return Self.refusedToOpen(
       path, log: resolved.map(pathOfTheLog),
       saying: SQLiteLostLog.words(
-        ofWhatWasMet: [met, lostLog?.met].compactMap(\.self).joined(separator: "; "),
-        // where a link was changed, README's `F` is the file that it leads to now. By a path that names no file any more it is the
-        // one that was there
+        ofWhatWasMet: [met, lostLog?.met(beside: isALinkChanged ? first : "the file")]
+          .compactMap(\.self).joined(separator: "; "),
+        // where a link was changed, README's `F` is the file that it leads to now, and the one that had the log is named by the
+        // words above. By a path that names no file any more `F` is the one that was there
         log: pathOfTheLog(beside: resolved ?? its.path)),
       busyTimeout: busyTimeout, lostLog: lostLog)
   }

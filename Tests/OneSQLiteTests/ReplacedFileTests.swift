@@ -785,6 +785,7 @@ import Testing
       let link = folder.appending(path: "current").path
       try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "old")
       let path = link + "/" + name
+      let first = try realPath(old) + "/" + name
       VFSByFileName.once(in: old) {
         // SQLite follows the link before it opens the file: this open is the old file's, and the next is the new one's
         let isMoved = unsafe unlink(link) == 0 && symlink("new", link) == 0
@@ -792,8 +793,53 @@ import Testing
       }
       #expect(
         try refusal(of: path)
-          == words("a link in the path was pointed to another file", at: path))
+          == words("a link in the path was pointed from `\(first)` to another file", at: path))
       #expect(try await rows(at: path) == [2])
+    }
+  }
+
+  /// Where the link leads to as the open is refused.
+  enum Target: String, CaseIterable, CustomTestStringConvertible {
+    case anotherFile = "to another file"
+    case missing = "to a path where none is"
+    case itself = "back to itself, which names no file"
+    var testDescription: String { rawValue }
+  }
+
+  /// The writer copies the log into the file that it has open, which is at no path that the steps' `F` names. With a new target
+  /// that is missing the first file was neither moved nor deleted.
+  @Test(arguments: Target.allCases)
+  func whereALinkWasPointedElsewhereAndTheLogLostTheWordsNameTheFirstFileThatHasItsWrites(
+    _ target: Target
+  ) async throws {
+    try await withScratch { folder in
+      let (own, link) = (try realPath(folder), folder.appending(path: "link.db").path)
+      _ = try await killedDatabase("app.db", holding: 1, in: folder)
+      _ = try await killedDatabase("new.db", holding: 2, in: folder)
+      try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "app.db")
+      let failure = try refusal(ofTheOpenOf: link, for: .asItWasReplaced(orWhatIsBeside: .log)) {
+        try FileManager.default.removeItem(atPath: own + "/app.db-wal")
+        try FileManager.default.removeItem(atPath: link)
+        let name =
+          switch target {
+          case .anotherFile: "new.db"
+          case .missing: "missing.db"
+          case .itself: "link.db"
+          }
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: name)
+      }
+      let first = "`\(own)/app.db`"
+      let (isAnother, f) = (
+        target == .anotherFile,
+        target == .itself ? "app.db" : target == .missing ? "missing.db" : "new.db"
+      )
+      #expect(
+        try failure.message
+          == words(
+            "a link in the path was pointed from \(first) to \(isAnother ? "another file" : "a path where none is"); the log beside \(first) was deleted, or another was put in its place, and this open has copied the writes of the log from before into \(first), which is a mix of two databases now where another had been written over it",
+            at: own + "/" + f))
+      #expect(try failure.lostLog == lost(own + "/app.db", .copied))
+      #expect(try await rows(at: own + "/app.db") == [1])
     }
   }
 }

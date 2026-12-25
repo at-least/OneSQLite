@@ -31,24 +31,27 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     self.writes = writes
   }
 
-  var met: String {
+  /// `file`: how the words call the database's file, which is not the one that the steps call `F` where a link was changed.
+  func met(beside file: String) -> String {
     let became =
       switch writes {
       case .copied:
-        "this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it"
+        "this open has copied the writes of the log from before into \(file), which is a mix of two databases now where another had been written over it"
       case .copiedInPart(let pages, let copied):
-        "of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
+        "of the \(pages) pages in the log from before this open could copy \(copied) into \(file), as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
       case .notCopied(let code, let message):
-        "the writes of the log from before were not copied into the file: \(message) (\(code)); they are lost where no other program has that log open"
+        "the writes of the log from before were not copied into \(file): \(message) (\(code)); they are lost where no other program has that log open"
       }
-    return "the log beside the file was deleted, or another was put in its place, and \(became)"
+    return "the log beside \(file) was deleted, or another was put in its place, and \(became)"
   }
 
   /// What was met, what is safe, where the steps are, and which files they mean by `F` and `L`: the whole of what a person has to
-  /// be told of it. The refused open's own message has these words too. But where a link in the path was pointed to another file
-  /// during the open as well, its message says that too, and names as `F` the file to which the link leads now, and these words
-  /// the one that had the log.
-  public var description: String { Self.words(ofWhatWasMet: met, log: path) }
+  /// be told of it. The refused open's own message has these words too. But where a link in the path was pointed elsewhere during
+  /// the open as well, its message says that too, with the path of the file that had the log, and names as `F` the one to which the
+  /// link leads now; these words call the one that had the log so.
+  public var description: String {
+    Self.words(ofWhatWasMet: met(beside: "the file"), log: path)
+  }
 
   /// Of every open that found not the same files for all its connections. `log` is where that of the file at the path is, or would
   /// be.

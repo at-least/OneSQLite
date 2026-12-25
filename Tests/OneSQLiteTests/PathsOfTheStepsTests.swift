@@ -156,7 +156,10 @@ import Testing
         try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: "new.db")
       }
       let lostLog = try #require(failure.lostLog)
-      #expect(failure.message.contains("a link in the path was pointed to another file; the log "))
+      #expect(
+        failure.message.contains(
+          "a link in the path was pointed from `\(own)/app.db` to another file; ")
+      )
       #expect(failure.message.contains("the path they call F is `\(own)/new.db`,"))
       #expect(lostLog.description.contains("the path they call F is `\(own)/app.db`,"))
     }
