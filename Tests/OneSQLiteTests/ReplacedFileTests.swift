@@ -343,19 +343,25 @@ import Testing
     }
   }
 
-  /// The failure of an open whose log goes right before its PRAGMA of that number, with the path that it opened, and how many
-  /// it came to.
-  private func openLosingItsLog(beforePragma number: Int?, in folder: URL) async throws
+  /// The failure of an open whose log or `-shm` file, by the `end` of its name, goes right before its PRAGMA of that number,
+  /// with the path that it opened, and how many it came to. As where another program opened the database then, a new file is
+  /// put in its place if `isReplaced`.
+  private func openDatabase(
+    losing end: String, beforePragma number: Int?, isReplaced: Bool = false, in folder: URL
+  ) async throws
     -> (path: String, failure: SQLiteFailure?, pragmas: Int)
   {
-    let own = folder.appending(path: number.map(String.init) ?? "whole")
+    // by its last name alone the acts of `VFSByFileName` tell a folder, and the tests run side by side
+    let own = folder.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: own, withIntermediateDirectories: false)
     let path = try await killedDatabase(VFSByFileName.actedOnAtEachPragma, holding: 1, in: own)
     let pragmas = Counter()
     VFSByFileName.once(in: own) {
       pragmas.add()
       guard pragmas.now == number else { return SQLITE_OK }
-      return unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
+      guard unsafe unlink(path + end) == 0 else { return SQLITE_IOERR }
+      let isThere = !isReplaced || FileManager.default.createFile(atPath: path + end, contents: nil)
+      return isThere ? SQLITE_OK : SQLITE_IOERR
     }
     return (path, failure(ofTheOpenOf: path), pragmas.now)
   }
@@ -365,17 +371,41 @@ import Testing
   @Test func aLogThatGoesAtAnyMomentOfAnOpenRefusesItWithTheSameError() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      let whole = try await openLosingItsLog(beforePragma: nil, in: folder)
+      let whole = try await openDatabase(losing: "-wal", beforePragma: nil, in: folder)
       #expect(whole.failure == nil)
       try #require(whole.pragmas > 5, "want one of the writer and one of each of four readers")
       for number in 2...whole.pragmas {
-        let open = try await openLosingItsLog(beforePragma: number, in: folder)
+        let open = try await openDatabase(losing: "-wal", beforePragma: number, in: folder)
         #expect(
           try open.failure?.message
             == words(Self.logIsLost + Self.itsLogIsInTheFile, at: open.path),
           "lost before PRAGMA \(number) of \(whole.pragmas)")
         #expect(try open.failure?.lostLog == lost(open.path, .copied))
         #expect(open.failure?.code == SQLITE_MISUSE)
+      }
+    }
+  }
+
+  /// The writer has the `-shm` file open from its first PRAGMA on, and each connection of the process shares it: an open that took
+  /// the one that is at the path later for its own would write beside another program, neither knowing of the other.
+  @Test(arguments: [false, true])
+  func aSharedMemoryThatGoesAtAnyMomentOfAnOpenRefusesItWithTheSameError(_ isReplaced: Bool)
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let whole = try await openDatabase(losing: "-shm", beforePragma: nil, in: folder)
+      #expect(whole.failure == nil)
+      try #require(whole.pragmas > 5, "want one of the writer and one of each of four readers")
+      for number in 2...whole.pragmas {
+        let open = try await openDatabase(
+          losing: "-shm", beforePragma: number, isReplaced: isReplaced, in: folder)
+        #expect(
+          try open.failure?.message == words(Self.sharedMemoryIsLost, at: open.path),
+          "lost before PRAGMA \(number) of \(whole.pragmas)")
+        #expect(open.failure?.lostLog == nil)
+        #expect(open.failure?.code == SQLITE_MISUSE)
+        #expect(try await rows(at: open.path) == [1])
       }
     }
   }
@@ -479,8 +509,7 @@ import Testing
         isLost
           ? nil
           : "another log or none was beside the file for a time, and the one from before is there again"
-      case .sharedMemory:
-        "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
+      case .sharedMemory: ReplacedFileTests.sharedMemoryIsLost
       }
     }
   }
@@ -555,6 +584,8 @@ import Testing
 
   private static let fileWasAway =
     "the file was away from its path at that moment, and nothing was copied"
+  private static let sharedMemoryIsLost =
+    "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
   private static let logIsLost =
     "the log beside the file was deleted, or another was put in its place, "
   private static let itsLogIsInTheFile =
@@ -645,9 +676,7 @@ import Testing
       #expect(refused.lostLog == nil)
       #expect(
         try refused.words
-          == words(
-            "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows",
-            at: path))
+          == words(Self.sharedMemoryIsLost, at: path))
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log, "the log is as it was")
       #expect(try await rows(at: path) == [1])
     }

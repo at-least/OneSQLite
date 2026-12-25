@@ -887,8 +887,7 @@ struct ReadLimit: Sendable {
   /// files were lost would open another log then, or none, and could give no row. So the open has each connection read once.
   func openLog() throws(SQLiteError) {
     _ = try pragma("PRAGMA schema_version", during: .open)
-    noteItsLog()
-    itsSharedMemory = FileIdentity(at: pathOfItsSharedMemory)
+    noteWhatIsBesideIt()
   }
 
   private var pathOfItsLog: [CChar] {
@@ -903,13 +902,15 @@ struct ReadLimit: Sendable {
   /// The log at its path right after the statement by which this connection opened it: SQLite does not tell which file it has
   /// open as its log. Nil where none was there any more, and before. Another put there between the two is taken for its own.
   private(set) var itsLog: FileIdentity?
-  private var hasNotedItsLog = false
+  private var hasNotedWhatIsBesideIt = false
 
-  /// Once, and not again where nothing was there: what is at the path later is not the file that this connection has.
-  private func noteItsLog() {
-    guard !hasNotedItsLog, unsafe logThatIsOpen != nil else { return }
-    hasNotedItsLog = true
+  /// Once, right after the statement by which SQLite opened both, and not again where nothing was there: what is at a path later is
+  /// not the file that this connection has.
+  private func noteWhatIsBesideIt() {
+    guard !hasNotedWhatIsBesideIt, unsafe logThatIsOpen != nil else { return }
+    hasNotedWhatIsBesideIt = true
     itsLog = FileIdentity(at: pathOfItsLog)
+    itsSharedMemory = FileIdentity(at: pathOfItsSharedMemory)
   }
 
   /// Where this connection has a log open that is gone from its path, or another is there. One that has none open lost none, as
@@ -1185,7 +1186,7 @@ struct ReadLimit: Sendable {
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
     let pages = try pragma("PRAGMA page_count", during: .open)
     // SQLite has the log open from this statement on, where the file is in WAL
-    noteItsLog()
+    noteWhatIsBesideIt()
     if pages == "0", file == .mustExist {
       throw .emptyFile(path: path, log: ownLog)
     }
@@ -1323,7 +1324,7 @@ struct ReadLimit: Sendable {
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
       // of a statement that failed once SQLite had opened the log by it
-      noteItsLog()
+      noteWhatIsBesideIt()
       // a reader has read nothing yet, and so has no log that it could have lost
       throw SQLiteDatabase.refusal(
         path, for: .byTheOwnChecks(refusalToOpen(path, for: error)), closing: self, and: [])
