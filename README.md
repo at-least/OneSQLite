@@ -1179,13 +1179,13 @@ the machine or by a line of its own table of mounts, and never by what is or is 
        and its log without the beginning, as `/app.db`, which is no new name of either. Tell the owner of the data that
        something can be hidden below the disk, and go back to the step that sent you here.
      - Any other file, also one into which a program on another machine wrote: take step 1 of "A log without its database"
-       first. Then end by `sudo kill -KILL <pid>`, for the
-       reason in step 3, each program that was started while the disk was away, as `ps -o lstart= -p <pid>` tells, and that
-       `sudo lsof -p <pid>` shows with the file, but neither `sudo lsof 'F'` nor `sudo lsof +L1` names: it made a database
-       below the disk, and what it wrote stays there. Ask who runs the machine to look below the disk, as on Linux in a
-       second place at which they mount the folder above by `sudo mount --bind`, copy what has bytes there together into one
-       new folder, then move the files themselves to a further one, and unmount that second place again. Then take step 3
-       with each other program that has the database open, also with one that `sudo lsof 'F'` names, and step 5.
+       first. Then end by `sudo kill -KILL <pid>`, for the reason in step 3, each program that was started while the disk was
+       away, as `ps -o lstart= -p <pid>` tells, and that `sudo lsof -p <pid>` shows with the file, but neither
+       `sudo lsof 'F'` nor `sudo lsof +L1` names: it made a database below the disk, and what it wrote stays there. Ask who
+       runs the machine to look below the disk, as on Linux in a second place at which they mount the folder above by
+       `sudo mount --bind`, copy what has bytes there together into one new folder, then move the files themselves to a
+       further one, and unmount that second place again. Then take step 3 with each other program that has the database open,
+       also with one that `sudo lsof 'F'` names, and step 5.
    - *Nobody can say which disk belongs there, and the table has no such line.* Tell the owner of the data so, and that the
      database can be whole on a disk that is not there. Go back to the step that sent you.
 2. **Save what is at the path now, before the disk is mounted.** The mount hides it, and does not delete it. A program that
