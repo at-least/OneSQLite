@@ -5,7 +5,10 @@
   Linux's runs at a push to main, on GitHub's machine (.github/workflows/gate.yml, OneGate's workflow). macOS's runs by night
   on the tip of main, by `fleet gates`, or is sent for a commit of main before a tag, by `fleet gate macos one-sqlite <commit>`.
   Each notes the commit's pass, and a tag waits for `one-gate passed <commit>` to say so for both; a run by hand before a tag
-  notes it only as `one-gate test --all --note`. It needs the network. Built and gated on boss (x86_64).
+  notes it only as `one-gate test --all --note`. It needs the network. Linux's half is built and gated on x86_64. What a
+  checkout holds, a change not committed yet too, is run on a Linux worker by `on-worker one-gate test` (dotfiles
+  bin/on-machine), as macOS's half is by `on-mini` ("On macOS" below). The whole gate of a commit of main is sent by
+  `fleet gate linux one-sqlite <commit>` or `fleet gate macos one-sqlite <commit>`.
 - A rule on the repository's own files that no regex over lines says whole is a test in Tests/RepositoryTests, whose
   error says what to write; the tests of scripts/ stand there too. one-gate.json runs each of its suites as a check.
 - NOTICE's first section and Tests/OneSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never
