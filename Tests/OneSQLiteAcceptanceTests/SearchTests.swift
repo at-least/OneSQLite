@@ -49,8 +49,12 @@ import Testing
     }
   }
 
-  private static let wayOfAnIndexThatDoesNotFit =
-    "; a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, or fails, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Then, if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file, and make the index again in the file that they end with"
+  /// `folder` holds the database of `freshDatabase(_:)`.
+  private static func wayOfAnIndexThatDoesNotFit(in folder: URL) throws -> String {
+    let file = try realPath(folder.appending(path: "test.db"))
+    return
+      "; a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, or fails, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Then, if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file, and make the index again in the file that they end with; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`"
+  }
   private static let search: SQL =
     "SELECT \"title\" FROM \"notes_fts\" WHERE \"notes_fts\" MATCH 'blue'"
   private static let check: SQL = "PRAGMA integrity_check"
@@ -84,7 +88,7 @@ import Testing
       let db = try await freshDatabaseWithAnIndexThatDoesNotFit(folder)
       let words = try await wordsOfTheSearch(in: db)
       #expect(words.hasPrefix("SQLite failed (267)"))
-      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      #expect(try words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit(in: folder)), "\(words)")
       let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
       #expect(answers == ["ok"])
       try await db.write { tx in try tx.execute(Self.rebuild) }
@@ -145,13 +149,13 @@ import Testing
       try await db.write { tx in try tx.execute(broken.breaking) }
       let words = try await wordsOfTheSearch(in: db)
       #expect(words.hasPrefix("SQLite failed (267)"), "\(words)")
-      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      #expect(try words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit(in: folder)), "\(words)")
       let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
       let ofTheIndex = ["malformed inverted index for FTS5 table", "fts5: "]
       #expect(
         answers.allSatisfy { line in ofTheIndex.contains { line.hasPrefix($0) } }, "\(answers)")
       for beginning in ofTheIndex {
-        #expect(Self.wayOfAnIndexThatDoesNotFit.contains("\"\(beginning)\""))
+        #expect(try Self.wayOfAnIndexThatDoesNotFit(in: folder).contains("\"\(beginning)\""))
       }
       try await db.write { tx in try tx.execute(Self.rebuild) }
       let titles: [String] = try await db.read { tx in try tx.values(Self.search) }
@@ -239,7 +243,7 @@ import Testing
       let db = try await damaged(folder)
       let words = try await wordsOfTheSearch(in: db)
       #expect(words.hasPrefix("SQLite failed (267)"))
-      #expect(words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit), "\(words)")
+      #expect(try words.hasSuffix(Self.wayOfAnIndexThatDoesNotFit(in: folder)), "\(words)")
       let answers: [String] = try await db.read { tx in try tx.values(Self.check) }
       #expect(answers != ["ok"])
       #expect(answers.contains { $0.contains("2nd reference to page") }, "\(answers)")

@@ -79,9 +79,13 @@ import Testing
     SQLiteLostLog(path: try realPath(URL(filePath: path)) + "-wal", writes: writes)
   }
 
-  /// What was met, what is safe whatever that was, and where README has the steps: no step stands in the error.
-  private func words(_ met: String) -> String {
-    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
+  /// What was met, what is safe whatever that was, where README has the steps, and which files these mean: no step stands in the
+  /// error. A link can lead to the folder of `path`, and none stands at `path` itself.
+  private func words(_ met: String, at path: String) throws -> String {
+    let path = URL(filePath: path)
+    let file = try realPath(path.deletingLastPathComponent()) + "/" + path.lastPathComponent
+    return
+      "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`"
   }
   private static let another = "another file was put at the path"
   private static let isBack =
@@ -104,7 +108,7 @@ import Testing
       try FileManager.default.moveItem(
         atPath: try await made("old.db", holding: 1, in: folder), toPath: path)
       VFSByFileName.once(in: folder) { unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
-      #expect(refusal(of: path) == words(Self.another))
+      #expect(try refusal(of: path) == words(Self.another, at: path))
       #expect(
         try openPaths().filter { $0.contains(folder.lastPathComponent) } == [],
         "what the refused open had opened is closed again")
@@ -121,7 +125,7 @@ import Testing
       let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       VFSByFileName.once(in: folder) { unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR }
-      #expect(refusal(of: path) == words(Self.another))
+      #expect(try refusal(of: path) == words(Self.another, at: path))
       let away = folder.appending(path: "away").path
       try FileManager.default.createDirectory(atPath: away, withIntermediateDirectories: false)
       try FileManager.default.moveItem(atPath: path + "-wal", toPath: away + "/old-wal")
@@ -141,7 +145,7 @@ import Testing
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
       let refused = refusalAndLostLog(of: path)
-      #expect(refused.words == words(Self.another))
+      #expect(try refused.words == words(Self.another, at: path))
       // the log of the old file is gone too, and the documentation of `lostLog` says that it does not tell so here
       #expect(refused.lostLog == nil)
       #expect(try await rows(at: path) == [2])
@@ -178,8 +182,8 @@ import Testing
         return unsafe acts.now == 1 || rename(path, away) == 0 ? SQLITE_OK : SQLITE_IOERR
       }
       #expect(
-        refusal(of: path, readers: 1)
-          == words("the file was moved or deleted, and none is at the path"))
+        try refusal(of: path, readers: 1)
+          == words("the file was moved or deleted, and none is at the path", at: path))
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         try SQLiteDatabase(path: path, file: .mustExist)
       }
@@ -228,8 +232,8 @@ import Testing
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
       #expect(
-        refusal(of: path, readers: 1)
-          == words(Self.isBack))
+        try refusal(of: path, readers: 1)
+          == words(Self.isBack, at: path))
       #expect(try await rows(at: path) == [1])
     }
   }
@@ -249,7 +253,7 @@ import Testing
         return isMoved ? SQLITE_OK : SQLITE_IOERR
       }
       let refused = refusalAndLostLog(of: path, readers: 1)
-      #expect(refused.words == words(Self.isBack))
+      #expect(try refused.words == words(Self.isBack, at: path))
       #expect(refused.lostLog == nil)
       #expect(acts.now == 2)
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
@@ -277,8 +281,8 @@ import Testing
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
       #expect(
-        refusal(of: path, readers: 1)
-          == words(Self.isBack + "; " + Self.logIsLost + Self.itsLogIsInTheFile))
+        try refusal(of: path, readers: 1)
+          == words(Self.isBack + "; " + Self.logIsLost + Self.itsLogIsInTheFile, at: path))
       #expect(acts.now == 2)
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
     }
@@ -301,7 +305,7 @@ import Testing
         return isLost ? SQLITE_OK : SQLITE_IOERR
       }
       let refused = refusalAndLostLog(of: path)
-      #expect(refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile))
+      #expect(try refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
       #expect(try refused.lostLog == lost(path, .copied))
       #expect(refused.lostLog?.description == refused.words)
       if isReplaced {
@@ -331,10 +335,9 @@ import Testing
         return isLost ? SQLITE_OK : SQLITE_IOERR
       }
       #expect(
-        refusal(of: path)
+        try refusal(of: path)
           == words(
-            Self.logIsLost + Self.itsLogIsInTheFile
-          ))
+            Self.logIsLost + Self.itsLogIsInTheFile, at: path))
       if isReplaced { try FileManager.default.removeItem(atPath: path + "-wal") }
       #expect(try await rows(at: path) == [1, 100, 101, 102])
     }
@@ -368,7 +371,7 @@ import Testing
         #expect(failure.lostLog == nil)
       case .isGone:
         #expect(failure.code == SQLITE_MISUSE)
-        #expect(failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile))
+        #expect(try failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
         #expect(try failure.lostLog == lost(path, .copied))
       }
     }
@@ -406,10 +409,11 @@ import Testing
       #expect(failure.code == SQLITE_MISUSE)
       if isTheFileGoneToo {
         #expect(
-          failure.message == words("the file was moved or deleted, and none is at the path"))
+          try failure.message
+            == words("the file was moved or deleted, and none is at the path", at: path))
         #expect(failure.lostLog == nil)
       } else {
-        #expect(failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile))
+        #expect(try failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
         #expect(try failure.lostLog == lost(path, .copied))
       }
     }
@@ -463,7 +467,8 @@ import Testing
     try await withScratch { folder in
       let path = try await killedDatabase("app.db", holding: 1, in: folder)
       let failure = try refusal(ofTheOpenOf: path, for: met.refused) {}
-      #expect(failure.message == words(try #require(met.words(whereTheLogIsLost: false))))
+      #expect(
+        try failure.message == words(try #require(met.words(whereTheLogIsLost: false)), at: path))
       #expect(failure.lostLog == nil)
       #expect(try await rows(at: path) == [1])
     }
@@ -491,10 +496,10 @@ import Testing
         Self.logIsLost
         + "and SQLite could not copy the writes of the log from before into the file: \(Self.fileWasAway) (1032); they are lost where no other program has that log open"
       #expect(
-        failure.message
+        try failure.message
           == words(
             [met.words(whereTheLogIsLost: true), ofTheLog].compactMap(\.self)
-              .joined(separator: "; ")))
+              .joined(separator: "; "), at: path))
       #expect(
         try failure.lostLog
           == lost(path, .notCopied(code: 1032, message: Self.fileWasAway)))
@@ -553,10 +558,10 @@ import Testing
       let ofTheLog = Self.logIsLost + Self.itsLogIsInTheFile
       let refused = refusalAndLostLog(of: path, readers: 1)
       #expect(
-        refused.words
+        try refused.words
           == (way == .aReaderIsRefused
-            ? "unable to open database file; " + words(ofTheLog)
-            : words(Self.isBack + "; " + ofTheLog)))
+            ? "unable to open database file; " + words(ofTheLog, at: path)
+            : words(Self.isBack + "; " + ofTheLog, at: path)))
       #expect(try refused.lostLog == lost(path, .copied))
       #expect(acts.now == (way == .aReaderIsRefused ? 1 : 2))
       #expect(try await rows(at: path) == [1, 100, 101])
@@ -602,10 +607,10 @@ import Testing
       let refused = refusalAndLostLog(of: path)
       #expect(refused.lostLog == nil)
       #expect(
-        refused.words
+        try refused.words
           == words(
-            "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows"
-          ))
+            "the -shm file beside the file was deleted, or another was put in its place: it holds no row, but by two of them two programs write over each other's rows",
+            at: path))
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log, "the log is as it was")
       #expect(try await rows(at: path) == [1])
     }
@@ -644,11 +649,11 @@ import Testing
       #expect(copied < pages)
       #expect(try lostLog == lost(path, .copiedInPart(pages: pages, copied: copied)))
       #expect(
-        refused
+        try refused
           == words(
             Self.logIsLost
-              + "and of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still"
-          ))
+              + "and of the \(pages) pages in the log from before this open could copy \(copied) into the file, as a read under way elsewhere holds the rest back: only the programs that have that log open have those still",
+            at: path))
       latch.release()
       try await read.value
       #expect(try await rowCountOfT(in: db) == 2)
@@ -671,11 +676,11 @@ import Testing
         try refused.lostLog
           == lost(path, .notCopied(code: 13, message: "database or disk is full")))
       #expect(
-        refused.words
+        try refused.words
           == words(
             Self.logIsLost
-              + "and SQLite could not copy the writes of the log from before into the file: database or disk is full (13); they are lost where no other program has that log open"
-          ))
+              + "and SQLite could not copy the writes of the log from before into the file: database or disk is full (13); they are lost where no other program has that log open",
+            at: path))
     }
   }
 
@@ -720,8 +725,8 @@ import Testing
         return isMoved ? SQLITE_OK : SQLITE_IOERR
       }
       #expect(
-        refusal(of: path)
-          == words("a link in the path was pointed to another file"))
+        try refusal(of: path)
+          == words("a link in the path was pointed to another file", at: path))
       #expect(try await rows(at: path) == [2])
     }
   }

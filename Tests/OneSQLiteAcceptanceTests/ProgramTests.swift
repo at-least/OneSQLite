@@ -58,7 +58,8 @@ import Testing
           try await damaged.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") as [Int] }
         }
         #expect(
-          refused?.description.hasSuffix("#read-the-rows-out-of-a-damaged-file") == true)
+          refused?.description.contains(
+            "#read-the-rows-out-of-a-damaged-file; the path they call F is ") == true)
         await damaged.close()
 
         let statements = folder.appending(path: "recovered.sql")

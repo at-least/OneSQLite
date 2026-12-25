@@ -727,7 +727,7 @@ struct ReadLimit: Sendable {
       path: path, log: log,
       SQLiteFailure(
         code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
-        busyTimeout: busyTimeout, lostLog: lostLog))
+        busyTimeout: busyTimeout, log: log, lostLog: lostLog))
   }
 
   private static let whatLimitsThreads: String = {
@@ -993,10 +993,16 @@ struct ReadLimit: Sendable {
       } else {
         "another file or none was at the path for a time, and the one from before is there again"
       }
+    func pathOfTheLog(beside file: [CChar]) -> String {
+      FileLayer.text(of: FileLayer.path("-wal", beside: file))
+    }
     return Self.refusedToOpen(
-      path, log: resolved.map { FileLayer.text(of: FileLayer.path("-wal", beside: $0)) },
+      path, log: resolved.map(pathOfTheLog),
       saying: SQLiteLostLog.words(
-        ofWhatWasMet: [met, lostLog?.met].compactMap(\.self).joined(separator: "; ")),
+        ofWhatWasMet: [met, lostLog?.met].compactMap(\.self).joined(separator: "; "),
+        // where a link was changed, README's `F` is the file that it leads to now. By a path that names no file any more it is the
+        // one that was there
+        log: pathOfTheLog(beside: resolved ?? its.path)),
       busyTimeout: busyTimeout, lostLog: lostLog)
   }
 
@@ -1092,7 +1098,7 @@ struct ReadLimit: Sendable {
       SQLiteFailure(
         code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
         message: unsafe String(cString: strerror(reason)), sql: "", step: .open,
-        busyTimeout: busyTimeout))
+        busyTimeout: busyTimeout, log: log))
   }
 
   private static func isOfNoFile(_ errno: Int32) -> Bool { errno == ENOENT || errno == ENOTDIR }
@@ -1154,7 +1160,7 @@ struct ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call L is `\(ownLog)`, and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
+        "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
@@ -1224,7 +1230,7 @@ struct ReadLimit: Sendable {
       SQLiteFailure(
         code: code & 0xff, extendedCode: code,
         message: unsafe String(cString: sqlite3_errstr(code)), sql: "", step: step,
-        busyTimeout: busyWait.timeout))
+        busyTimeout: busyWait.timeout, log: ownLog))
   }
 
   /// Whether SQLite, as the last connection closes, copies the log into the file and deletes it: it does so also where
@@ -1259,11 +1265,12 @@ struct ReadLimit: Sendable {
         file != .madeIfMissing && Self.isOfNoFile(reason)
         && (reason == ENOTDIR || FileLayer.resolved(path) != nil)
       if isMissing { throw Self.refusedAsNoFile(path) }
+      let log = Self.log(ofDatabaseAt: path)
       throw .cannotOpen(
-        path: path, log: Self.log(ofDatabaseAt: path),
+        path: path, log: log,
         SQLiteFailure(
           code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
-          busyTimeout: busyTimeout))
+          busyTimeout: busyTimeout, log: log))
     }
     unsafe handle = unsafe opened
     itsFileOnceOpened = FileIdentity(at: pathOfItsFile)
@@ -1669,7 +1676,7 @@ struct ReadLimit: Sendable {
     func refused(_ refusal: NewCopy.Refusal) -> SQLiteFailure {
       SQLiteFailure(
         code: refusal.code & 0xff, extendedCode: refusal.code, message: refusal.words, sql: "",
-        step: .writeCopy, busyTimeout: busyWait.timeout)
+        step: .writeCopy, busyTimeout: busyWait.timeout, log: ownLog)
     }
     if let words = Self.wordsOfNoFile(path) {
       throw .cannotWriteCopy(path: path, refused(NewCopy.Refusal(words)))
@@ -1697,7 +1704,7 @@ struct ReadLimit: Sendable {
       code: SQLITE_IOERR, extendedCode: Self.shortRead,
       message:
         "the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them",
-      sql: "", step: .writeCopy, busyTimeout: busyWait.timeout)
+      sql: "", step: .writeCopy, busyTimeout: busyWait.timeout, log: ownLog)
     // before the memory is let go: this connection can be the last to have a row in it, and no copy comes of such a file
     do throws(SQLiteError) {
       if try lacksPagesForACopy() { return pagesAreGone }
@@ -1734,7 +1741,7 @@ struct ReadLimit: Sendable {
         failure = SQLiteFailure(
           code: SQLITE_INTERNAL, extendedCode: SQLITE_INTERNAL,
           message: "PRAGMA query_only answers \(state) after it was set ON, wanted 1", sql: "",
-          step: .writeCopy, busyTimeout: busyWait.timeout)
+          step: .writeCopy, busyTimeout: busyWait.timeout, log: ownLog)
       }
     } catch {
       failure = failure ?? Self.failure(of: error).told(as: .writeCopy, sql: "")
@@ -1865,7 +1872,7 @@ struct ReadLimit: Sendable {
     func notEmptied(_ code: Int32, _ message: String) -> SQLiteFailure {
       SQLiteFailure(
         code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog,
-        busyTimeout: busyWait.timeout)
+        busyTimeout: busyWait.timeout, log: ownLog)
     }
     let wait = "for the whole wait of \(busyWait.timeout)"
     var frames: Int32 = 0
@@ -2548,6 +2555,6 @@ struct ReadLimit: Sendable {
     SQLiteFailure(
       code: code & 0xff, extendedCode: code,
       message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement,
-      busyTimeout: busyWait.timeout)
+      busyTimeout: busyWait.timeout, log: ownLog)
   }
 }

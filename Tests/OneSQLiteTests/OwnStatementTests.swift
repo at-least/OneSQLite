@@ -9,20 +9,21 @@ import Testing
   /// SQLite has no way to make one of the package's own statements fail on purpose: one that cannot run stands for it.
   @Test func aFailureOfAStatementOfThePackageInsideACallNamesTheCallersStatement() async throws {
     try await withScratch { folder in
+      let path = folder.appending(path: "own.db").path
       let connection = try Connection(
-        writing: folder.appending(path: "own.db").path, file: .madeIfMissing,
-        busyTimeout: .seconds(1))
+        writing: path, file: .madeIfMissing, busyTimeout: .seconds(1))
       defer { connection.close() }
       let callers = "INSERT INTO \"t\" (\"x\") VALUES (1)"
       let refused = #expect(throws: SQLiteError.self) {
         _ = try connection.answerOfOwn("SELECT \"x\" FROM \"missing\"", inCallOf: callers)
       }
+      let log = try logPath(besideFileAt: path)
       #expect(
         refused
           == .failed(
             SQLiteFailure(
               code: SQLITE_ERROR, extendedCode: SQLITE_ERROR, message: "no such table: missing",
-              sql: callers, step: .statement, busyTimeout: .seconds(1))))
+              sql: callers, step: .statement, busyTimeout: .seconds(1), log: log)))
     }
   }
 

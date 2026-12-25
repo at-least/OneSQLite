@@ -16,11 +16,11 @@ import Testing
     (8, "make the file and its folder writable for this process"),
     (
       11,
-      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`"
     ),
     (
       26,
-      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`"
     ),
     (
       15,
@@ -28,13 +28,13 @@ import Testing
     ),
     (
       10,
-      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `P`, and the path they call L is `P-wal`"
     ),
   ])
   func aFailureOfTheFileOrTheMemoryIsToldWhatToDoThere(_ code: Int32, _ way: String) {
     let failure = SQLiteFailure(
       code: code, extendedCode: code, message: "M", sql: "S", step: .statement,
-      busyTimeout: .seconds(10))
+      busyTimeout: .seconds(10), log: "P-wal")
     #expect(
       SQLiteError.failed(failure).description == "SQLite failed (\(code)): M, for `S`; \(way)")
   }
@@ -43,10 +43,10 @@ import Testing
   @Test func aReadOfALogThatWasCutIsToldWhatADamagedFileIs() {
     let failure = SQLiteFailure(
       code: 10, extendedCode: 522, message: "M", sql: "S", step: .statement,
-      busyTimeout: .seconds(10))
+      busyTimeout: .seconds(10), log: "P-wal")
     #expect(
       SQLiteError.failed(failure).description
-        == "SQLite failed (522): M, for `S`; if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
+        == "SQLite failed (522): M, for `S`; if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`"
     )
   }
 
@@ -65,7 +65,7 @@ import Testing
   func aCopyNotWrittenIsToldWhatToDoAboutIt(_ code: Int32, _ way: String) {
     let failure = SQLiteFailure(
       code: code, extendedCode: code, message: "M", sql: "", step: .writeCopy,
-      busyTimeout: .seconds(10))
+      busyTimeout: .seconds(10), log: "P-wal")
     #expect(
       SQLiteError.cannotWriteCopy(path: "p", failure).description
         == "no copy of the database was written to `p` (\(code)): M\(way)")
@@ -75,7 +75,7 @@ import Testing
   @Test func aRefusedStatementThatDidNotParseAgainSaysThatAndNothingOfTheSchema() {
     let failure = SQLiteFailure(
       code: 19, extendedCode: 787, message: "FOREIGN KEY constraint failed", sql: "S",
-      step: .statement, busyTimeout: .seconds(10)
+      step: .statement, busyTimeout: .seconds(10), log: "P-wal"
     ).namingNoForeignKey(because: .statementNotParsed("out of memory (7)"))
     #expect(
       SQLiteError.constraint(failure).description
@@ -87,7 +87,7 @@ import Testing
   @Test func aRefusalForWhichTheSchemaShowsNoForeignKeySaysThatAndWhereToLook() {
     let failure = SQLiteFailure(
       code: 19, extendedCode: 787, message: "FOREIGN KEY constraint failed", sql: "S",
-      step: .statement, busyTimeout: .seconds(10)
+      step: .statement, busyTimeout: .seconds(10), log: "P-wal"
     ).naming(ofTheStatementsTable: [], reached: [])
     #expect(
       SQLiteError.constraint(failure).description
@@ -99,7 +99,7 @@ import Testing
   @Test func aBusyMadeOfAnotherErrorsFailureSaysThatItHoldsNoWait() {
     let failure = SQLiteFailure(
       code: 13, extendedCode: 13, message: "M", sql: "S", step: .statement,
-      busyTimeout: .seconds(10))
+      busyTimeout: .seconds(10), log: "P-wal")
     #expect(
       SQLiteError.busy(failure).description
         == "SQLite is busy (13): M, for `S`; another connection held the lock for a wait it does not hold, as its code is 13 and not SQLITE_BUSY (5): call again, or end that connection's transaction"
@@ -108,7 +108,8 @@ import Testing
 
   @Test func aFailureOfAVacuumWithNoKnownCauseIsToldToLookAtTheFile() {
     let failure = SQLiteFailure(
-      code: 1, extendedCode: 1, message: "M", sql: "", step: .vacuum, busyTimeout: .seconds(10))
+      code: 1, extendedCode: 1, message: "M", sql: "", step: .vacuum, busyTimeout: .seconds(10),
+      log: "P-wal")
     #expect(
       SQLiteError.failed(failure).description
         == "SQLite failed (1): M, in vacuum(); SQLite's words above are all that is known: check the file and what else has it open against them"
@@ -118,43 +119,47 @@ import Testing
   @Test func aFailureToEmptyTheLogIsToldWhatTheFilesStillHold() {
     let failure = SQLiteFailure(
       code: 10, extendedCode: 1546, message: "disk I/O error", sql: "", step: .emptyWriteAheadLog,
-      busyTimeout: .seconds(10))
+      busyTimeout: .seconds(10), log: "P-wal")
     #expect(
       SQLiteError.failed(failure).description
-        == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+        == "SQLite failed (1546): disk I/O error, in emptyWriteAheadLog(): the log and the file may still hold what writes removed; look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `P`, and the path they call L is `P-wal`"
     )
   }
 
   @Test func aDamagedFileIsToldAsDamagedOnOpeningToo() {
     let failure = SQLiteFailure(
-      code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
+      code: 11, extendedCode: 11, message: "M", sql: "", step: .open, busyTimeout: .seconds(10),
+      log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file"
+        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`"
     )
   }
 
   @Test func anOpenThatFindsLessInTheLogThanARunningProgramWroteIsToldOfThatProgramFirst() {
     let failure = SQLiteFailure(
-      code: 10, extendedCode: 522, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
+      code: 10, extendedCode: 522, message: "M", sql: "", step: .open, busyTimeout: .seconds(10),
+      log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (522): M; if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there; if none has it open, look at the disk the file is on"
+        == "SQLite cannot open `P` (522): M; if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there; the path they call F is `P`, and the path they call L is `P-wal`; if none has it open, look at the disk the file is on"
     )
   }
 
   @Test func aFileThatSQLiteFindsToBeNoDatabaseIsToldNotToEndAProgramThatHasItOpen() {
     let failure = SQLiteFailure(
-      code: 26, extendedCode: 26, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
+      code: 26, extendedCode: 26, message: "M", sql: "", step: .open, busyTimeout: .seconds(10),
+      log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (26): M; the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database"
+        == "SQLite cannot open `P` (26): M; the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database; the path they call F is `P`, and the path they call L is `P-wal`"
     )
   }
 
   @Test func anIndexOfTheLogThatStaysLockedIsToldAsThatOnOpeningToo() {
     let failure = SQLiteFailure(
-      code: 15, extendedCode: 15, message: "M", sql: "", step: .open, busyTimeout: .seconds(10))
+      code: 15, extendedCode: 15, message: "M", sql: "", step: .open, busyTimeout: .seconds(10),
+      log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
         == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"

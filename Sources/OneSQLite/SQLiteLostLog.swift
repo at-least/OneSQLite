@@ -38,12 +38,15 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     return "the log beside the file was deleted, or another was put in its place, and \(became)"
   }
 
-  /// What was met, what is safe, and where the steps are: the whole of what a person has to be told of it. The refused open's
-  /// own message has these words too.
-  public var description: String { Self.words(ofWhatWasMet: met) }
+  /// What was met, what is safe, where the steps are, and which files they mean by `F` and `L`: the whole of what a person has to
+  /// be told of it. The refused open's own message has these words too. But where a link in the path was pointed to another file
+  /// during the open as well, its message says that too, and names as `F` the file to which the link leads now, and these words
+  /// the one that had the log.
+  public var description: String { Self.words(ofWhatWasMet: met, log: path) }
 
-  /// Of every open that found not the same files for all its connections.
-  static func words(ofWhatWasMet met: String) -> String {
-    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. The steps are at https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open"
+  /// Of every open that found not the same files for all its connections. `log` is where that of the file at the path is, or would
+  /// be.
+  static func words(ofWhatWasMet met: String, log: String) -> String {
+    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order\(pathsOfTheSteps(log: log))"
   }
 }

@@ -722,11 +722,12 @@ and no file, so ask who set the path, and the owner of the data, and go by what 
 
 The steps name two paths by a letter:
 
-- `L` is the path of the log, which ends in `-wal`. The words of `logWithoutDatabase`, of `emptyFile` and of `noFile` name
-  it, and a program reads it as their `log`, whether or not a log is there. Those of `noFile` name none where the path leads
-  through a file in the place of a folder: `F` is then the path that was opened, with that folder back. Nor do those of a
-  `cannotOpen` that refuse a relative path as the folder that the program runs in was deleted: `F` is then that path in that
-  folder. Where the name is not UTF-8, take it from the folder.
+- `L` is the path of the log, which ends in `-wal`. The words of an error name the two paths after their link to steps with
+  these letters, whether or not a log is there; "Before you open a database that was moved" says itself which two it means.
+  Those of `noFile` name none where the path leads through a file in the place of a folder: `F` is then the path that was
+  opened, with that folder back. Nor do those of a `cannotOpen` that refuse a relative path as the folder that the program
+  runs in was deleted: `F` is then that path in that folder. A program reads `L` as the `log` of `logWithoutDatabase`,
+  `emptyFile`, `noFile` and `cannotOpen`. Where the name is not UTF-8, take it from the folder.
 - `F` is `L` without that `-wal`. The file of the database belongs there. Where a program opens the database by a link, `F`
   is the target of the link.
 

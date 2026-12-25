@@ -157,9 +157,10 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
       }
       let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+      let file = try realPath(URL(filePath: path))
       #expect(
         refused?.description
-          == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; else look at the disks of the database and of the copy"
+          == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`; else look at the disks of the database and of the copy"
       )
       #expect(filesOf(copy) == [], "what the call made is taken away")
       await db.close()
@@ -451,9 +452,10 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         let refused = await #expect(throws: SQLiteError.self) {
           try await again.writeCopy(to: copy)
         }
+        let file = try realPath(URL(filePath: path))
         #expect(
           refused?.description
-            == "no copy of the database was written to `\(copy)` (1): no such column: \"abc\" - should this be a string literal in single-quotes?; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+            == "no copy of the database was written to `\(copy)` (1): no such column: \"abc\" - should this be a string literal in single-quotes?; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`"
         )
         #expect(filesOf(copy) == [])
         await again.close()
