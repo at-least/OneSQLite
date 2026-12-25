@@ -20,8 +20,11 @@
   of its head name. No line of it is written by hand: for each source
   that the check-in changes, the diff of `https://sqlite.org/src/raw/<file>?ci=<parent>` and `…?ci=<check-in>` is applied by
   `git apply` to sqlite3.c with the patches before it in, and the patch is the `git diff` of sqlite3.c by that, under a head
-  as the others have. Where a hunk does not apply, the head says so, and how the change was seen to be the same. Taken is
-  the fix of a fault that a program with this package can meet, and what that fix is wrong without: no other hardening.
+  as the others have. Where a hunk does not apply, the head says so, and how the change was seen to be the same. Carried
+  is a check-in that mends a known vulnerability of the release carried, as the gate's step `news` names them, or of whose
+  fault SQLite says that it can damage a database, and with it each check-in that these need: one that they are wrong
+  without, or that mends what they brought in. Every other one comes with the release that has it, though a program with this
+  package can meet its fault: 371f544987, of a table of fts5vocab that is read while its index is written, is one.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
   the compiler can refuse it (compiled with `-emit-sil`: a typecheck alone passes a transaction escaping into a Task),
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only
