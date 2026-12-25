@@ -1170,21 +1170,28 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    - Take step 1 of "A log without its database" above, which finds the programs that have the database open, keeps every
      other one out, and copies the log. Then come back here.
    - Of the programs that it found, `sudo lsof 'F'` and `sudo lsof 'L'` name those that opened what is at the path now. Stop
-     what gives them work, and end them by their own way or by `sudo kill <pid>`, through the supervisor where they have
-     one: what they wrote stays in these files. Go on only when both commands name none of them any more.
+     what gives work to those that use this database, and end them by their own way or by `sudo kill <pid>`, through the
+     supervisor where they have one: what they wrote stays in these files. Go on only when both commands name none of these.
    - **Each other one has had the database open since before the disk went away, and can be the only one that has the last
      writes. Do not end it before step 3 says so.** Only `sudo lsof -p <pid>`, given for every program that uses this
      database, finds it, and can show its files without the beginning of their path. `sudo lsof 'F'` and `sudo lsof 'L'` do
-     not name it, and say an error where nothing is at the path. Nor does `sudo lsof +L1`, as nothing was deleted.
+     not name it, and say an error where nothing is at the path. Nor does `sudo lsof +L1`, but where its file or its log was
+     deleted on its own disk too.
    - Where the file, the log or the journal at the path has bytes, copy those that have together into one new folder, best
      on another disk again. Its path may not lead through the folder at which the disk is to be mounted: the mount would
-     hide the copy too. Then, once `sudo lsof 'F'` and `sudo lsof 'L'` name no program, move the files themselves to a
-     further new folder: a program that starts while the disk is away again would take them for the database. Tell the owner
-     of the data of them, and that the database on its own disk does not have their rows.
+     hide the copy too. Where another disk was mounted over the right one, leave the files as they are: they can be that
+     disk's own, of another program, which is not ended here. Tell who runs that disk that a program of this database can
+     have written into them. Otherwise, once `sudo lsof 'F'` and `sudo lsof 'L'` name no program, move the files themselves
+     to a further new folder: a program that starts while the disk is away again would take them for the database. Tell the
+     owner of the data of them, and that the database on its own disk does not have their rows.
 3. **Have each program that has had the database open since before give its rows, and then end it**, before the disk is
    mounted. Where there is none, go on to step 4. Stop first what gives these programs work, as what they write after they
-   gave their rows can be lost.
+   gave their rows can be lost. **End each by `sudo kill -KILL <pid>` alone, also where another section says another way**,
+   and see that no supervisor starts it again: by its own way it can delete the log at the path, which is that of another
+   database now. Its own log stays on its own disk.
    - One of which `sudo lsof -p <pid>` shows the file and no log has read nothing and written nothing. End it.
+   - Where `sudo lsof +L1` names its file or its log, take that out by "Take a deleted file out of a program on Linux"
+     below, and let the program run on by `sudo kill -CONT <pid>`, before the next point.
    - With every other one take "Have a running program give its rows" below, which also ends it. Its file counts as one that
      was renamed, as it is whole on its own disk. It counts as one that was emptied where its reads fail with a disk I/O
      error, as the disk was pulled out, and where the disk is back and nobody can say that nothing emptied, cut or wrote
@@ -1193,9 +1200,9 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      does not name it, whether it runs or not.
 4. **Have who runs the machine put the right disk there**, by their own way. Where it is in the table of Linux that is
    `sudo mount '<TARGET>'`, and on macOS `diskutil mount '<its name>'`. Where another disk was mounted over it, that one is
-   unmounted instead. Then give the `df` of step 1 once more, and go on only when it prints the folder at which that disk
-   belongs, and who runs the machine says that the disk is the right one. macOS mounts a disk under another name, as
-   `/Volumes/data 1`, where a folder stands at its own.
+   unmounted instead, once who runs it has ended what uses it. Then give the `df` of step 1 once more, and go on only when
+   it prints the folder at which that disk belongs, and who runs the machine says that the disk is the right one. macOS
+   mounts a disk under another name, as `/Volumes/data 1`, where a folder stands at its own.
 
    Where the disk cannot be mounted, the database is on it alone. Tell the owner of the data so, and make nothing at the
    path until they say that the database is to go on without that disk. Then go back to the step that sent you, with what
