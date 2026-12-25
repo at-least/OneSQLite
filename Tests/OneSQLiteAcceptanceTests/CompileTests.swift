@@ -56,9 +56,9 @@ private final class Anchor {}
     -> Compiled
   {
     try await onAThreadOfItsOwn {
-      guard compilers.wait(timeout: .now() + patienceForLongWork) == .success else {
-        throw NeverHappened("the end of another swiftc, to start one", waited: patienceForLongWork)
-      }
+      // no time of its own: all come here at once, and where the cores are few the last waits for many rounds. Each round ends,
+      // as a compiler that does not is killed by `patienceForLongWork`, and the test that had it says so
+      _ = compilers.wait(timeout: .distantFuture)
       defer { compilers.signal() }
       return try compiled(files, flags: flags, in: folder)
     }
