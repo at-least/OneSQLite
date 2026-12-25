@@ -202,6 +202,52 @@ import Testing
     }
   }
 
+  /// What a person can have the program do before the readers are asked for a row that no other place has.
+  enum AskedBefore: CaseIterable { case nothing, aCopy, manyOtherRows }
+
+  /// So README has the keys that gave no row asked for before all others, and a copy after them. Three readers are held, so that
+  /// the fourth has the row in its memory, and is the one that does what is asked for.
+  @Test(arguments: AskedBefore.allCases)
+  func aCopyOrManyOtherRowsAskedForFirstTakeTheRowThatOneReaderAloneHas(_ before: AskedBefore)
+    async throws
+  {
+    try await withScratch { folder in
+      let (path, backup) = (folder.appending(path: "test.db").path, folder.appending(path: "old"))
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"long\" (\"id\" INTEGER PRIMARY KEY, \"note\" TEXT NOT NULL)")
+        for _ in 1...1000 {
+          try tx.execute(
+            "INSERT INTO \"long\" (\"note\") VALUES (\(String(repeating: "n", count: 3500)))")
+        }
+      }
+      try await db.writeCopy(to: backup.path)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      try await db.emptyWriteAheadLog()
+
+      let latches = (1..<db.readerCount).map { _ in Latch() }
+      let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
+      for latch in latches { try await latch.waitEntered() }
+      let row: SQL = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
+      #expect(try await db.read { tx in try tx.values(row) as [String] } == ["7"])
+      let file = try FileHandle(forWritingTo: URL(filePath: path))
+      try file.truncate(atOffset: 0)
+      try file.write(contentsOf: Data(contentsOf: backup))
+      try file.close()
+      switch before {
+      case .nothing: break
+      case .aCopy: try await db.writeCopy(to: folder.appending(path: "copy").path)
+      case .manyOtherRows:
+        let count = try await db.read { tx in try tx.rows("SELECT \"note\" FROM \"long\"").count }
+        #expect(count == 1000)
+      }
+      let given = try await db.read { tx in try tx.values(row) as [String] }
+      #expect(given == (before == .nothing ? ["7"] : []))
+      for latch in latches { latch.release() }
+      for other in others { try await other.value }
+    }
+  }
+
   @Test func anAnswerSaysThatNotAllReadersWereAskedWhereAnotherReadHoldsOne() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

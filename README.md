@@ -513,9 +513,9 @@ of "A log without its database" below.
      - Copy what is at `F` and at `L` together into a new folder, and look at it in a second copy of that folder, as
        `sqlite3` can change it: where a program has ended, its rows are in no other place. It is one answer more, though it
        can be damaged.
-     - **Have each give both, before you end the first**: a copy to a new path, and every key by the steps 1 to 7 of "Have a
-       running program give its rows" below. Keep all the answers, the copy that a program told of too. Ask the owner of the
-       data now which rows are in none of them, as nobody can be asked for more once the programs are ended.
+     - **Have each give both, before you end the first**: every key by the steps 1 to 7 of "Have a running program give its
+       rows" below, and only then a copy to a new path. Keep all the answers, the copy that a program told of too. Ask the
+       owner of the data now which rows are in none of them, as nobody can be asked for more once the programs are ended.
      - Write down the owner and the permissions as step 4 says, and end them all.
      - Take the copy that lacks the fewest rows as the backup in "Write copied rows into a backup" below, and add to it from
        each other copy and from the rows that were read. Make its database of step 1 for each program apart, as the statements
@@ -1075,7 +1075,8 @@ Then look with `ls -l 'F'` what is there now:
      before anything else here is ended.
    - Nor is one that has the file and the log at the path, and another `-shm` file than another program that has the same
      file and the same log open, or than the one at the path. Run `sudo kill -CONT <pid>` for each, and have each give both,
-     a copy and every key, as step 2 of "Watch the files of an open database" above says of them, before you end the first.
+     every key and then a copy, as step 2 of "Watch the files of an open database" above says of them, before you end the
+     first.
    - Leave one stopped where a program with another number has the file, the log or the `-shm` file at the path open, as its
      end can take rows from that program.
    - Where a log that is not empty, or a journal, is at the path: leave those of them stopped that have neither a log nor a
@@ -1199,7 +1200,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    - With every other one take "Have a running program give its rows" below, which also ends it. Its file counts as one that
      was renamed, as it is whole on its own disk. It counts as one that was emptied where its reads fail with a disk I/O
      error, as the disk was pulled out, and where the disk is back and nobody can say that nothing emptied, cut or wrote
-     over the file or its log since. Have a copy written to a new folder as that of step 2, on another disk.
+     over the file or its log since. A copy that it is asked for there goes to a new folder as that of step 2, on another
+     disk.
    - Go on only when each is ended, and `sudo lsof -p <pid>` shows nothing of the database for it any more. `sudo lsof 'F'`
      does not name it, whether it runs or not.
 4. **Have who runs the machine put the right disk there**, by their own way. Where it is in the table of Linux that is
@@ -1274,14 +1276,19 @@ Take these steps with each program that has the database open, and keep the answ
 its rows runs on as long as there is a chance that it will. Without one, end it: what no backup has
 of its rows can then be in its file and its log alone, out of which "Read the rows out of a damaged file" below takes them.
 
-**A program that can call `db.writeCopy(to:)` of this package gives all of them by it, where its file and its log were
-neither emptied nor cut nor written over**, in one new file, and that stands in the place of all the steps below. Take them
-as well, and keep the copy as one answer more, where a program with another `-shm` file wrote into its log, and where its
-file or its log was emptied, cut or written over. There a whole copy that was made while the file was empty still is enough.
-Of a file that was emptied, cut or written over have the copy written last, in step 8: it reads the whole file, whose pages
-can take the place of the rows in the memory of the connection that writes it. It may have written one by itself, as "Watch
-the files of an open database" above says, and then it told where. What it wrote after that call is not in the copy: have it
-write another, to a new path, where it has.
+**Find out first what happened to its file and its log**, as "A log without its database" above says before its steps and in
+its step 2. That says when a program that can call `db.writeCopy(to:)` of this package is asked for a copy. It may have
+written one by itself, as "Watch the files of an open database" above says, and then it told where.
+
+- *Neither was emptied, cut or written over, and no program with another `-shm` file wrote into the log.* The copy gives all
+  rows, in one new file, and stands in the place of all the steps below. What the program wrote after its own copy is not in
+  that: have it write another, to a new path, where it has.
+- *One of these is so, or nobody can say.* **Ask for no copy before step 8 has you do so, not to see whether one can be made
+  either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. Take
+  all the steps below. A copy that the program wrote by itself before is one answer more. It is enough alone only where it is
+  whole, was made while the file was empty still, and nothing was written after it.
+
+This holds for each copy:
 
 - Look at it in a new folder: copy it there, open that with `sqlite3`, and have the owner of the data say whether a row is
   missing, by the keys or the counts of all rows and not by the newest alone. An `ok` of `PRAGMA integrity_check` proves
@@ -1340,6 +1347,8 @@ without one. Then ask it for its rows as any other.
      `write` in which a read failed throws at its end.
 4. **Of a file or a log that was emptied, cut or written over, or a log that programs with different `-shm` files wrote
    into, read every key that there can be.** To learn those of the backup, open a copy of it in a new folder with `sqlite3`.
+   Read the tables with the fewest rows first, and in each the keys that the backup lacks before the others: what is read
+   takes the place of other rows in the memory of the connection.
    - In a table with an INTEGER PRIMARY KEY, read each number from `SELECT max("id") FROM "t"` down to the `min`, which can
      be below 0, and each key of the backup. Where one of the two fails, or the last key that anybody knows of is past it,
      as it can be that of the file that was copied over yours, begin or end past that key, by a thousand or more, and tell
@@ -1372,9 +1381,10 @@ without one. Then ask it for its rows as any other.
      gave nothing, while other readers had 1299 of the rows. So have it begin many `read`s at once where it can, and go on
      until none is missing or fifty rounds in a row gave no new answer. Even that does not prove that all four were asked:
      tell the owner so where a row is missing still.
-   - Where the program also changes rows, or you do not know that it only adds them, read every key so, and keep each
-     different answer: a row that the `write` gave can be the older one of the file that was copied over yours. Keep these
-     answers in a file of their own, as a statement replaces the row that has its key.
+   - Where the program also changes rows, or you do not know that it only adds them, read every key so, **but those of step 5
+     before all others**: what a reader reads takes the place of other rows in its memory. Keep each different answer: a row
+     that the `write` gave can be the older one of the file that was copied over yours. Keep these answers in a file of their
+     own, as a statement replaces the row that has its key.
 7. **Read each key of step 5 that is still missing, or has such zeros still, once more, when all else of this program is
    read.** A long value that is in its memory alone is read from there only once the transaction has changed something.
    - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, and that does no harm, then
@@ -1388,11 +1398,11 @@ without one. Then ask it for its rows as any other.
    takes such a line and the next one for one statement, and writes neither. **Then ask the owner of the data which rows are
    missing in all that the program gave, or have zeros still**, by a database of the rows alone as step 1 of "Write copied
    rows into a backup" below makes it. Do not ask for those that the backup has. What the program still has can be asked for
-   now alone. Where its file was emptied, cut or written over, have it write its copy now. Where it has no way to, or that
-   fails, or gives without an error no more than the backup has, the rows that you read are all that it gives. **Then end the
-   program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not end it yet: take
-   that log out once more, in the same way and to another new folder, as the program may have written since, and then run
-   `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
+   now alone. Where you were to ask for no copy before this step, have it write one now, to a new path. Where it has no way
+   to, or that fails, or gives without an error no more than the backup has, the rows that you read are all that it gives.
+   **Then end the program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not
+   end it yet: take that log out once more, in the same way and to another new folder, as the program may have written since,
+   and then run `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
 
 ## See whose a log is
 
