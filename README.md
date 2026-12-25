@@ -1150,10 +1150,19 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    - *The disk that belongs there is mounted there, by such a line or by the word of who runs the machine, and nobody knows
      of a time in which it was not.* Go back to the step that sent you here. You need not come here again for this loss.
    - *Another disk is there than the one that belongs there, or that one is not mounted.* Go on to step 2.
-   - *It was away, and is back.* Take step 1 of "A log without its database" above, then step 3 here with each program that
-     has had the database open since before the disk went away, also with one that `sudo lsof 'F'` names, and then step 5.
-     What the path had meanwhile is hidden below the disk now: ask who runs the machine to look whether something is there,
-     as on Linux in a second place at which they mount the disk below by `sudo mount --bind`, and copy that as step 2 says.
+   - *It was away, and is mounted there again.* What the path had meanwhile is hidden below the disk now. Look first what is
+     at `F`.
+     - No file, an empty one, or one that counts as emptied, as "A log without its database" above says before its steps:
+       the database was lost on this disk, which is here. A program that ran on meanwhile is shown with the paths of its
+       file and its log without the beginning, as `/app.db`, which is no new name of either. Tell the owner of the data that
+       something can be hidden below the disk, and go back to the step that sent you here.
+     - Any other file: take step 1 of "A log without its database" first. Then end by `sudo kill -KILL <pid>`, for the
+       reason in step 3, each program that was started while the disk was away, as `ps -o lstart= -p <pid>` tells, and that
+       `sudo lsof -p <pid>` shows with the file, but neither `sudo lsof 'F'` nor `sudo lsof +L1` names: it made a database
+       below the disk, and what it wrote stays there. Ask who runs the machine to look below the disk, as on Linux in a
+       second place at which they mount the folder above by `sudo mount --bind`, copy what has bytes there together into one
+       new folder, and then move the files themselves to a further one. Then take step 3 with each other program that has
+       the database open, also with one that `sudo lsof 'F'` names, and step 5.
    - *Nobody can say which disk belongs there, and the table has no such line.* Tell the owner of the data so, and that the
      database can be whole on a disk that is not there. Go back to the step that sent you.
 2. **Save what is at the path now, before the disk is mounted.** The mount hides it, and does not delete it. A program that
@@ -1177,8 +1186,9 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    gave their rows can be lost.
    - One of which `sudo lsof -p <pid>` shows the file and no log has read nothing and written nothing. End it.
    - With every other one take "Have a running program give its rows" below, which also ends it. Its file counts as one that
-     was renamed, as it is whole on its own disk. Where its reads fail with a disk I/O error, as the disk was pulled out,
-     count it as one that was emptied. Have a copy written to a new folder as that of step 2, on another disk.
+     was renamed, as it is whole on its own disk. It counts as one that was emptied where its reads fail with a disk I/O
+     error, as the disk was pulled out, and where the disk is back and nobody can say that nothing emptied, cut or wrote
+     over the file or its log since. Have a copy written to a new folder as that of step 2, on another disk.
    - Go on only when each is ended, and `sudo lsof -p <pid>` shows nothing of the database for it any more. `sudo lsof 'F'`
      does not name it, whether it runs or not.
 4. **Have who runs the machine put the right disk there**, by their own way. Where it is in the table of Linux that is
@@ -1210,13 +1220,13 @@ the machine or by a line of its own table of mounts, and never by what is or is 
        `F` alone lacks some, take the steps 3 and 5 of "A log without its database" with what the program gave. Where both
        do, as where another machine wrote into a network folder meanwhile, take "Join two databases that each have rows"
        below with the two, and then the steps 3 and 5 of "A log without its database" with the file that it ends with.
-     - *You saved files in step 2.* Open a second copy of them with `sqlite3`, and show the owner the rows. Where it is a
-       log alone, or one beside an empty file, take step 2 of "Read the rows out of a damaged file" below with it instead,
-       but for its last point, which begins with "Where there is a backup": the `rows.db` that you have before it holds the
-       rows. A log alone can lack rows which nobody deleted, so take step 3 there too, which has you tell the owner what is
-       missing. Where the owner wants rows of it, take "Join two databases that each have rows" with it, or with that
-       `rows.db`, and with what is at `F` and at `L`, and then the steps 3 and 5 of "A log without its database" with the
-       file that it ends with: they move the journal and what is at `F` and at `L` away first.
+     - *You saved files that the path had meanwhile.* Open a second copy of them with `sqlite3`, and show the owner the
+       rows. Where it is a log alone, or one beside an empty file, take step 2 of "Read the rows out of a damaged file"
+       below with it instead, but for its last point, which begins with "Where there is a backup": the `rows.db` that you
+       have before it holds the rows. A log alone can lack rows which nobody deleted, so take step 3 there too, which has
+       you tell the owner what is missing. Where the owner wants rows of it, take "Join two databases that each have rows"
+       with it, or with that `rows.db`, and with what is at `F` and at `L`, and then the steps 3 and 5 of "A log without its
+       database" with the file that it ends with: they move the journal and what is at `F` and at `L` away first.
      - *Nobody can say whether a program that uses the database ran on while the disk was away and has ended since.* Tell
        the owner that what it wrote after that can be missing, and have them look at the last rows, in a copy of the file,
        the log and the journal in a new folder.
