@@ -1306,8 +1306,9 @@ its rows runs on as long as there is a chance that it will. Without one, end it:
 of its rows can then be in its file and its log alone, out of which "Read the rows out of a damaged file" below takes them.
 
 **Find out first what happened to its file and its log**, as "A log without its database" above says before its steps and in
-its step 2. That says when a program that can call `db.writeCopy(to:)` of this package is asked for a copy. It may have
-written one by itself, as "Watch the files of an open database" above says, and then it told where.
+the two points of its step 2 that begin with "Look what happened". That says when a program that can call `db.writeCopy(to:)`
+of this package is asked for a copy. It may have written one by itself, as "Watch the files of an open database" above says,
+and then it told where.
 
 - *Neither was emptied, cut or written over, and no program with another `-shm` file wrote into the log.* The copy gives all
   rows, in one new file, and stands in the place of all the steps below. What the program wrote after its own copy is not in
