@@ -56,15 +56,20 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// `emptyWriteAheadLog()`. Nil in any other failure.
   public let busyTimeout: Duration?
   /// Of an open that is refused (`SQLiteError.cannotOpen`): that the log beside the file was deleted meanwhile, or another put in
-  /// its place, and what became of the writes in it, which may be in no other place. It stands here whatever else the open is
-  /// refused for, `isNotADatabase` and `isCorrupt` among it. The words of the failure tell it too, so only a program with
-  /// words of its own for one of these looks here, and says this one's `description` with them.
+  /// its place, and what became of the writes in it, which may be in no other place. The words of the failure tell it too, so
+  /// only a program with words of its own for a refused open looks here, and says this one's `description` with them.
+  ///
+  /// A failure with `isNotADatabase` or `isCorrupt` has none, so a program with words of its own for one of these needs none for a
+  /// lost log beside it. A reader of the open that reads without the log misses the pages that were in it, so what it says at its
+  /// first read says nothing of the file, whatever it is: such an open is refused for the lost log alone, with the code
+  /// SQLITE_MISUSE (21). Where the open is refused for a reason that comes from no such read, as that the system did not open the
+  /// database's file for a reader or started no thread, the failure has that reason, and this beside it.
   ///
   /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
-  /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone: refused
-  /// for another reason, as that the system gave a connection no thread or a reader failed, it tells that reason, and does
-  /// not say that the file is another or gone.
+  /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone. One that is
+  /// refused for another reason, as that the system gave a connection no thread, tells that reason, and does not say that the file
+  /// is another or gone.
   public private(set) var lostLog: SQLiteLostLog?
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
@@ -349,6 +354,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
   /// a read of another connection held some back. It does so on every way out once the writer is open, also where the words begin with another failure.
+  /// That is never one with `isNotADatabase` or `isCorrupt`, which has no `lostLog`: what a connection reads of a file whose log is
+  /// lost says nothing of the file, and the open is refused for the lost log.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
   ///

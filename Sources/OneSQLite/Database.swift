@@ -82,11 +82,7 @@ public final class SQLiteDatabase: Sendable {
       }
       for reader in reading {
         do throws(SQLiteError) { try reader.openLog() } catch {
-          let refusal = reader.refusalToOpen(path, for: error)
-          // a reader cannot read by another log where the writer's holds the file's first page: the writer then has rows
-          // which this error says nothing of
-          throw writing.itsLogIsStillThere
-            ? .by(refusal) : .asItWasReplaced(orWhatIsBeside: .log)
+          throw .byAFirstRead(reader.refusalToOpen(path, for: error))
         }
       }
       let logs = [writing.itsLog] + reading.map(\.itsLog)
@@ -114,18 +110,26 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// Why an open goes no further. Its words wait for what became of the writer's log, which is asked once, at its end.
-  private enum Refused: Error {
+  enum Refused: Error {
+    /// Whatever became of the log: a reason that is not in what the file holds, as a connection reads that at its first read alone.
     case by(SQLiteError)
+    /// What a reader said at its first read. It counts only where the writer's log is at its path: a reader without that log
+    /// misses each page that was in it, so what it says of the file, that it is no database or is damaged, may be of the loss
+    /// alone, and the writer has rows which it says nothing of.
+    case byAFirstRead(SQLiteError)
     /// Not all connections have the file at the path, or have it and not all one of what is beside it.
     case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
   }
 
   /// Closes all that the open had opened. The error that it is refused with, which says what became of the writer's log.
-  private static func refusal(
+  static func refusal(
     _ path: String, for refused: Refused, closing writer: Connection, and readers: [Connection]
   ) -> SQLiteError {
+    // the one look by which all that follows goes: by two of them a log that goes in between would be there for the first and
+    // lost for the second, and the refusal would tell of both
+    let isItsLogLost = !writer.itsLogIsStillThere
     // on every way out: the writer may be the last to have a log that is gone from its path, and its close copies none
-    let lostLog = writer.saveItsLogIfLost()
+    let lostLog = isItsLogLost ? writer.saveItsLostLog() : nil
     // its close would copy its log into the file and delete the log by its path, and what is there by now can be the log
     // of another file, with the only copy of its last writes. The readers close before it, and only the last one to close
     // does either
@@ -133,6 +137,9 @@ public final class SQLiteDatabase: Sendable {
     let refusal =
       switch refused {
       case .by(let error): writer.refusal(path, by: error, lostLog: lostLog)
+      case .byAFirstRead(let error):
+        isItsLogLost
+          ? writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: .log, lostLog: lostLog) : error
       case .asItWasReplaced(let lost):
         writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: lost, lostLog: lostLog)
       }

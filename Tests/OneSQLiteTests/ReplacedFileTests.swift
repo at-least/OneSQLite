@@ -67,6 +67,17 @@ import Testing
     refusalAndLostLog(of: path, readers: readers).words
   }
 
+  /// Nil where it opened, or was refused by another error than `cannotOpen`.
+  private func failure(ofTheOpenOf path: String) -> SQLiteFailure? {
+    do throws(SQLiteError) {
+      _ = try SQLiteDatabase(path: path, file: .mustExist)
+      return nil
+    } catch {
+      guard case .cannotOpen(path, _, let failure) = error else { return nil }
+      return failure
+    }
+  }
+
   private func refusalAndLostLog(of path: String, readers: Int = 4)
     -> (words: String?, lostLog: SQLiteLostLog?)
   {
@@ -344,6 +355,90 @@ import Testing
       if isReplaced { try FileManager.default.removeItem(atPath: path + "-wal") }
       #expect(try await rows(at: path) == [1, 100, 101, 102])
     }
+  }
+
+  /// What the file and the log at the path were when a reader's first read met a file that is no database.
+  enum LogAtThatRead: String, CaseIterable, CustomTestStringConvertible {
+    case isThere = "the log is at its path"
+    case isGone = "the log was deleted"
+    var testDescription: String { rawValue }
+  }
+
+  /// The file is written over in its place once the writer is open, as by `cp`. With the log gone too a reader misses the pages
+  /// that were in it, so what it says of the file is not told, and no program meets the two together.
+  @Test(arguments: LogAtThatRead.allCases)
+  func anOpenIsRefusedForWhatTheFileHoldsOrForItsLostLogAndNeverForBoth(_ log: LogAtThatRead)
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killed(
+        VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
+      VFSByFileName.once(in: folder) {
+        guard Self.isWrittenOver(path) else { return SQLITE_IOERR }
+        return unsafe log == .isThere || unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let failure = try #require(failure(ofTheOpenOf: path))
+      switch log {
+      case .isThere:
+        #expect(failure.isNotADatabase, "the code is \(failure.code)")
+        #expect(failure.lostLog == nil)
+      case .isGone:
+        #expect(failure.code == SQLITE_MISUSE)
+        #expect(failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile))
+        #expect(try failure.lostLog == lost(path, .copied))
+      }
+    }
+  }
+
+  /// The log goes after a reader has read and before the open looks for it, a moment in which the open calls nothing of
+  /// SQLite's that a test could act on: so the parts of the open are run here one by one. Where the file goes with it nothing is
+  /// copied, and the words are of the file.
+  @Test(arguments: [false, true])
+  func aLogThatGoesOnceAReaderHasFoundNoDatabaseIsAllThatTheOpenIsRefusedFor(
+    _ isTheFileGoneToo: Bool
+  ) async throws {
+    try await withScratch { folder in
+      let path = try await killed("app.db", holding: 1, in: folder)
+      let wait = SQLiteDatabase.busyTimeoutLeftOut
+      let writer = try Connection(writing: path, file: .mustExist, busyTimeout: wait)
+      let reader = try Connection(reading: path, busyTimeout: wait)
+      try #require(Self.isWrittenOver(path))
+      let read = try #require(throws: SQLiteError.self) { try reader.openLog() }
+      let refusal = reader.refusalToOpen(path, for: read)
+      guard case .cannotOpen(_, _, let found) = refusal, found.isNotADatabase else {
+        Issue.record("the reader's first read threw \(refusal), want one with isNotADatabase")
+        return
+      }
+      try #require(writer.itsLogIsStillThere)
+      for end in isTheFileGoneToo ? ["-wal", ""] : ["-wal"] {
+        try #require(unsafe unlink(path + end) == 0)
+      }
+      let refused = SQLiteDatabase.refusal(
+        path, for: .byAFirstRead(refusal), closing: writer, and: [reader])
+      guard case .cannotOpen(path, _, let failure) = refused else {
+        Issue.record("the open was refused with \(refused), want SQLiteError.cannotOpen")
+        return
+      }
+      #expect(failure.code == SQLITE_MISUSE)
+      if isTheFileGoneToo {
+        #expect(
+          failure.message == words("the file was moved or deleted, and none is at the path"))
+        #expect(failure.lostLog == nil)
+      } else {
+        #expect(failure.message == words(Self.logIsLost + Self.itsLogIsInTheFile))
+        #expect(try failure.lostLog == lost(path, .copied))
+      }
+    }
+  }
+
+  /// In its place, with bytes that begin as no database does. False where the system refused it.
+  private static func isWrittenOver(_ path: String) -> Bool {
+    let bytes = [UInt8](repeating: UInt8(ascii: "!"), count: 4096)
+    let file = unsafe open(path, O_WRONLY | O_CLOEXEC)
+    guard file >= 0 else { return false }
+    defer { close(file) }
+    return unsafe write(file, bytes, bytes.count) == bytes.count
   }
 
   private static let logIsLost =

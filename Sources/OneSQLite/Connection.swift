@@ -943,7 +943,7 @@ struct ReadLimit: Sendable {
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
   /// `lost`. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
-  /// README's alone. `lostLog` is what `saveItsLogIfLost()` said.
+  /// README's alone. `lostLog` is what `saveItsLostLog()` said.
   func refusalAsItsFileWasReplaced(
     _ path: String, orWhatIsBeside lost: LostBeside?, lostLog: SQLiteLostLog?
   ) -> SQLiteError {
@@ -987,11 +987,11 @@ struct ReadLimit: Sendable {
     return .cannotOpen(path: path, log: log, failure.adding(lostLog))
   }
 
-  /// Copies the log that this connection has open into the file, where that log is gone from its path and the file is there
-  /// still, and says what came of it: this connection may be the last to have it, and its writes would go with a close that
-  /// copies none. Nil where the log is at its path, and where the file is not: nothing is copied then.
-  func saveItsLogIfLost() -> SQLiteLostLog? {
-    guard !itsLogIsStillThere, itsFile.isStillThere else { return nil }
+  /// Copies the log that this connection has open, and that is gone from its path, into the file, and says what came of it: this
+  /// connection may be the last to have it, and its writes would go with a close that copies none. Nil where the file is not at
+  /// its path: nothing is copied then.
+  func saveItsLostLog() -> SQLiteLostLog? {
+    guard itsFile.isStillThere else { return nil }
     var (pages, copied) = (Int32(0), Int32(0))
     let code = unsafe sqlite3_wal_checkpoint_v2(
       handle, "main", SQLITE_CHECKPOINT_PASSIVE, &pages, &copied)
