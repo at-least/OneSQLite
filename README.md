@@ -999,12 +999,17 @@ here sends you to a step of that section, take it as it stands there, with what 
 it sent you here itself, or you took it already for this loss. Where a disk is not mounted, or a network folder is not
 there, no file is at the path or an empty one, and the database is whole on that disk.
 
-1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one.
+1. **Find out whether a database was ever at `F`.** Ask the owner of the data, and look for a backup that has one. Where a
+   file stands in the place of a folder on the way to `F`, as one at `/data/app` where `F` is `/data/app/stats.db`, leave that
+   file as it is, as it can be anything's, and ask who runs the machine what it is. Where step 2 needs the folder, they move
+   the file away first, and nobody else does.
    - Where the database is at another path, and the owner of the data says that it belongs there, make no database at `F`, and
      give the program that path: where the database was moved or renamed, by the steps of "Before you open a database that was
      moved" above. You are done, and do not take step 2.
    - Where no database was ever at `F`, and there is none yet, make a new, empty one, as "A log without its database" says
-     above its steps, also of a folder that is missing. You are done, and do not take step 2.
+     above its steps, also of a folder that is missing. Where a file stands in the place of that folder, give the program
+     another path instead, in a folder that who runs the machine names, and make the new one there: that path is `F` from then
+     on, and the usual path of the program. You are done, and do not take step 2.
    - Where no database was ever at `F` before, and one is there by now, a second program that uses the same database, or a
      second run of the same one, can have made it in the meantime. **That a file with bytes is there now does not say so**:
      one that was emptied has bytes again once SQLite copied the log into it, as is said above, and lacks rows then. It is

@@ -64,6 +64,10 @@ private func notADatabase(_ file: String) -> String {
         refused?.description.contains(
           "; no path is what they call L, as this one leads through a file where a folder has to be. If the path is a link,"
         ) == true)
+      #expect(
+        refused?.description.hasSuffix(
+          "where it was moved or renamed, or another path for a new one, in a folder that is there, and open that one as .mustBeNew: none can be made at this path while it leads through a file"
+        ) == true)
     }
   }
 
