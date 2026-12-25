@@ -204,29 +204,116 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       case .emptiedOnceTheLogWasCopied: try await db.vacuum()
       case .emptiedAndWrittenOver: break
       }
-      let latches = (1..<db.readerCount).map { _ in Latch() }
-      let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
-      defer { for latch in latches { latch.release() } }
-      for latch in latches { try await latch.waitEntered() }
-      let row: SQL = "SELECT \"note\" FROM \"last\""
-      #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
+      try await withOneReaderFree(of: db) {
+        let row: SQL = "SELECT \"note\" FROM \"last\""
+        #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
 
-      let left = shortened == .cut ? older.count - 4096 : 0
-      try #require(unsafe truncate(path, off_t(left)) == 0)
-      if shortened != .emptiedAndWrittenOver {
-        #expect(try await db.read { tx in try tx.values(row) } == ["the row"], "before the copy")
+        let left = shortened == .cut ? older.count - 4096 : 0
+        try #require(unsafe truncate(path, off_t(left)) == 0)
+        if shortened != .emptiedAndWrittenOver {
+          #expect(try await db.read { tx in try tx.values(row) } == ["the row"], "before the copy")
+        }
+        let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+        guard case .cannotWriteCopy(copy, let failure) = refused else {
+          Issue.record("the copy threw \(refused.map { "\($0)" } ?? "no SQLiteError")")
+          return
+        }
+        #expect(failure.extendedCode == 522)
+        if shortened == .emptiedAndWrittenOver { try older.write(to: URL(filePath: path)) }
+        #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
       }
-      let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
-      guard case .cannotWriteCopy(copy, let failure) = refused else {
-        Issue.record("the copy threw \(refused.map { "\($0)" } ?? "no SQLiteError")")
-        return
-      }
-      #expect(failure.extendedCode == 522)
-      if shortened == .emptiedAndWrittenOver { try older.write(to: URL(filePath: path)) }
-      #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
-      for latch in latches { latch.release() }
-      for other in others { try await other.value }
       await db.close()
+    }
+  }
+
+  /// The other readers are held while `body` runs, so that one of them alone answers each read and each copy.
+  private func withOneReaderFree(of db: SQLiteDatabase, _ body: () async throws -> Void)
+    async throws
+  {
+    let latches = (1..<db.readerCount).map { _ in Latch() }
+    let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
+    defer { for latch in latches { latch.release() } }
+    for latch in latches { try await latch.waitEntered() }
+    try await body()
+    for latch in latches { latch.release() }
+    for other in others { try await other.value }
+  }
+
+  /// In its place: the file keeps its number, and has no bytes for the moment between the cut and the write, as by `cp`.
+  private func writeOver(_ path: String, with bytes: Data, meanwhile act: () async throws -> Void)
+    async throws
+  {
+    let file = try FileHandle(forWritingTo: URL(filePath: path))
+    try file.truncate(atOffset: 0)
+    try await act()
+    try file.write(contentsOf: bytes)
+    try file.close()
+  }
+
+  /// The reader that read as the file was empty has its first page as zeros in its memory, and can read no row by it. So it has
+  /// nothing to lose by a copy, and the file is whole.
+  @Test func aFileThatIsWholeAgainIsCopiedByAReaderThatMetItEmpty() async throws {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      try await db.emptyWriteAheadLog()
+      let whole = try Data(contentsOf: URL(filePath: path))
+      let copy = folder.appending(path: "copy.db").path
+      try await withOneReaderFree(of: db) {
+        try await writeOver(path, with: whole) {
+          _ = try? await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") as Int }
+        }
+        let met = await #expect(throws: SQLiteError.self) {
+          _ = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") as Int }
+        }
+        guard case .failed(let failure) = met, failure.isNotADatabase else {
+          Issue.record(
+            "the reader was to have a first page of zeros, and threw \(String(describing: met))")
+          return
+        }
+        try await db.writeCopy(to: copy)
+      }
+      #expect(try await rows(ofDatabaseAt: copy) == [1, 2, 3])
+      await db.close()
+    }
+  }
+
+  /// The file is a whole database, and the reader's first page is from before and tells of more pages than are there. A copy would
+  /// lack them without a word, as the reader would have to let go of that page to make one: it is refused, as each read is then.
+  @Test func aCopyIsRefusedByAReaderWhoseFirstPageTellsOfMoreThanTheShorterFileWrittenOverItsOwn()
+    async throws
+  {
+    try await withScratch { folder in
+      let (db, path) = try await made(folder)
+      try await db.emptyWriteAheadLog()
+      let shorter = try Data(contentsOf: URL(filePath: path))
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"last\" (\"note\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"last\" VALUES ('the row')")
+      }
+      try await db.emptyWriteAheadLog()
+      await db.close()
+      let again = try SQLiteDatabase(path: path, file: .mustExist)
+      let row: SQL = "SELECT \"note\" FROM \"last\""
+      try await withOneReaderFree(of: again) {
+        #expect(try await again.read { tx in try tx.values(row) } == ["the row"])
+        try await writeOver(path, with: shorter) {}
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await again.writeCopy(to: folder.appending(path: "copy.db").path)
+        }
+        guard case .cannotWriteCopy(_, let failure) = refused else {
+          Issue.record("the copy threw \(String(describing: refused))")
+          return
+        }
+        #expect(failure.extendedCode == 522)
+        let read = await #expect(throws: SQLiteError.self) {
+          _ = try await again.read { tx in try tx.values(row) as [String] }
+        }
+        guard case .failed(let ofTheRead) = read, ofTheRead.isCorrupt else {
+          Issue.record("the read threw \(String(describing: read))")
+          return
+        }
+      }
+      await again.close()
     }
   }
 

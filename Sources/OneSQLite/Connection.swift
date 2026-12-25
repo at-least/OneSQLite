@@ -1785,7 +1785,16 @@ struct ReadLimit: Sendable {
   /// or where the log or the file changed meanwhile, the copy itself shows it.
   private func lacksPagesForACopy() throws(SQLiteError) -> Bool {
     let log = framesReadInTheLog
-    guard let pages = try pagesOfTheDatabase() else { return true }
+    let read: Int64?
+    do throws(SQLiteError) { read = try pagesOfTheDatabase() } catch {
+      // the first page in this connection's memory can be zeros, of a moment in which the file was empty, and the file whole again.
+      // It can read no row by such a page, and so loses none as it lets go of it for the copy
+      guard Self.failure(of: error).isNotADatabase else { throw error }
+      return false
+    }
+    // where the log has no write a first page from before a shorter database was written over the file is told so too: its pages
+    // are gone from this database, whatever the file is now
+    guard let pages = read else { return true }
     let pageSize = try wholeNumber("PRAGMA page_size")
     let size = try sizeOfItsFile(during: .writeCopy)
     // SQLite puts nothing on the page with the byte at 1 GB, by which it locks the file, and reads none of it
