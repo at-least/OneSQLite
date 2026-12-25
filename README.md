@@ -1210,7 +1210,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      there, as they were on this disk together. Where a step of another section asks whether a program was shown to have the
      file and the log open together, count it as so, and do not take "See whose a log is" for these two. Copy nothing to
      `F`, and move nothing away from there, but where one of the next points says so. Take each of them that is so, in this
-     order:
+     order. Where one sends you to step 5 of "A log without its database", leave out its last point: the database is opened
+     once, below these points.
      - *A program gave rows in step 3.* The disk can lack its last writes. Copy the file, the log and the journal together
        to a new folder, open that copy with `sqlite3`, and compare it with the copy that the program gave, or with a
        database of the rows alone, as step 1 of "Write copied rows into a backup" below makes it: by the statements of step
@@ -1231,13 +1232,12 @@ the machine or by a line of its own table of mounts, and never by what is or is 
        the owner that what it wrote after that can be missing, and have them look at the last rows, in a copy of the file,
        the log and the journal in a new folder.
 
-     Then open the database again, once the owner was told, as is said above the steps of "A log without its database",
-     unless its step 5 had you do so already: come back here from it all the same. You are done, and take no step of the
-     section that sent you here. **Nothing was lost only where the owner and who runs the programs say that none that uses
-     the database ran on while the disk was away, or where what it gave is in the database now.** Have the owner see that
-     the last rows are there, and keep every copy until then. Have who runs the machine see too that the disk is mounted
-     before a program that uses the database starts the next time, and have such a program open it as `.mustExist` from now
-     on: as `.madeIfMissing` it would make another one on the wrong disk.
+     Then open the database again, once the owner was told, as is said above the steps of "A log without its database". You
+     are done, and take no step of the section that sent you here. **Nothing was lost only where the owner and who runs the
+     programs say that none that uses the database ran on while the disk was away, or where what it gave is in the database
+     now.** Have the owner see that the last rows are there, and keep every copy until then. Have who runs the machine see
+     too that the disk is mounted before a program that uses the database starts the next time, and have such a program open
+     it as `.mustExist` from now on: as `.madeIfMissing` it would make another one on the wrong disk.
 
 ## Take a deleted file out of a program on Linux
 
