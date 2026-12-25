@@ -1150,7 +1150,9 @@ the machine or by a line of its own table of mounts, and never by what is or is 
    - The right disk is mounted where the folder and the disk are the same in both. Where the folder is and the disk is not,
      as the table can name a disk by its label, who runs the machine says whether the two are one, before a program is
      ended.
-   - Ask too whether the disk was away for a time and is back.
+   - Ask too whether the disk was away for a time and is back, and whether another machine had it meanwhile, or has the
+     network folder too, with a program that wrote into the database. Where that one has the database open still, its work
+     stops too, and it gives its rows in step 3 as one here does.
 
    Then take the one of these that is so:
    - *The disk that belongs there is mounted there, by such a line or by the word of who runs the machine, and nobody knows
@@ -1162,7 +1164,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
        the database was lost on this disk, which is here. A program that ran on meanwhile is shown with the paths of its
        file and its log without the beginning, as `/app.db`, which is no new name of either. Tell the owner of the data that
        something can be hidden below the disk, and go back to the step that sent you here.
-     - Any other file: take step 1 of "A log without its database" first. Then end by `sudo kill -KILL <pid>`, for the
+     - Any other file, also one into which a program on another machine wrote: take step 1 of "A log without its database"
+       first. Then end by `sudo kill -KILL <pid>`, for the
        reason in step 3, each program that was started while the disk was away, as `ps -o lstart= -p <pid>` tells, and that
        `sudo lsof -p <pid>` shows with the file, but neither `sudo lsof 'F'` nor `sudo lsof +L1` names: it made a database
        below the disk, and what it wrote stays there. Ask who runs the machine to look below the disk, as on Linux in a
@@ -1200,8 +1203,8 @@ the machine or by a line of its own table of mounts, and never by what is or is 
      below, and let the program run on by `sudo kill -CONT <pid>`, before the next point.
    - With every other one take "Have a running program give its rows" below, which also ends it. Its file counts as one that
      was renamed, as it is whole on its own disk. It counts as one that was emptied where its reads fail with a disk I/O
-     error, as the disk was pulled out, and where the disk is back and nobody can say that nothing emptied, cut or wrote
-     over the file or its log since. A copy that it is asked for there goes to a new folder as that of step 2, on another
+     error, as the disk was pulled out, and where nobody can say that nothing else wrote to the file or its log since, here
+     or on another machine. A copy that it is asked for there goes to a new folder as that of step 2, on another
      disk.
    - Go on only when each is ended, and `sudo lsof -p <pid>` shows nothing of the database for it any more. `sudo lsof 'F'`
      does not name it, whether it runs or not.
