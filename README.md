@@ -688,7 +688,8 @@ steps. Take them too where they do not say so, or do not know where the old link
 5. **Give the program `F` as its path, or a link that leads to it, and start it**, and each program that you ended too. It
    has to be allowed to write the file, the log and the folder. In code that uses this package it opens the file as
    `.mustExist`, which makes no new database where the path is wrong. Have the owner of the data see that the last rows are
-   there, and keep every copy until then.
+   there, and tell them of a longer piece of work, such as an import, that a program was in the middle of as it ended. Keep
+   every copy until then.
 
 ## A log without its database
 
@@ -765,7 +766,10 @@ missing from the moment on that it is open:
   journal that are beside it now to a new folder, and open the copy there with `sqlite3`. What the last key was, only the
   programs that ran and the people who use them may know;
 - which files and logs you keep. Each may hold rows that are not in the database, also a log or a file of another database
-  that was at the path. Where they want such rows in it, "Join two databases that each have rows" below comes first.
+  that was at the path. Where they want such rows in it, "Join two databases that each have rows" below comes first;
+- whether a program that you ended, or that ended by itself, was in the middle of a longer piece of work, such as an import:
+  ask who runs the programs. The database has a part of it then, though no confirmed row is lost, and the rest is to be done
+  still.
 
 Where rows are missing, or can be, have them say whether it is opened so. Then start a program that uses it, which opens it
 as `.mustExist` where a step names no other way. See first that the path it is set to is `F`, or a link to it, also where it
@@ -1114,8 +1118,7 @@ Then look with `ls -l 'F'` what is there now:
      with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
      file that "Write copied rows into a backup" below makes of them, or its copy by `db.writeCopy(to:)` as it is. Where
      step 5 had you make a file, take that. Where the disk is at fault, put it on another, or have the disk looked at
-     before. Where rows are missing, have the owner say whether it is opened so, as new rows take their keys. Open the
-     database again.
+     before. Open the database again, once the owner was told, as is said above the steps of "A log without its database".
    - Keep every folder and answer, and tell the owner which have rows of the other database.
 
 On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
