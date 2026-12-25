@@ -63,8 +63,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// lost log beside it. A reader of the open that reads without the log misses the pages that were in it, so what it says at its
   /// first read says nothing of the file, whatever it is: such an open is refused for the lost log alone, with the code
   /// SQLITE_MISUSE (21). Where the open itself had read the file with that log, and found it damaged or no database, the `writes`
-  /// of this say so by `notCopied`. Where the open is refused for a reason that comes from no such read, as that the system did not open the
-  /// database's file for a reader or started no thread, the failure has that reason, and this beside it.
+  /// of this say so by `notCopied`. Where the open is refused for a reason that comes from no such read, as that the system did
+  /// not open the database's file for a reader or started no thread, the failure has that reason, and this beside it.
   ///
   /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
