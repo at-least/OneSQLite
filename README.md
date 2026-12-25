@@ -634,10 +634,11 @@ steps. Take them too where they do not say so, or do not know where the old link
    - *One is at `L`, a program was started with `F` since the move, and no other log with bytes is in the two folders.* It is
      of that program, and the file's own. Go on to step 4.
    - *One has the old name of the file with `-wal` after it, in the old folder or in the new one, and is the only one with
-     bytes; no other file than `F` was found at the old path in step 1; and no program was started with `F` since the move.*
-     It is the file's own, and was left behind, or was moved and not renamed with the file. Put it at `L`, before any
-     program opens the file there. Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was
-     moved from `old/app.db` to `new/main.db` it is this where the log is in the old folder, and
+     bytes; no other file than `F` was found at the old path in step 1; no program was started with `F` since the move; and
+     who runs the programs says that none has made a database at the old path since the move, whose log this could be.* It
+     is the file's own, and was left behind, or was moved and not renamed with the file. Put it at `L`, before any program
+     opens the file there. Where a log of 0 bytes is at `L`, move that to a new folder first. For a file that was moved from
+     `old/app.db` to `new/main.db` it is this where the log is in the old folder, and
      `mv 'new/app.db-wal' 'new/main.db-wal'` where it is in the new one, with `sudo` before it where the files are another
      user's:
 
@@ -646,12 +647,14 @@ steps. Take them too where they do not say so, or do not know where the old link
      ```
 
      Then go on to step 4.
-   - *In every other case nothing says whose a log is*, as where one is in each folder, where a file is at the old path still
-     or again, or where a program was started with `F` while the log was left behind. End the programs that run on `F`, by
-     their own way or by `sudo kill <pid>`. Take "See whose a log is" below for each log with bytes that is there after that,
-     with the file at `F`, and come back here with what it says of each. Then take the one of these that is so:
-     - *One is the file's own.* Where it is at `L`, leave it there. Where it is not, move what is at `L` to a new folder, and
-       then move that log to `L`.
+   - *In every other case nothing says whose a log is*, as where one is in each folder, where a file is at the old path
+     still or again, where a program can have made a database there since, or where a program was started with `F` while the
+     log was left behind. End the programs that run on `F`, by their own way or by `sudo kill <pid>`. Take "See whose a log
+     is" below for each log with bytes that is there after that, with the file at `F`, and come back here with what it says
+     of each. Then take the one of these that is so:
+     - *One is the file's own.* Where it is at `L`, leave it there. Where it is not, move what is at `L` to a new folder,
+       and then move that log to `L`. But where a file with bytes stands beside that log under its name, as the one of which
+       `F` is a copy, the log is that file's too: copy it to `L`, and leave it there.
      - *Two are,* as one that was left behind and one of a program that was started with `F` since. Each has rows that the
        other lacks. Move the file at `F` and the log at `L` to a new folder. Take "Join two databases that each have rows"
        below: its two databases are the file with the one log, and the file with the other. Copy the joined one to `F`,
@@ -669,9 +672,9 @@ steps. Take them too where they do not say so, or do not know where the old link
    - Where only programs with this package wrote the database, no such journal is its own. Move one that is there to a new
      folder.
    - Where another program wrote it, in another journal mode than WAL, and was killed, the file is not whole without its own
-     journal. It is its own where who moved the file says that they moved it with it, or where it has the old name, nothing
-     is at the old path but a link that leads to `F`, and no program was started with `F` since the move. Put it there as
-     the log above, and move any other that is there to a new folder.
+     journal. It is its own where who moved the file says that they moved it with it, or where it has the old name, and all
+     else is so that the point of step 3 on a log with the old name asks. Put it there as the log above, and move any other
+     that is there to a new folder.
    - Where nobody knows whose it is, copy the file with the journal under that name to one new folder, and the file alone to
      another. Open each copy with `sqlite3`, and give it `PRAGMA integrity_check`. Where one alone says `ok`, do as in that
      one. Where both do, show the owner of the data the rows of the two, and do as they say.
@@ -698,9 +701,9 @@ cases, a log and no file, so ask who set the path, and the owner of the data, an
   another database's, and can have its last writes. Leave the log and all else there as it is. Tell whoever that database
   belongs to, or who runs the machine where nobody knows whose it is, that its file is not there and its log is. Give your
   program the right path. You are done.
-- *The database was at this path, and somebody moved or renamed it, and says where it is now.* Then this log is its own, was
-  left behind, and can have its last writes. Leave it there, and take "Before you open a database that was moved" above: the
-  path from which the file was moved is the old path there.
+- *The database was at this path, and somebody moved or renamed it, and says where it is now.* Then this log can be its own,
+  left behind with its last writes, or that of a program that made another database here since. Leave it there, and take
+  "Before you open a database that was moved" above: the path from which the file was moved is the old path there.
 - *In every other case*, and where one of them does not know, or they do not say the same, take the steps here.
 
 The steps name two paths by a letter:
