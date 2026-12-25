@@ -815,8 +815,10 @@ mounted, the database is whole on it, and these steps would make another one in 
      that has the database open.
    - Do not look at the database with `sqlite3` or another tool before a step has said to open it again. It refuses nothing:
      it takes the path for a new database, and deletes the log.
-   - Copy `L` to a new folder, where a log is there, also where you copied it before you came here, as programs may have written
-     since. Each later step can change the log or delete it.
+   - Copy `L` to a new folder, where a log is there, also where you copied it before you came here, as programs may have
+     written since. Where a file with bytes is at `F`, copy it into the same folder: the end of a program that has it open
+     writes over it, and it can have rows of a file that something wrote there. Each later step can change these two or
+     delete them.
 
 2. **Save what the programs that have the database open still have, and then end them.** Where there is none, go on to step
    3.
