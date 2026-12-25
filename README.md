@@ -198,7 +198,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   the file may be whole. The error's words say how to find that out, and what to do then. So a program does not restore a copy
   for that code by itself: each write since that copy is lost by it, and the index of a whole file is written anew
   with none lost. An empty file is neither: `.mustExist` refuses it by `SQLiteError.emptyFile`. `isNotADatabase`
-  is false also of a folder, a pipe and a device, which `.mustExist` refuses by `cannotOpen` with the code 21.
+  is false also of a folder, a pipe and a device, which `.mustExist` and `.madeIfMissing` refuse by `cannotOpen` with the
+  code 21, and `.mustBeNew` by `fileExists`.
   What a refused open leaves at the path is said by the documentation of `SQLiteError.cannotOpen`.
 - An open that finds its log lost once its writer has opened it, as another program deleted it, throws `cannotOpen` with
   `failure.lostLog`, whose words say what became of the last writes and where the steps are: a program that has words of its

@@ -309,8 +309,10 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
-  /// SQLite takes a device for an empty file, and fails at a pipe as at a broken disk. The path is what is wrong.
-  @Test func whatIsNoFileOnDiskIsToldByWhatItIsWhereADatabaseMustExist() async throws {
+  /// SQLite takes a device for an empty file, and fails at a pipe as at a broken disk. The path is what is wrong. Of `/` SQLite
+  /// makes the name of no file.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func whatIsNoFileOnDiskIsToldByWhatItIs(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
       let pipe = folder.appending(path: "pipe").path
       let made = unsafe mkfifo(pipe, 0o600)
@@ -321,9 +323,10 @@ private func notADatabase(_ file: String) -> String {
       defer { close(held) }
       for (path, there) in [
         (pipe, "a pipe"), ("/dev/null", "a device"), (folder.path, "a folder"),
+        ("/", "a folder"),
       ] {
         let refused = #expect(throws: SQLiteError.self) {
-          _ = try SQLiteDatabase(path: path, file: .mustExist)
+          _ = try SQLiteDatabase(path: path, file: file)
         }
         #expect(
           refused?.description
@@ -331,13 +334,13 @@ private func notADatabase(_ file: String) -> String {
         )
         guard case .cannotOpen(path, let log, let failure) = refused else {
           Issue.record(
-            "SQLiteDatabase(path: \(path), file: .mustExist) of \(there) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+            "SQLiteDatabase(path: \(path), file: .\(file)) of \(there) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
           )
           continue
         }
         #expect(!failure.isNotADatabase, "of \(there) the code is \(failure.code)")
         #expect(failure.code == 21, "of \(there)")
-        #expect(log == (try logPath(besideFileAt: path)), "of \(there)")
+        #expect(log == (path == "/" ? nil : try logPath(besideFileAt: path)), "of \(there)")
       }
     }
   }
@@ -412,6 +415,38 @@ private func notADatabase(_ file: String) -> String {
       defer { close(unsafe open(pipe, O_RDWR | O_NONBLOCK | O_CLOEXEC)) }
       try await waitOffPool(for: ended, awaiting: "the end of an open of a pipe as .mustBeNew")
       #expect(refused.list == ["\(SQLiteError.fileExists(path: pipe))"])
+    }
+  }
+
+  /// SQLite opens a pipe that this process may only read for reading, and that open waits until another program writes to it. The
+  /// superuser may write to each, so for him SQLite's open would not wait. The system finds nothing by a path that has a `/`
+  /// after the pipe's name, and SQLite drops that `/`.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing], ["pipe", "pipe/"])
+  func aPipeThatMayOnlyBeReadIsRefusedWithNoWait(_ file: SQLiteFile, _ name: String) async throws {
+    try await withScratch { folder in
+      let pipe = folder.appending(path: "pipe").path
+      let path = folder.path + "/" + name
+      let made = unsafe mkfifo(pipe, 0o400)
+      try #require(made == 0, "mkfifo(\(pipe)) ended with \(made), want 0")
+      let refused = Events()
+      let ended = DispatchSemaphore(value: 0)
+      Thread {
+        do {
+          _ = try SQLiteDatabase(path: path, file: file)
+          refused.add("nothing thrown")
+        } catch { refused.add("\(error)") }
+        ended.signal()
+      }.start()
+      // lets an open that waits go on, so that no thread stays behind
+      defer {
+        #expect(unsafe chmod(pipe, 0o600) == 0)
+        close(unsafe open(pipe, O_RDWR | O_NONBLOCK | O_CLOEXEC))
+      }
+      try await waitOffPool(for: ended, awaiting: "the end of an open of a pipe as .\(file)")
+      #expect(
+        refused.list == [
+          "cannot open `\(path)`: a pipe is there, which holds no database: give the path of a file on disk"
+        ])
     }
   }
 

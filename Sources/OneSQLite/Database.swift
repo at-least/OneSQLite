@@ -15,6 +15,7 @@ public enum SQLiteFile: Hashable, Sendable {
   case mustBeNew
   /// A database there is opened. Where no file is, or an empty one, a new database is made, and a journal (`-journal`) left
   /// beside it is deleted. An empty file may be a database's that was emptied: see `SQLiteError.emptyFile`.
+  /// What is no file on disk (a folder, a pipe, a device), or what SQLite cannot open: `SQLiteError.cannotOpen`.
   case madeIfMissing
 }
 

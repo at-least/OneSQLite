@@ -752,11 +752,14 @@ struct ReadLimit: Sendable {
     throws(SQLiteError)
   {
     try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
-    // before SQLite opens it: a pipe fails there as a disk does, and a device opens as an empty file. Where the system finds
-    // nothing by the path, SQLite may still open a database by it: it drops a `/` at the end, and takes a `..` off by the
-    // text, behind a missing folder or a file too
+    // before SQLite opens it: its open of a pipe that this process may only read waits until another program writes to it, of
+    // another pipe it fails as at a broken disk, and a device opens as an empty file. By the path that SQLite makes of the
+    // caller's, by which the system may find nothing: SQLite drops a `/` at the end, and takes a `..` off by the text, behind a
+    // missing folder or a file too. By the caller's own where SQLite makes none of it, as of `/`. As .mustBeNew the file is made
+    // by a call that refuses whatever is there
     var found = stat()
-    if file == .mustExist, unsafe stat(path, &found) == 0 {
+    let opened = FileLayer.resolved(path) ?? Array(path.utf8CString)
+    if file != .mustBeNew, unsafe stat(opened, &found) == 0 {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
@@ -1180,10 +1183,13 @@ struct ReadLimit: Sendable {
         throw Self.refusedBySystem(
           path, log: ownLog, errno: reason, busyTimeout: busyWait.timeout)
       }
-      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
-      // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
-      if isEmpty { throw .emptyFile(path: path, log: ownLog) }
     }
+    // put there since the look before the open
+    if file != .mustBeNew, answer == 0 {
+      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
+    }
+    // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
+    if file == .mustExist, isEmpty { throw .emptyFile(path: path, log: ownLog) }
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
