@@ -1286,14 +1286,17 @@ programs are ended or run on.
    where the two are the same. The originals may be gone with the programs.
 
    **Then see that the last rows are in what you took out, while the programs are stopped still**, as the wrong file, or the
-   log of another one, is copied just as well. Copy the file with its log to a further new folder, as `sqlite3` changes the
-   folder in which it opens one, open that copy with it, and have the owner of the data look at the last rows. Where you took
-   out several, look at each file with each log of the same program: the pair in which the owner misses none is the one
-   that belongs together. Where they miss none in several, compare these by the statements in step 2 of "See whose a log is"
-   below: where no row differs any of them will do, and otherwise the owner says which has the right rows. To a log alone
-   copy the file from where it is now. Where you cannot, or where that was emptied, cut or written over, there is nothing to
-   look at, and the program gives the rows. Where a row is missing in all, look for a further number in the list of each
-   program that uses the database, and end none before the owner has said that they go on without it.
+   log of another one, is copied just as well. Copy the file with its log, also one that was not deleted, from where it is
+   now, to a further new folder, as `sqlite3` changes the folder in which it opens one, open that copy with it, and have the
+   owner of the data look at the last rows. Where you took out several, look at each file with each log of the same program:
+   the pair in which the owner misses none is the one that belongs together. Where they miss none in several, compare these
+   by the statements in step 2 of "See whose a log is" below: where no row differs any of them will do, and otherwise the
+   owner says which has the right rows. To a log alone copy the file from where it is now. Where you cannot, or where that
+   was emptied, cut or written over, there is nothing to look at, and the program gives the rows. Where a row is missing in
+   all, look for a further number in the list of each program that uses the database. Where there is none, a program can have
+   the row in its memory alone, as of a file that was written over before it was deleted. Its file counts as one that was
+   written over from then on, also in the step that sent you: run `sudo kill -CONT <pid>` for each, and take "Have a running
+   program give its rows" below. End none before the owner has said that they go on without what is missing then.
 
 ## Have a running program give its rows
 
