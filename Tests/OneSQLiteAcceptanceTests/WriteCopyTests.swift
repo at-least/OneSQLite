@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import OneSQLite
 import TestSupport
@@ -619,8 +620,17 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       defer { for latch in latches { latch.release() } }
       for latch in latches { try await latch.waitEntered() }
       let copy = folder.appending(path: "copy.db").path
-      let cancelled = Task { try await db.writeCopy(to: copy) }
+      let order = CallOrder()
+      let ended = DispatchSemaphore(value: 0)
+      let cancelled = Task(executorPreference: order) {
+        defer { ended.signal() }
+        try await db.writeCopy(to: copy)
+      }
+      await order.allCalled()
       cancelled.cancel()
+      // the caller is told at once, while every reader is still held
+      try await waitOffPool(
+        for: ended, awaiting: "the end of the db.writeCopy cancelled while it waited for a reader")
       await #expect(throws: CancellationError.self) { try await cancelled.value }
       for latch in latches { latch.release() }
       for read in reads { try await read.value }
