@@ -11,7 +11,7 @@ amalgamation's:
 They are carried with these changes and no other, each a check-in of SQLite's own that no release had when it
 was taken, as a patch of Sources/CSQLite/patches whose head says what it mends, applied in this order. The
 source id above, which sqlite3_sourceid() and sqlite_source_id() give, names the release alone:
-  01-33febc3642.patch SHA-256 4a1d60dd36ba08f70492394676955884f3dc4f40eeac77007f1b4fd925829154
+  01-33febc3642.patch SHA-256 4d622fd3c997db042e4335490bd3d3a0eb0bfa9b3f67b9ace894dd9fb9f9ca78
   02-c4b3ee0d69.patch SHA-256 e921899a7d5e82a63c5e592a1e642a39dcc23384d20b21644529cda4ecbebc04
   03-db2cd47f6f.patch SHA-256 f2e4cbcdc3e77844081de3695489d31a5225a4631939c5a3ecd014495dd5eedd
   04-e9fd3210bc.patch SHA-256 20097f154d16cc436c49406e1619ce017ffa6324d23d6821f86402e2bb340860

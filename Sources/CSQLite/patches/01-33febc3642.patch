@@ -6,6 +6,9 @@ Changes: src/os_unix.c
 Bug: https://sqlite.org/bugs/info/1dcccbb50650a496
 Test: Sources/unix-closerace1/unix-closerace1.c SHA-256 7c5da4e01db4a415b2cb856d4280a42a6f26d45a36f34e58b528c6f16714e755
 Test-Source: https://sqlite.org/src/raw/test/c/unix-closerace1.c?ci=33febc3642
+Goes-With: Tests/OneSQLiteAcceptanceTests/CloseRaceTests.swift
+Goes-With: Package.swift, the target with its comment: name: "unix-closerace1"
+Goes-With: .gitattributes, the line: /Sources/unix-closerace1/unix-closerace1.c linguist-vendored
 
 SQLite's words:
   Fix thread-race dating back to 2018-07-26, first released in version 3.25.0, that can cause a POSIX advisory

@@ -2044,8 +2044,8 @@ names each patch.
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the
 one the page prints, puts the patches in, and rewrites the source files, NOTICE and the version the tests pin. Where a patch
 does not apply it changes no file and names the patch: a release that has the change already asks for the patch to be
-deleted, and any other for it to be made anew. Then run `one-gate test`: the tests say what the new release changed (its
-version, its compile options).
+deleted, with what its head says goes with it, and any other for it to be made anew. Then run `one-gate test`: the tests say
+what the new release changed (its version, its compile options).
 
 `scripts/upstream-check.sh` says whether a newer SQLite is out and which vulnerabilities OSV knows for the release
 carried, those that a patch mends apart from the others.

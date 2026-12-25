@@ -4,7 +4,8 @@
 # The sources are written with the patches of Sources/CSQLite/patches in them, applied in the order of their names, each a
 # check-in of SQLite's own that no release had when it was taken. A patch's head has a line for each thing that a program
 # reads there: "Check-in: <URL>", "CVE: <id>" for each that it mends (scripts/upstream-check.sh), and "Test: <path>
-# SHA-256 <hex>" for a test of SQLite's own that is carried with it (Tests/RepositoryTests/VendoredTests.swift).
+# SHA-256 <hex>" for a test of SQLite's own that is carried with it (Tests/RepositoryTests/VendoredTests.swift). What else is
+# deleted with the patch has a line each, "Goes-With: <path>" or "Goes-With: <path>, <what of it>: <text that stands there>".
 # Needs curl, git, unzip and openssl 3.x (for sha3-256).
 set -euo pipefail
 [[ $# -eq 0 ]] || {
@@ -102,6 +103,10 @@ mkdir -p "$carried/Sources/CSQLite/include" "$carried/Sources/sqlite3"
 cp "$from/sqlite3.c" "$carried/Sources/CSQLite/sqlite3.c"
 cp "$from/sqlite3.h" "$carried/Sources/CSQLite/include/sqlite3.h"
 cp "$from/shell.c" "$carried/Sources/sqlite3/shell.c"
+# what is deleted with the patch $1, by the lines of its head
+going_with() {
+  sed '/^--- a\//,$d' "$1" | sed -n -e 's/^Test: \(.*\) SHA-256 .*$/  \1/p' -e 's/^Goes-With: /  /p'
+}
 patch_lines=
 refused=
 for patch in "$root"/Sources/CSQLite/patches/*.patch; do
@@ -115,12 +120,14 @@ for patch in "$root"/Sources/CSQLite/patches/*.patch; do
     patch_lines+="  $name SHA-256 $(sha256_of "$patch")"$'\n'
   else
     refused+="Sources/CSQLite/patches/$name does not apply to SQLite $version, for which git says:"$'\n'"$said"$'\n'
+    going=$(going_with "$patch")
+    [[ -z $going ]] || refused+="with $name, where it is deleted, go:"$'\n'"$going"$'\n'
   fi
 done
 [[ -z $refused ]] || {
   printf '%s' "$refused" >&2
   echo "no file was changed: for the first patch named here, open the URL after \"Check-in:\" at its head. Where SQLite" \
-    "$version has that change already, delete the patch, and with it the test that a line \"Test:\" at its head names;" \
+    "$version has that change already, delete the patch, and with it each thing that is said above to go with it;" \
     "otherwise make the patch anew from sqlite.org's files, as AGENTS.md says. Then run this again. A patch named after" \
     "the first may only have failed because the first is not in" >&2
   exit 1

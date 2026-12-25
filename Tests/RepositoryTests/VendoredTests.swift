@@ -21,6 +21,14 @@ import Testing
       try await refuseTestsOfSQLitesOtherThanNoted(in: packageRoot)
     }
 
+    @Test func eachPatchNamesWhatGoesWithIt() async throws {
+      try await refuseHeadsThatDoNotNameWhatGoesWithThePatch(in: packageRoot)
+    }
+
+    @Test func packageSwiftExcludesTheFolderOfThePatchesWhileThereAreAny() async throws {
+      try await refuseAnExcludeOtherThanOfThePatches(in: packageRoot)
+    }
+
     @Test func theVendoredFilesAndNoOtherAreMarkedVendored() async throws {
       try await refuseMarksOtherThanTheVendoredFiles(in: packageRoot)
     }
@@ -118,6 +126,81 @@ import Testing
           try await refuseTestsOfSQLitesOtherThanNoted(in: checkout)
         }
         #expect(refused?.description.hasPrefix("\(sqlitesTest) has SHA-256 ") == true)
+      }
+    }
+
+    @Test(arguments: [
+      (
+        "Goes-With: Package.swift, the target: name: \"theirs\"\n", "",
+        "Package.swift has the name theirs of the test that \(firstPatch) carries"
+      ),
+      (
+        "name: \"theirs\"", "name: \"others\"",
+        "says that Package.swift goes with it, and that has no text \"name: \"others\"\""
+      ),
+      (
+        "Goes-With: Package.swift,", "Goes-With: Gone.swift\nGoes-With: Package.swift,",
+        "says that Gone.swift goes with it, and that is not there"
+      ),
+      (
+        "the target: name: \"theirs\"", "the target",
+        "has the line \"Goes-With: Package.swift, the target\", wanted "
+      ),
+    ])
+    func aHeadThatDoesNotNameWhatGoesWithItsPatchIsRefused(
+      _ line: String, written other: String, saying words: String
+    ) async throws {
+      try await withCheckout { checkout in
+        try await refuseHeadsThatDoNotNameWhatGoesWithThePatch(in: checkout)
+        try replace(line, with: other, in: checkout.appending(path: "\(patchFolder)/\(firstPatch)"))
+        let refused = await #expect(throws: TestSupportFailure.self) {
+          try await refuseHeadsThatDoNotNameWhatGoesWithThePatch(in: checkout)
+        }
+        #expect(
+          refused?.description.contains(words) == true,
+          "the refusal says: \(refused?.description ?? "nothing")")
+      }
+    }
+
+    @Test func theExcludeOfTheFolderOfThePatchesIsRefusedOnceTheLastIsGone() async throws {
+      try await withCheckout { checkout in
+        try await refuseAnExcludeOtherThanOfThePatches(in: checkout)
+        try FileManager.default.removeItem(at: checkout.appending(path: patchFolder))
+        let refused = await #expect(throws: TestSupportFailure.self) {
+          try await refuseAnExcludeOtherThanOfThePatches(in: checkout)
+        }
+        #expect(
+          refused?.description.contains(#"delete exclude: ["patches"] and the comment"#) == true,
+          "the refusal says: \(refused?.description ?? "nothing")")
+      }
+    }
+
+    @Test func patchesThatPackageSwiftDoesNotExcludeAreRefused() async throws {
+      try await withCheckout { checkout in
+        try replace(
+          #", exclude: ["patches"]"#, with: "", in: checkout.appending(path: "Package.swift"))
+        let refused = await #expect(throws: TestSupportFailure.self) {
+          try await refuseAnExcludeOtherThanOfThePatches(in: checkout)
+        }
+        #expect(
+          refused?.description.contains(#"write exclude: ["patches"]"#) == true,
+          "the refusal says: \(refused?.description ?? "nothing")")
+      }
+    }
+
+    /// As the line stays where a patch is deleted with SQLite's test and without it.
+    @Test func aMarkOfAFileThatIsNotThereIsRefused() async throws {
+      try await withCheckout { checkout in
+        try FileManager.default.removeItem(at: checkout.appending(path: sqlitesTest))
+        try FileManager.default.removeItem(
+          at: checkout.appending(path: "\(patchFolder)/\(firstPatch)"))
+        let refused = await #expect(throws: TestSupportFailure.self) {
+          try await refuseMarksOtherThanTheVendoredFiles(in: checkout)
+        }
+        #expect(
+          refused?.description
+            == ".gitattributes marks /\(sqlitesTest), and no such file is there: delete the line \"/\(sqlitesTest) linguist-vendored\""
+        )
       }
     }
 
@@ -345,12 +428,17 @@ import Testing
     guard faults.isEmpty else { throw TestSupportFailure(faults.joined(separator: "\n")) }
   }
 
-  /// The tests of SQLite's own that the patches' heads name, as `Test: <path> SHA-256 <hex>`.
+  /// The tests of SQLite's own that the patches' heads name.
   private func testsOfSQLites(in checkout: URL) async throws -> [(file: String, sha256: String)] {
-    try await patches(in: checkout).flatMap { name in
-      try head(ofPatch: name, in: checkout).matches(of: #/(?m)^Test: (\S+) SHA-256 (\S+)$/#).map {
-        (file: String($0.output.1), sha256: String($0.output.2))
-      }
+    try await patches(in: checkout).flatMap {
+      testsOfSQLites(head: try head(ofPatch: $0, in: checkout))
+    }
+  }
+
+  /// Those that one head names, as `Test: <path> SHA-256 <hex>`.
+  private func testsOfSQLites(head: String) -> [(file: String, sha256: String)] {
+    head.matches(of: #/(?m)^Test: (\S+) SHA-256 (\S+)$/#).map {
+      (file: String($0.output.1), sha256: String($0.output.2))
     }
   }
 
@@ -365,6 +453,75 @@ import Testing
       }
     }
     guard differ.isEmpty else { throw TestSupportFailure(differ.joined(separator: "\n")) }
+  }
+
+  /// The lines `Goes-With:` of the patches' heads are what somebody deletes with a patch, as scripts/update-sqlite.sh tells
+  /// them: each names what is there, and none is left out that names the test of SQLite's own.
+  private func refuseHeadsThatDoNotNameWhatGoesWithThePatch(in checkout: URL) async throws {
+    let start = "Goes-With: "
+    var faults: [String] = []
+    for name in try await patches(in: checkout) {
+      let patch = "\(patchFolder)/\(name)"
+      let head = try head(ofPatch: name, in: checkout)
+      let tests = testsOfSQLites(head: head).map(\.file)
+      var going = tests
+      for line in head.split(separator: "\n") where line.hasPrefix(start) {
+        guard let parts = line.wholeMatch(of: #/Goes-With: ([^,]+)(?:, [^:]+: (.+))?/#)?.output
+        else {
+          faults.append(
+            "\(patch) has the line \"\(line)\", wanted \"\(start)<path>\" or \"\(start)<path>, <what of it>: <text that stands there>\""
+          )
+          continue
+        }
+        let file = String(parts.1)
+        going.append(file)
+        if !FileManager.default.fileExists(atPath: checkout.appending(path: file).path) {
+          faults.append("\(patch) says that \(file) goes with it, and that is not there")
+        } else if let wanted = parts.2, !(try text(of: file, in: checkout)).contains(wanted) {
+          faults.append(
+            "\(patch) says that \(file) goes with it, and that has no text \"\(wanted)\"")
+        }
+      }
+      for test in tests {
+        let named = URL(filePath: test).deletingPathExtension().lastPathComponent
+        // the test itself has its name in most cases, and git grep ends with 1 where no file has it
+        let found = try await runToItsEnd(
+          ["git", "grep", "--untracked", "-zlF", "-e", named, "--", ".", ":!\(patchFolder)"],
+          in: checkout)
+        guard found.status <= 1 else {
+          throw TestSupportFailure("\(found.errors)git grep … ended with \(found.status)")
+        }
+        let files = found.printed.split(separator: "\0").map(String.init)
+        for file in files where !going.contains(file) {
+          faults.append(
+            "\(file) has the name \(named) of the test that \(name) carries, and the patch's head does not say that it goes "
+              + "with the patch: write the line \"\(start)\(file)\" there, or \"\(start)\(file), <what of it>: <text that "
+              + "stands there>\" where a part of the file goes")
+        }
+      }
+    }
+    guard faults.isEmpty else {
+      throw TestSupportFailure(
+        "\(faults.joined(separator: "\n"))\nmend the lines at the patch's head, before its first change, and run "
+          + "scripts/update-sqlite.sh, which writes the patch's SHA-256 into NOTICE")
+    }
+  }
+
+  /// SwiftPM warns every program that uses the package of an exclude that names nothing, and of files that it does not know.
+  private func refuseAnExcludeOtherThanOfThePatches(in checkout: URL) async throws {
+    let exclude = #"exclude: ["patches"]"#
+    let isExcluded = try text(of: "Package.swift", in: checkout).contains(exclude)
+    let hasPatches = try await !patches(in: checkout).isEmpty
+    if isExcluded, !hasPatches {
+      throw TestSupportFailure(
+        "Package.swift has \(exclude) and \(patchFolder) holds no patch: delete \(exclude) and the comment on the patches "
+          + "above it, from the target CSQLite")
+    }
+    if hasPatches, !isExcluded {
+      throw TestSupportFailure(
+        "\(patchFolder) holds patches and Package.swift has no \(exclude): write \(exclude) in the target CSQLite, as SwiftPM "
+          + "knows no file that ends in .patch")
+    }
   }
 
   /// By openssl, which macOS and Linux both carry.
@@ -389,10 +546,10 @@ import Testing
   private func refuseMarksOtherThanTheVendoredFiles(in checkout: URL) async throws {
     let vendoredFiles = try await vendoredFiles + testsOfSQLites(in: checkout).map(\.file)
     // the answer is <path> NUL <attribute> NUL <value> NUL for each file
+    let files = try await filesGitLists(in: checkout, under: ["."])
     let fields = try await answer(
-      ["git", "check-attr", "-z", "linguist-vendored", "--"]
-        + filesGitLists(in: checkout, under: ["."]),
-      in: checkout, fix: "git's words above say what it lacks; the tests read a git checkout"
+      ["git", "check-attr", "-z", "linguist-vendored", "--"] + files, in: checkout,
+      fix: "git's words above say what it lacks; the tests read a git checkout"
     ).split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
     let values = Dictionary(
       uniqueKeysWithValues: stride(from: 0, to: fields.count - 2, by: 3).map {
@@ -408,8 +565,14 @@ import Testing
         + "is a test of SQLite's whose patch is gone from \(patchFolder), delete it, its target in Package.swift and the test that "
         + "runs it; name there only \(vendoredFiles.joined(separator: ", ")), each by its whole path"
     }
-    guard unmarked.isEmpty, overmarked.isEmpty else {
-      throw TestSupportFailure((unmarked + overmarked).joined(separator: "\n"))
+    // a whole path from the root, with no pattern in it
+    let stale = try text(of: ".gitattributes", in: checkout).matches(
+      of: #/(?m)^\/([^\s*?\[]+)[ \t].*$/#
+    ).filter { !files.contains(String($0.output.1)) }.map {
+      ".gitattributes marks /\($0.output.1), and no such file is there: delete the line \"\($0.output.0)\""
+    }
+    guard unmarked.isEmpty, overmarked.isEmpty, stale.isEmpty else {
+      throw TestSupportFailure((unmarked + overmarked + stale).joined(separator: "\n"))
     }
   }
 
@@ -441,9 +604,17 @@ import Testing
       // the second changes what the first made, so that they go in and out in one order alone
       let files = [
         "Tests/TestSupport/S.swift": "public import OneSQLite\n",
+        "Package.swift":
+          ".target(name: \"CSQLite\", exclude: [\"patches\"]), .executableTarget(name: \"theirs\")\n",
         sqlitesTest: "theirs\n",
         "\(patchFolder)/\(firstPatch)": patch(
-          "aaaaaaaaaa", from: "b", to: "second", test: "Test: \(sqlitesTest) SHA-256 \(theirs)\n"),
+          "aaaaaaaaaa", from: "b", to: "second",
+          test: """
+            Test: \(sqlitesTest) SHA-256 \(theirs)
+            Goes-With: Package.swift, the target: name: "theirs"
+            Goes-With: .gitattributes, the line: /\(sqlitesTest) linguist-vendored
+
+            """),
         "\(patchFolder)/\(secondPatch)": patch("bbbbbbbbbb", from: "second", to: "third"),
         "Sources/CSQLite/sqlite3.c": releasedText.replacing("b", with: "third"),
         "Sources/CSQLite/include/sqlite3.h": "h\n",

@@ -16,7 +16,8 @@
   word of the script.
 - A fix of SQLite's own that no release has is carried as a patch in Sources/CSQLite/patches, one for each check-in, which
   scripts/update-sqlite.sh puts into the release and names in NOTICE. It is taken from sqlite.org alone, and is gone with the
-  release that has it, in the run of the script that takes that release. No line of it is written by hand: for each source
+  release that has it, in the run of the script that takes that release, and with it what the lines `Test:` and `Goes-With:`
+  of its head name. No line of it is written by hand: for each source
   that the check-in changes, the diff of `https://sqlite.org/src/raw/<file>?ci=<parent>` and `…?ci=<check-in>` is applied by
   `git apply` to sqlite3.c with the patches before it in, and the patch is the `git diff` of sqlite3.c by that, under a head
   as the others have. Where a hunk does not apply, the head says so, and how the change was seen to be the same. Taken is

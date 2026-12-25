@@ -126,8 +126,14 @@ import Testing
     /// As it is on the day of a release that has the change of the first.
     @Test func updateSQLiteRefusesAPatchThatDoesNotApplyAndChangesNoFile() async throws {
       let patches = [
-        "01-aaaaaaaaaa.patch": patch(from: "gone", to: "b"),
-        "02-bbbbbbbbbb.patch": patch(from: "b", to: "second"),
+        "01-aaaaaaaaaa.patch": """
+        Test: Sources/theirs/theirs.c SHA-256 abcd
+        Goes-With: Tests/TheirsTests.swift
+        Goes-With: Package.swift, the target: name: "theirs"
+
+        """ + patch(from: "gone", to: "b"),
+        "02-bbbbbbbbbb.patch": "Goes-With: Tests/OtherTests.swift\n"
+          + patch(from: "b", to: "second"),
       ]
       try await withCheckout(
         programs: aRelease(sourceID: "#define SQLITE_SOURCE_ID \"2026-12-20 abcd\""),
@@ -139,12 +145,20 @@ import Testing
         #expect(try checkout.files() == before)
         for words in [
           "Sources/CSQLite/patches/01-aaaaaaaaaa.patch does not apply to SQLite 3.99.0",
+          """
+          with 01-aaaaaaaaaa.patch, where it is deleted, go:
+            Sources/theirs/theirs.c
+            Tests/TheirsTests.swift
+            Package.swift, the target: name: "theirs"
+
+          """,
           "no file was changed", "3.99.0 has that change already, delete the patch",
           "otherwise make the patch anew",
         ] {
           #expect(ended.errors.contains(words), "update-sqlite.sh said: \(ended.errors)")
         }
         #expect(!ended.errors.contains("02-bbbbbbbbbb.patch does not apply"))
+        #expect(!ended.errors.contains("OtherTests"), "update-sqlite.sh said: \(ended.errors)")
       }
     }
 
