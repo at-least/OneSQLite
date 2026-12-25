@@ -477,10 +477,10 @@ of "A log without its database" below.
      second copy of that, open it with `sqlite3`, and show the owner of the data its rows before a step below moves the two:
      they say whether they want them beside those of the running programs. Where they do, "Join two databases that each have
      rows" below says how.
-   - Where no log is at `L`, or one of no bytes, take such a file, and such a log, as left by that open where it has the
-     number of no program's file, and `sudo lsof` names no program for its path. Move it to a new folder then. No other file
-     is meant: one that has a table, or more bytes than that, stays. From then on nothing is at that path. Do not leave the
-     file there: opened once more, it is an empty database that looks sound.
+   - Where no log is at `L`, or one of no bytes, take such a file, and such a log, as left by that open where `sudo lsof`
+     names no program for its path. Move it to a new folder then. No other file is meant: one that has a table, or more bytes
+     than that, stays. From then on nothing is at that path. Do not leave the file there: opened once more, it is an empty
+     database that looks sound.
 
    Then take the first of these that is so:
    - *No program has the database open, as the one that said so has ended, and a file with bytes is at `F` that was damaged,
