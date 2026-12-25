@@ -768,7 +768,8 @@ missing from the moment on that it is open:
   journal that are beside it now to a new folder, and open the copy there with `sqlite3`. What the last key was, only the
   programs that ran and the people who use them may know;
 - which files and logs you keep. Each may hold rows that are not in the database, also a log or a file of another database
-  that was at the path. Where they want such rows in it, "Join two databases that each have rows" below comes first;
+  that was at the path. Where they want such rows in it, "Join two databases that each have rows" below comes first, and then
+  the steps 3 and 5 of this section with the file that it ends with;
 - whether a program that you ended, or that ended by itself, was in the middle of a longer piece of work, such as an import:
   ask who runs the programs. The database has a part of it then, though no confirmed row is lost, and the rest is to be done
   still.
