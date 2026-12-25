@@ -70,6 +70,22 @@ public final class Latch: Sendable {
   }
 
   public func release() { released.signal() }
+
+  /// Waits for each of `latches` to be held, then releases them all, on one thread of its own: from the first hold to the
+  /// release nothing waits for a turn on the tests' threads, however many latches there are. Released where one is never held
+  /// too, so that the others do not keep their threads.
+  public static func releaseOnceAllAreHeld(
+    _ latches: [Latch], file: String = #fileID, line: Int = #line
+  ) async throws {
+    try await onAThreadOfItsOwn {
+      defer { for latch in latches { latch.release() } }
+      for latch in latches {
+        try waitFor(
+          latch.entered, awaiting: "a call of hold() on each of these Latches", file: file,
+          line: line)
+      }
+    }
+  }
 }
 
 /// Thrown by a wait whose time ran out before what it waited for. Carries its own file and line: a

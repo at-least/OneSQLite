@@ -288,12 +288,15 @@ private final class Anchor {}
     ]
 
     /// More than the tests have threads and than Dispatch makes for work that blocks: on any of theirs, the wait for each
-    /// to begin would last until the first gave up.
+    /// to begin would last until the first gave up. The holders are started in `CallOrder`, so none waits for a turn on the
+    /// tests' threads while the first is held.
     @Test func workThatHoldsItsThreadLeavesTheTestsTheirs() async throws {
       let held = (0..<128).map { _ in Latch() }
-      let holders = held.map { latch in Task { try await onAThreadOfItsOwn { try latch.hold() } } }
-      for latch in held { try await latch.waitEntered() }
-      for latch in held { latch.release() }
+      let calls = CallOrder()
+      let holders = held.map { latch in
+        Task(executorPreference: calls) { try await onAThreadOfItsOwn { try latch.hold() } }
+      }
+      try await Latch.releaseOnceAllAreHeld(held)
       for holder in holders { try await holder.value }
     }
 
