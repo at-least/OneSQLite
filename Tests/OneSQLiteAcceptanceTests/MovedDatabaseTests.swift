@@ -67,6 +67,54 @@ import Testing
     }
   }
 
+  /// How the programs were given the path `app.db`: by a link in its place, or by one in that of its folder.
+  enum Link: CaseIterable {
+    case ofTheFile, ofTheFolder
+
+    var path: String { self == .ofTheFile ? "app.db" : "current/app.db" }
+    var ofTheOldFolder: String {
+      self == .ofTheFile ? "ln -s old/app.db app.db" : "ln -s old current"
+    }
+    /// The path that the programs are given reads the same after it.
+    var moves: String {
+      self == .ofTheFile
+        ? "mv old/app.db new/app.db && ln -sfn new/app.db app.db"
+        : "mv old/app.db new/app.db && ln -sfn new current"
+    }
+  }
+
+  /// So README's old path is that of the file, to which the link led then: beside the link no log ever stood, and the one that
+  /// was left behind is found by the search of the whole machine, here of the test's folder.
+  @Test(arguments: Link.allCases)
+  func theLogOfADatabaseOpenedByALinkIsBesideTheFileToWhichThatLedThen(_ link: Link) async throws {
+    let whereItLeads = try commandOfREADME("readlink -f '<path>'")
+      .replacing("<path>", with: link.path)
+    let search = try commandOfREADME("sudo find / -name '*-wal*' -size +0c")
+      .replacing("sudo find /", with: "find .")
+    let putTheLogThere = try commandOfREADME(Self.putTheLogThere)
+      .replacing("main.db", with: "app.db")
+    try await withScratch { folder in
+      try await makeTheOldFolder(in: folder, isClosed: false)
+      _ = try await shell(link.ofTheOldFolder, in: folder)
+      let program = try SQLiteDatabase(
+        path: folder.appending(path: link.path).path, file: .mustExist)
+      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
+      #expect(try await shell(search, in: folder) == "./old/app.db-wal\n")
+      _ = try await shell("mkdir killed && cp old/app.db old/app.db-wal killed", in: folder)
+      await program.close()
+      _ = try await shell("cp killed/* old && rm -r killed test.db*", in: folder)
+
+      #expect(try await shell(link.moves, in: folder) == "")
+      #expect(try await shell(whereItLeads, in: folder).hasSuffix("/new/app.db\n"))
+      #expect(try await shell(search, in: folder) == "./old/app.db-wal\n")
+      _ = try await shell("cp -R new without", in: folder)
+      #expect(try await shell("sqlite3 without/app.db 'SELECT x FROM t'", in: folder) == "1\n")
+      #expect(try await shell(putTheLogThere, in: folder) == "")
+      #expect(
+        try await shell("sqlite3 \(link.path) 'SELECT x FROM t'", in: folder) == "1\n2\n3\n")
+    }
+  }
+
   /// A database that `sqlite3` writes in the journal mode DELETE, as it is while a transaction changes all its rows: the
   /// journal has the pages from before, and the file some of those from after.
   private static let killInATransaction = """
