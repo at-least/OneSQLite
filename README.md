@@ -1766,8 +1766,8 @@ it in a new folder, never at `F`, with `sqlite3`. While you keep both files and 
 mistake.
 
 1. **Write each of the two into one file.** Copy each file with its own log to a new folder, the log under the name of that
-   copy and `-wal` after it. Where no program was shown to have the two open together, and no step of "See whose a log is"
-   above has said that the log is the file's own, take that section first, and come back here. SQLite finds a log by this
+   copy and `-wal` after it. Where no program was shown to have the two open together, and no step of any section has said
+   that the log is the file's own, take "See whose a log is" above first, and come back here. SQLite finds a log by this
    name alone, and opens the file without the rows of the log, and without a word, where one of the two was renamed. Open
    each copy, give it `PRAGMA journal_mode = DELETE`, which writes the log into the file and answers `delete`, and end
    `sqlite3`.
