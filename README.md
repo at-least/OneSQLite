@@ -241,6 +241,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `WHERE "notes_fts" MATCH \(term)`, the term being FTS5's query syntax. Its index keeps a deleted row's words in the
   file until it is told not to, once, when it is made:
   `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
+  The column that has the index's own name is for `MATCH` and as the first argument of `highlight`, `snippet` and `bm25`
+  alone: read by itself it is NULL, where SQLite 3.55.0 as released gives a number (a fix that is carried, "Update SQLite"
+  below).
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted or replaced
   value's bytes overwritten with zeros (`secure_delete`, a full-text index apart; "Remove a text from the file
   and its log" below says when no file holds them any more). A body cannot change them; it sets only

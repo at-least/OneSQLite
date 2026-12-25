@@ -95556,6 +95556,10 @@ SQLITE_API void sqlite3_result_value(sqlite3_context *pCtx, sqlite3_value *pValu
   pOut = pCtx->pOut;
   assert( sqlite3_mutex_held(pCtx->pOut->db->mutex) );
   sqlite3VdbeMemCopy(pOut, pValue);
+  if( (pOut->flags & (MEM_Null|MEM_Term))==(MEM_Null|MEM_Term) ){
+    /* Do not duplicate pointer values */
+    pOut->flags &= ~(MEM_Term|MEM_Subtype);
+  }
   sqlite3VdbeChangeEncoding(pOut, pCtx->enc);
   if( sqlite3VdbeMemTooBig(pOut) ){
     sqlite3_result_error_toobig(pCtx);
@@ -248582,6 +248586,14 @@ typedef sqlite3_uint64 u64;
 #define FTS5_MAX_TOKEN_SIZE 32768
 
 /*
+** Each time a blob is read from the %_data table, it is padded with this
+** many zero bytes. This makes it easier to decode the various record formats
+** without overreading if the records are corrupt.
+*/
+#define FTS5_DATA_ZERO_PADDING 8
+#define FTS5_DATA_PADDING 20
+
+/*
 ** Maximum number of prefix indexes on single FTS5 table. This must be
 ** less than 32. If it is set to anything large than that, an #error
 ** directive in fts5_index.c will cause the build to fail.
@@ -252023,8 +252035,13 @@ static int sqlite3Fts5PoslistNext64(
       iOff = ((i64)iVal) << 32;
       assert( iOff>=0 );
       fts5FastGetVarint32(a, i, iVal);
-      if( iVal<2 ){
-        /* This is a corrupt record. So stop parsing it here. */
+      if( iVal<2 || i>n ){
+        /* This is a corrupt record. The "iVal<2" case is a malformed
+        ** position. The "i>n" case is a column marker that is the last
+        ** thing in the position list, so that the two varints above were
+        ** read from the bytes that follow it (the next entry's rowid delta
+        ** and size, or buffer padding) instead of from this position list.
+        ** Either way, stop parsing the record here. */
         *piOff = -1;
         return 1;
       }
@@ -253183,7 +253200,14 @@ static int sqlite3Fts5ConfigSetValue(
     if( pgsz<32 || pgsz>FTS5_MAX_PAGE_SIZE ){
       bBadkey = 1;
     }else{
-      pConfig->pgsz = pgsz;
+      /* In practice, a leaf page may be larger than the configured maximum
+      ** size by up to 14 bytes - a rowid varint (9 bytes) followed by a
+      ** position-list size varint (5 bytes). Because the size of the leaf is
+      ** stored in an unsigned 16-bit field, the configured size must be
+      ** small enough that this cannot overflow. FTS5_DATA_PADDING is the
+      ** number of bytes by which leaf buffers are over-allocated to allow
+      ** for the same thing.  */
+      pConfig->pgsz = MIN(pgsz, (0xFFFF - FTS5_DATA_PADDING));
     }
   }
 
@@ -254324,7 +254348,16 @@ static int fts5ExprNearTest(
         if( bMatch==0 ) break;
       }else{
         Fts5IndexIter *pIter = pPhrase->aTerm[0].pIter;
-        fts5BufferSet(&rc, &pPhrase->poslist, pIter->nData, pIter->pData);
+        Fts5Buffer *pBuf = &pPhrase->poslist;
+
+        /* Add zero padding following the position list, so that decoding a
+        ** corrupt list that ends with a truncated varint does not read past
+        ** the end of the buffer.  */
+        pBuf->n = 0;
+        if( 0==fts5BufferGrow(&rc, pBuf, pIter->nData+FTS5_DATA_ZERO_PADDING) ){
+          fts5BufferSet(&rc, pBuf, pIter->nData, pIter->pData);
+          memset(&pBuf->p[pBuf->n], 0, FTS5_DATA_ZERO_PADDING);
+        }
       }
     }
 
@@ -257609,14 +257642,6 @@ static int sqlite3Fts5Corrupt() { return SQLITE_CORRUPT_VTAB; }
 #endif
 
 
-/*
-** Each time a blob is read from the %_data table, it is padded with this
-** many zero bytes. This makes it easier to decode the various record formats
-** without overreading if the records are corrupt.
-*/
-#define FTS5_DATA_ZERO_PADDING 8
-#define FTS5_DATA_PADDING 20
-
 typedef struct Fts5Data Fts5Data;
 typedef struct Fts5DlidxIter Fts5DlidxIter;
 typedef struct Fts5DlidxLvl Fts5DlidxLvl;
@@ -259600,6 +259625,12 @@ static void fts5SegIterNext_None(
       int nTerm = 0;
       int nList;
       sqlite3Fts5HashScanNext(p->pHash);
+      /* Advancing the scan finalizes the size field of the position list
+      ** just stepped over (see sqlite3Fts5HashScanEntry()), so it can no
+      ** longer be appended to. Clear the bDelete flag here for the same
+      ** reason it is cleared in fts5SegIterHashInit(): to prevent a
+      ** subsequent write from appending to a finalized posting. */
+      p->bDelete = 0;
       sqlite3Fts5HashScanEntry(p->pHash, &zTerm, &nTerm, &pList, &nList);
       if( pList==0 ) goto next_none_eof;
       pIter->pLeaf->p = (u8*)pList;
@@ -259677,6 +259708,8 @@ static void fts5SegIterNext(
     assert( (pIter->flags & FTS5_SEGITER_ONETERM) || pbNewTerm );
     if( 0==(pIter->flags & FTS5_SEGITER_ONETERM) ){
       sqlite3Fts5HashScanNext(p->pHash);
+      /* See the comment on the same assignment in fts5SegIterNext_None(). */
+      p->bDelete = 0;
       sqlite3Fts5HashScanEntry(p->pHash, &zTerm, &nTerm, &pList, &nList);
     }
     if( pList==0 ){
@@ -261822,6 +261855,7 @@ static void fts5WriteFlushLeaf(Fts5Index *p, Fts5SegWriter *pWriter){
 
   /* Set the szLeaf header field. */
   assert( 0==fts5GetU16(&pPage->buf.p[2]) );
+  assert_nc( pPage->buf.n<=0xFFFF );
   fts5PutU16(&pPage->buf.p[2], (u16)pPage->buf.n);
 
   if( pWriter->bFirstTermInPage ){
@@ -267392,6 +267426,12 @@ struct Fts5Sorter {
 #define SZ_FTS5SORTER(N) (offsetof(Fts5Sorter,nIdx)+((N+2)/2)*sizeof(i64))
 
 /*
+** Pointer type used with sqlite3_result_pointer() and sqlite3_value_pointer()
+** to pass FTS5 cursors to auxiliary functions.
+*/
+#define FTS5_CURSOR_PTR "fts5cursor"
+
+/*
 ** Virtual-table cursor object.
 **
 ** iSpecial:
@@ -270197,17 +270237,33 @@ static void fts5ApiCallback(
 
   Fts5Auxiliary *pAux;
   Fts5Cursor *pCsr;
-  i64 iCsrId;
 
   assert( argc>=1 );
   pAux = (Fts5Auxiliary*)sqlite3_user_data(context);
-  iCsrId = sqlite3_value_int64(argv[0]);
+  pCsr = (Fts5Cursor*)sqlite3_value_pointer(argv[0], FTS5_CURSOR_PTR);
 
-  pCsr = fts5CursorFromCsrid(pAux->pGlobal, iCsrId);
-  if( pCsr==0 || (pCsr->ePlan==0 || pCsr->ePlan==FTS5_PLAN_SPECIAL) ){
-    fts5ResultError(context, "no such cursor: %lld", iCsrId);
+  /* The CsrFlagTest(pCsr, FTS5CSR_EOF) is required because if "glob"
+  ** (or any other infix function name) is overloaded, then when processing
+  ** an expression like (a GLOB b), if "a" is an FTS5 column, then the
+  ** overloaded FTS5 version will be used and eventually this function called.
+  ** However, in this function, argv[0] is actually "b" and argv[1] is "a". If
+  ** you work hard enough, you can craft an SQL statement that passes
+  ** a cursor pointer from another FTS5 scan as argument "b". If this cursor
+  ** is already at EOF, problems occur.  
+  **
+  ** This is not ideal - ideal would be being able to tell if this call
+  ** were as a result of an infix function call - but it is enough for 
+  ** memory safety, as virtual table cursors are always kept open until
+  ** the statement (or trigger program) is reset or finalized.  */
+  if( pCsr==0 
+   || pCsr->ePlan==0 
+   || pCsr->ePlan==FTS5_PLAN_SPECIAL 
+   || CsrFlagTest(pCsr, FTS5CSR_EOF)
+  ){
+    fts5ResultError(context, "no such cursor");
   }else{
     sqlite3_vtab *pTab = pCsr->base.pVtab;
+    assert( CsrFlagTest(pCsr, FTS5CSR_EOF)==0 );
     fts5ApiInvoke(pAux, pCsr, context, argc-1, &argv[1]);
     sqlite3_free(pTab->zErrMsg);
     pTab->zErrMsg = 0;
@@ -270328,10 +270384,12 @@ static int fts5ColumnMethod(
 
   if( iCol==pConfig->nCol ){
     /* User is requesting the value of the special column with the same name
-    ** as the table. Return the cursor integer id number. This value is only
-    ** useful in that it may be passed as the first argument to an FTS5
-    ** auxiliary function.  */
-    sqlite3_result_int64(pCtx, pCsr->iCsrId);
+    ** as the table. Return a pointer to the cursor, using the pointer-passing
+    ** interface. SQL sees this value as NULL. It is only useful in that it 
+    ** may be passed as the first argument to an FTS5 auxiliary function. A
+    ** pointer is used instead of an integer id so that SQL code cannot forge
+    ** a reference to some other cursor.  */
+    sqlite3_result_pointer(pCtx, (void*)pCsr, FTS5_CURSOR_PTR, 0);
   }else if( iCol==pConfig->nCol+1 ){
     /* The value of the "rank" column. */
 

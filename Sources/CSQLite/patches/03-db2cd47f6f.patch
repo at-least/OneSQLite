@@ -1,0 +1,27 @@
+Check-in: https://sqlite.org/src/info/db2cd47f6f
+Parent: https://sqlite.org/src/info/e6d8cb999c
+Day: 2026-12-16
+Branch: trunk
+Changes: src/vdbeapi.c
+
+SQLite's words:
+  Do not allow sqlite3_result_value() to return a pointer value.
+
+Carried for e9fd3210bc, the next one, which is wrong without it: an FTS5 table whose content= is a view hands
+on what the view gives by sqlite3_result_value(), and with it the pointer to a cursor of another statement,
+which highlight() then takes. The case 18.1.2 of SQLite's ext/fts5/test/fts5aux.test at e9fd3210bc gives 15360
+without this change, and "no such cursor" with it.
+
+--- a/Sources/CSQLite/sqlite3.c
++++ b/Sources/CSQLite/sqlite3.c
+@@ -95556,6 +95556,10 @@ SQLITE_API void sqlite3_result_value(sqlite3_context *pCtx, sqlite3_value *pValu
+   pOut = pCtx->pOut;
+   assert( sqlite3_mutex_held(pCtx->pOut->db->mutex) );
+   sqlite3VdbeMemCopy(pOut, pValue);
++  if( (pOut->flags & (MEM_Null|MEM_Term))==(MEM_Null|MEM_Term) ){
++    /* Do not duplicate pointer values */
++    pOut->flags &= ~(MEM_Term|MEM_Subtype);
++  }
+   sqlite3VdbeChangeEncoding(pOut, pCtx->enc);
+   if( sqlite3VdbeMemTooBig(pOut) ){
+     sqlite3_result_error_toobig(pCtx);
