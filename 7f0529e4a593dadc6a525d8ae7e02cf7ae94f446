@@ -1,0 +1,52 @@
+https://github.com/at-least/one-sqlite/actions/runs/51719524445
+-- Linux
+onesqlite: upstream failed after 3s: all it printed: /home/runner/.cache/one-gate/failures/gate-3343-a0586601/one-sqlite-2026-12-25-035114-0129.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+home/runner/work/one-sqlite/one-sqlite/one-gate.json says
+gate: whether at-least/one-sqlite, whose .github/workflows/gate.yml stands, is private is not known, as GitHub did not say: gh is not signed in here (gh auth status tells of it)
+gate: what a push would publish holds none of the 16 kinds of key OneGate knows; no private repository's name was looked for, as GitHub did not give them: gh is not signed in here (gh auth status tells of it)
+gate: no plan stands in plans/, so no review of one was looked for
+gate: no commit waits for a push, so no message was read for its trailers
+gate: building the container's image from one-gate.Dockerfile, every line of it run anew; its output is shown if it fails
+gate: the container's image is built from one-gate.Dockerfile (33s)
+gate: every step runs in a container of its own, gate-3343-a0586601, made from one-gate.Dockerfile and gone once it ends
+gate: the container stands in user-1001.slice, where what this user does in their login sessions and under their systemd manager goes before it when processors are short
+gate: one-gate 0.49.0 runs what /home/runner/work/one-sqlite/one-sqlite/one-gate.json says
+gate: keys, private repositories' names, whether the repository is to have GitHub's workflow, the plans' reviews and the commits' trailers were looked at by the gate that started this container
+gate: the standard: swift-format took 1.5 s
+gate: the standard: the rules on Swift's syntax took 2.3 s
+gate: the standard: shell took 1.2 s
+gate: the standard: the packages' dependencies took 3.1 s
+gate: the standard: simulators of a repository's own took 2.1 s
+gate: the files meet the standard (6s)
+onesqlite: boundary passed (0s)
+onesqlite: manifest passed (0s)
+onesqlite: waits passed (0s)
+onesqlite: limits passed (0s)
+onesqlite: programs passed (0s)
+onesqlite: build passed (52s)
+onesqlite: test-list passed (0s)
+onesqlite: names: 2 tests ran, as swift test list lists them
+onesqlite: names passed (0s)
+onesqlite: places: 2 tests ran, as swift test list lists them
+onesqlite: places passed (0s)
+onesqlite: bounds: 2 tests ran, as swift test list lists them
+onesqlite: bounds passed (0s)
+onesqlite: vendored: 8 tests ran, as swift test list lists them
+onesqlite: vendored passed (0s)
+onesqlite: scripts: 4 tests ran, as swift test list lists them
+onesqlite: scripts passed (0s)
+onesqlite: test: 582 tests ran, as swift test list lists them
+onesqlite: test passed (22s)
+onesqlite: upstream failed after 3s: all it printed: /home/runner/.cache/one-gate/failures/gate-3343-a0586601/one-sqlite-2026-12-25-035114-0129.txt
+curl: (35) Recv failure: Connection reset by peer
+SQLite: checked 3.43.0 (mirror commit 995f96f8e110); newest release unknown
+SQLite: could not read the newest release from https://sqlite.org/download.html: with an error of curl's above it did not answer, so run this again later; with none its PRODUCT lines changed, so mend how this script reads them
+SQLite: OSV knows, affecting this commit: CVE-2023-7104 CVE-2024-0232 CVE-2025-6965 CVE-2025-70873 CVE-2026-11822 CVE-2026-11824 CVE-2026-119371 CVE-2026-119372 CVE-2026-119373 CVE-2026-119374 CVE-2026-119375 CVE-2026-119376 CVE-2026-119377 CVE-2026-119378 CVE-2026-119379 CVE-2026-119591 CVE-2026-145576 CVE-2026-145577 CVE-2026-152923 CVE-2026-154739 CVE-2026-154740 CVE-2026-154741 CVE-2026-154742
+scripts/upstream-check.sh 3.43.0 printed no "SQLite: newer upstream:": where a source did not answer, named above, run one-gate test again once it does; else mend scripts/upstream-check.sh, which has to end with 1 and name CVE-2023-7104 among what OSV knows affecting that commit
+one-gate.json says why upstream is there: it tests the script itself on a release OSV knows affected; OSV's answer may change while no file does, which one-gate test --all meets
+onesqlite: news not run, as upstream failed, which it rests on
+gate: failed at onesqlite/upstream onesqlite/news
+gate: its times are noted on 7f0529e4a593, refs/notes/gate-times/linux: one-gate times compares them
