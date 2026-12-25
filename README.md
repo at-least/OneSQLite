@@ -85,12 +85,19 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file, and then the log (`-wal`), where one is left: a close that could not copy the log into the file, as on a full
   disk, leaves it.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
-  called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
-  one row its INSERT made, read with a RETURNING of the rowid it adds, or of the row updated where its ON CONFLICT … DO
-  UPDATE updated one in place of the insert; an INSERT that may insert none, by OR IGNORE, ON CONFLICT DO NOTHING or
+  called, but for those of the turn that the next point has. Inside it: `execute` (returns the count of rows its
+  statement changed), `insert` (returns the id of the one row its INSERT made, read with a RETURNING of the rowid it
+  adds, or of the row updated where its ON CONFLICT … DO UPDATE updated one in place of the insert; an INSERT that may insert none, by OR IGNORE, ON CONFLICT DO NOTHING or
   INSERT … SELECT, is run with `value` and a RETURNING of the id, `let id: Int64? = try
   tx.value("INSERT … ON CONFLICT DO NOTHING RETURNING \"id\"")`, which gives nil where no row was inserted), and
   everything a read has.
+- `db.write(turn: .beforeOrdinaryWritesThatWait) { tx in … }` goes before the writes that wait and were called without that
+  argument, and after those with it that wait already. It never interrupts the write under way. It is for a write that a
+  person waits for, as at the press of a button, in a program that has many others waiting. The ordinary ones wait without
+  end where writes of that turn come without a pause, so work that comes by itself does not take it.
+  `writeWithoutForeignKeys`, `vacuum()`, `emptyWriteAheadLog()` and `pagesWritten()` have no such argument and wait among the
+  ordinary writes, so a write of that turn goes before them too. A waiting write of either turn that is cancelled never runs, and
+  `close()` lets every write called before it, of either turn, run to its end.
 - Any number of calls may wait for the writer, or for one of the four readers: none is refused for their count. Each
   waiting call is kept in memory with what its body captured, and its caller waits for it, so the program's own callers
   bound them. The caller of one that is cancelled goes on at once, and what its body captured is let go then. A program that
@@ -292,7 +299,7 @@ try await db.emptyWriteAheadLog()
   its size and its bytes, and `close()` does not say whether it could remove the log, which it cannot while another
   program has the file open.
 - It waits for the reads under way, of every program that has the file open, and for another program's write, as long as
-  any call waits for a lock (the `busyTimeout` of the open). Writes wait behind it meanwhile, those of other programs
+  any call waits for a lock (the `busyTimeout` of the open). Every write waits behind it meanwhile, those of other programs
   too; reads go on, and one that starts once the log is copied is not waited for. A read that may last as long as that
   wait is given a shorter limit with `read(within:)`. Another program that is copying the log itself is not waited for:
   `SQLiteError.busy` comes at once.

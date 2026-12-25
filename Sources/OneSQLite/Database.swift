@@ -19,6 +19,20 @@ public enum SQLiteFile: Hashable, Sendable {
   case madeIfMissing
 }
 
+/// Which of the calls that wait for the one writer a `write` goes before. It never stops or interrupts the one under way.
+public enum SQLiteWriteTurn: Hashable, Sendable {
+  /// After every call that waits for the writer already. `writeWithoutForeignKeys`, `vacuum()`, `emptyWriteAheadLog()` and
+  /// `pagesWritten()` always wait so.
+  case ordinary
+  /// Before every `ordinary` one that waits, also one that was called long before, and after those of this same turn that wait
+  /// already.
+  ///
+  /// It is for a write that a person waits for, as at the press of a button, where a program has many others under way. **The
+  /// ordinary ones wait without end where writes of this turn come without a pause**: nothing takes one of them out of its turn
+  /// for having waited long. So work that comes by itself, as from a queue or a timer, is `ordinary`.
+  case beforeOrdinaryWritesThatWait
+}
+
 public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
@@ -187,18 +201,24 @@ public final class SQLiteDatabase: Sendable {
     await writer.closeAndWait()
   }
 
-  /// One IMMEDIATE transaction, rolled back when `body` throws; writes run one at a time, in the order called.
+  /// One IMMEDIATE transaction, rolled back when `body` throws. Writes run one at a time: in the order called, but that one
+  /// with the turn `.beforeOrdinaryWritesThatWait` goes before those that wait and were called without it. That is for a write
+  /// that a person waits for: where such writes come without a pause, the ordinary ones wait without end. The priority
+  /// of the caller's task changes nothing.
+  ///
   /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before `body` starts, also while the write
   /// waits for another program's lock: `CancellationError` at once, and `body` never runs. Once started, it runs to its end.
   ///
   /// A cancelled write whose caller has gone on may hold the writer still: until its wait for another program's lock is over,
-  /// by the lock or by the end of the `busyTimeout`, the writes called after it wait behind it.
+  /// by the lock or by the end of the `busyTimeout`, every other write waits behind it, whatever its turn.
   ///
   /// `body` runs on the writer's thread, outside the caller's task: a `@TaskLocal` has its default value there and
   /// `Task.isCancelled` is false. Read either before the call, into a constant `body` captures.
   @discardableResult
-  public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
-    try await writer.perform(in: Self.writing) { connection in
+  public func write<T: Sendable>(
+    turn: SQLiteWriteTurn = .ordinary, _ body: @Sendable (SQLiteWriteTx) throws -> T
+  ) async throws -> T {
+    try await writer.perform(turn: turn, in: Self.writing) { connection in
       try Self.write(on: connection, checkingForeignKeys: false, body)
     }
   }
@@ -217,14 +237,15 @@ public final class SQLiteDatabase: Sendable {
     message:
       "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
   )
-  public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) async throws -> T) async throws
-    -> T
-  {
+  public func write<T: Sendable>(
+    turn: SQLiteWriteTurn = .ordinary, _ body: @Sendable (SQLiteWriteTx) async throws -> T
+  ) async throws -> T {
     fatalError("unavailable")
   }
 
   /// For a migration that rebuilds a table others reference: foreign keys are not enforced while `body` runs, so a
-  /// DROP deletes no child row; every reference is checked before the commit. Otherwise as `write`.
+  /// DROP deletes no child row; every reference is checked before the commit. Otherwise as a `write` of the turn
+  /// `.ordinary`: one of the other turn goes before it while it waits.
   @discardableResult
   public func writeWithoutForeignKeys<T: Sendable>(
     _ body: @Sendable (SQLiteWriteTx) throws -> T
@@ -248,7 +269,8 @@ public final class SQLiteDatabase: Sendable {
   /// The rowids of a table without an INTEGER PRIMARY KEY may change. A full-text index whose `content=` is such a table then
   /// gives other rows than were found: give the table an INTEGER PRIMARY KEY, or rebuild the index.
   ///
-  /// Cancelled while the calls before it run, it throws `CancellationError` and rebuilds nothing. After that it runs to its
+  /// It waits among the ordinary writes, so a `write` with the turn `.beforeOrdinaryWritesThatWait` goes before it while it
+  /// waits. Cancelled until its turn comes, it throws `CancellationError` and rebuilds nothing. After that it runs to its
   /// end, its wait for another program's lock included, and its caller waits for that: SQLite waits and rebuilds in one call.
   @discardableResult
   public func vacuum() async throws -> Bool {
@@ -352,9 +374,10 @@ public final class SQLiteDatabase: Sendable {
   /// holds after it what the writes called before it deleted or replaced (a full-text index apart). It returns once
   /// that is done and synced, and throws where it is not.
   ///
-  /// It waits for the reads under way, and the writes called after it wait behind it, those of other connections too;
+  /// It waits among the ordinary writes, so a `write` with the turn `.beforeOrdinaryWritesThatWait` goes before it until its
+  /// turn comes. Then it waits for the reads under way, and every write waits behind it, those of other connections too;
   /// reads go on. A read, or another connection's write, that lasts past the `busyTimeout` of the open ends it
-  /// with `SQLiteError.busy`: call again. Cancelled while the calls before it run, it throws `CancellationError` and empties
+  /// with `SQLiteError.busy`: call again. Cancelled until its turn comes, it throws `CancellationError` and empties
   /// nothing. After that it goes on to its end, its waits included, and its caller waits for that: SQLite waits and copies in
   /// one call.
   public func emptyWriteAheadLog() async throws {
@@ -362,7 +385,8 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// The pages this database's writes put into the log since it was opened, those of the writes called before this
-  /// included: what one write cost is the difference of two.
+  /// included: what one write cost is the difference of two. It waits among the ordinary writes, so those of a `write` with the
+  /// turn `.beforeOrdinaryWritesThatWait` that is called while it waits are included too.
   public func pagesWritten() async throws -> Int64 {
     try await writer.perform { connection in connection.pagesWritten }
   }

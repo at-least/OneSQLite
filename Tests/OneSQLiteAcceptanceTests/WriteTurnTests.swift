@@ -1,0 +1,232 @@
+import Dispatch
+import Foundation
+import OneSQLite
+import TestSupport
+import Testing
+
+/// Which of the calls that wait for the writer a `db.write(turn:)` goes before.
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct WriteTurnTests {
+  /// Calls made in turn behind a write that is under way until `letGo()`, so that each of them waits.
+  private struct CallsThatWait {
+    let db: SQLiteDatabase
+    let ran = Events()
+    private let latch = Latch()
+    private let order = CallOrder()
+    private let holder: Task<Void, any Error>
+
+    init(on db: SQLiteDatabase) async throws {
+      self.db = db
+      holder = Task { [latch] in try await db.write { _ in try latch.hold() } }
+      try await latch.waitEntered()
+    }
+
+    /// Returns once `call` waits.
+    func call(_ call: @escaping @Sendable () async throws -> Void) async -> Ending {
+      let ended = DispatchSemaphore(value: 0)
+      let task = Task(executorPreference: order) {
+        defer { ended.signal() }
+        try await call()
+      }
+      await order.allCalled()
+      return Ending(task: task, ended: ended)
+    }
+
+    /// A write that notes `name` once its body runs, and adds a row to `t`.
+    func write(_ name: String, turn: SQLiteWriteTurn) async -> Ending {
+      await call { [db, ran] in
+        try await db.write(turn: turn) { tx in
+          ran.add(name)
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        }
+      }
+    }
+
+    /// Ends the write under way.
+    func letGo() async throws {
+      latch.release()
+      try await holder.value
+    }
+  }
+
+  private struct Ending {
+    let task: Task<Void, any Error>
+    let ended: DispatchSemaphore
+
+    /// What the call threw is thrown.
+    func value(of call: String) async throws {
+      try await waitOffPool(for: ended, awaiting: "the end of \(call)")
+      try await task.value
+    }
+  }
+
+  private func inTheOrderTheyRan(
+    _ calls: [(name: String, turn: SQLiteWriteTurn)]
+  ) async throws -> [String] {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let waiting = try await CallsThatWait(on: db)
+      var writes: [(String, Ending)] = []
+      for (name, turn) in calls {
+        writes.append((name, await waiting.write(name, turn: turn)))
+      }
+      try #require(waiting.ran.list == [], "each waits behind the write under way")
+      try await waiting.letGo()
+      for (name, write) in writes { try await write.value(of: "the write \(name)") }
+      await db.close()
+      return waiting.ran.list
+    }
+  }
+
+  @Test func aWriteOfThatTurnGoesBeforeTheOrdinaryOnesThatWait() async throws {
+    let ran = try await inTheOrderTheyRan([
+      ("ordinary 1", .ordinary), ("ordinary 2", .ordinary),
+      ("a person's", .beforeOrdinaryWritesThatWait),
+    ])
+    #expect(ran == ["a person's", "ordinary 1", "ordinary 2"])
+  }
+
+  @Test func writesOfThatTurnRunInTheOrderCalledAmongThemselves() async throws {
+    let ran = try await inTheOrderTheyRan([
+      ("a person's 1", .beforeOrdinaryWritesThatWait), ("ordinary", .ordinary),
+      ("a person's 2", .beforeOrdinaryWritesThatWait),
+      ("a person's 3", .beforeOrdinaryWritesThatWait),
+    ])
+    #expect(ran == ["a person's 1", "a person's 2", "a person's 3", "ordinary"])
+  }
+
+  /// The write under way is held inside a statement, which an interrupt of SQLite's would end.
+  @Test func aWriteOfThatTurnDoesNotInterruptTheOneUnderWay() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let (latch, order, ran) = (Latch(), CallOrder(), Events())
+      let underWay = Task {
+        try await db.write { tx in
+          var rows = 0
+          try tx.forEachRow("SELECT 1 AS \"n\" UNION ALL SELECT 2") { _ in
+            if rows == 0 { try latch.hold() }
+            rows += 1
+          }
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(rows))")
+          ran.add("the end of the one under way")
+        }
+      }
+      try await latch.waitEntered()
+      let next = Task(executorPreference: order) {
+        try await db.write(turn: .beforeOrdinaryWritesThatWait) { tx in
+          ran.add("the next")
+          return try tx.values("SELECT \"x\" FROM \"t\"") as [Int]
+        }
+      }
+      await order.allCalled()
+      latch.release()
+      await #expect(throws: Never.self) { try await underWay.value }
+      #expect(try await next.value == [2], "what the one under way has committed")
+      #expect(ran.list == ["the end of the one under way", "the next"])
+      await db.close()
+    }
+  }
+
+  @Test(arguments: [SQLiteWriteTurn.ordinary, .beforeOrdinaryWritesThatWait])
+  func aWriteOfEitherTurnCancelledWhileItWaitsIsToldAtOnceAndNeverRuns(_ turn: SQLiteWriteTurn)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let waiting = try await CallsThatWait(on: db)
+      let cancelled = await waiting.write("cancelled", turn: turn)
+      let behind = await waiting.write("behind it", turn: turn)
+      cancelled.task.cancel()
+      // while the write under way is held still
+      await #expect(throws: CancellationError.self) {
+        try await cancelled.value(of: "the write cancelled while it waited")
+      }
+      try await waiting.letGo()
+      try await behind.value(of: "the write behind the cancelled one")
+      #expect(waiting.ran.list == ["behind it"])
+      #expect(try await rowCountOfT(in: db) == 1)
+      await db.close()
+    }
+  }
+
+  @Test func closeRunsTheWritesOfBothTurnsCalledBeforeItAndNoneCalledAfter() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let waiting = try await CallsThatWait(on: db)
+      let ordinary = await waiting.write("ordinary", turn: .ordinary)
+      let first = await waiting.write("a person's", turn: .beforeOrdinaryWritesThatWait)
+      let closed = DispatchSemaphore(value: 0)
+      Task {
+        await db.close()
+        closed.signal()
+      }
+      // a read is refused once the writer takes no call any more
+      try await untilCloseBegan(refusing: { try await db.read { _ in } })
+      for turn in [SQLiteWriteTurn.ordinary, .beforeOrdinaryWritesThatWait] {
+        let late = await waiting.write("late", turn: turn)
+        await #expect(throws: SQLiteError.closed) {
+          try await late.value(of: "a write called after close()")
+        }
+      }
+      try await waiting.letGo()
+      try await first.value(of: "the write of that turn called before close()")
+      try await ordinary.value(of: "the ordinary write called before close()")
+      try await waitOffPool(for: closed, awaiting: "the end of close()")
+      #expect(waiting.ran.list == ["a person's", "ordinary"])
+      let path = folder.appending(path: "test.db").path
+      #expect(try await rows(ofDatabaseAt: path) == [1, 1])
+    }
+  }
+
+  /// The rows deleted leave free pages, which the vacuum takes away.
+  @Test func aWriteOfThatTurnGoesBeforeAVacuumThatWaits() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"long\" (\"data\" BLOB NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"long\" VALUES (randomblob(100000))")
+      }
+      try await db.write { tx in try tx.execute("DELETE FROM \"long\"") }
+      let waiting = try await CallsThatWait(on: db)
+      let vacuum = await waiting.call { try await db.vacuum() }
+      let write = await waiting.call {
+        let free: Int = try await db.write(turn: .beforeOrdinaryWritesThatWait) { tx in
+          try tx.oneValue("PRAGMA freelist_count")
+        }
+        #expect(free > 0, "the vacuum called before it has run already")
+      }
+      try await waiting.letGo()
+      try await write.value(of: "the write called behind a vacuum")
+      try await vacuum.value(of: "the vacuum")
+      let free: Int = try await db.read { tx in try tx.oneValue("PRAGMA freelist_count") }
+      #expect(free == 0, "the vacuum ran")
+      await db.close()
+    }
+  }
+
+  @Test func aWriteOfThatTurnGoesBeforeAWriteWithoutForeignKeysAndTheEmptyingOfTheLogThatWait()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let log = folder.appending(path: "test.db-wal")
+      let waiting = try await CallsThatWait(on: db)
+      let ran = waiting.ran
+      let emptying = await waiting.call { try await db.emptyWriteAheadLog() }
+      let migration = await waiting.call {
+        try await db.writeWithoutForeignKeys { _ in ran.add("without foreign keys") }
+      }
+      let write = await waiting.call {
+        try await db.write(turn: .beforeOrdinaryWritesThatWait) { _ in
+          ran.add("a person's, with \(try Data(contentsOf: log).isEmpty ? "no" : "a") log")
+        }
+      }
+      try await waiting.letGo()
+      try await write.value(of: "the write called behind the two")
+      try await emptying.value(of: "the emptying of the log")
+      try await migration.value(of: "the write without foreign keys")
+      #expect(ran.list == ["a person's, with a log", "without foreign keys"])
+      #expect(try Data(contentsOf: log).isEmpty, "the log was emptied")
+      await db.close()
+    }
+  }
+}

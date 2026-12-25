@@ -101,6 +101,11 @@ private final class Anchor {}
         "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
+        "an await in a write that goes before the ordinary ones",
+        "_ = try await db.write(turn: .beforeOrdinaryWritesThatWait) { tx in await Task.yield(); try tx.execute(\"DELETE FROM t\"); return 1 }",
+        "a body is synchronous: inside it read and write with the tx it was given"
+      ),
+      (
         "a write inside a write",
         "_ = try await db.write { tx in try await db.write { inner in try inner.execute(\"DELETE FROM t\") } }",
         "a body is synchronous: inside it read and write with the tx it was given"
@@ -303,6 +308,7 @@ private final class Anchor {}
         let control = try await compile(
           """
           _ = try await db.write { tx in try tx.execute("DELETE FROM t"); return 1 }
+          _ = try await db.write(turn: .beforeOrdinaryWritesThatWait) { tx in try tx.execute("DELETE FROM t"); return 1 }
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x").count }
           _ = try await db.read(within: .seconds(1)) { tx in try tx.rows("SELECT 1 AS x").count }
           let kept: SQL = "SELECT 1 AS x"

@@ -1,4 +1,4 @@
-// Threads pulling one FIFO, not an actor on a custom executor: a job is a whole synchronous transaction, so an actor
+// Threads pulling from one place, not an actor on a custom executor: a job is a whole synchronous transaction, so an actor
 // adds only a second queue, and a pool with no checkout step leaks no connection when its caller is cancelled.
 import Dispatch
 import Foundation
@@ -6,10 +6,14 @@ import Synchronization
 
 final class Lane: Sendable {
   private struct State {
-    /// The calls that wait for a thread. No number bounds them and none is refused for their count: each has a caller that
-    /// waits for it, so there are as many as the program has calls under way. One whose caller was cancelled, or whose limit
-    /// passed, stays until its turn as an empty `Job`: its body went as its caller was told.
-    var jobs = FirstInFirstOut<@Sendable (Connection) -> Void>()
+    /// The calls that wait for a thread, but for those in `jobsBeforeOrdinary`, in the order called. No number bounds the two and
+    /// none is refused for their count: each has a caller that waits for it, so there are as many as the program has calls under
+    /// way. One whose caller was cancelled, or whose limit passed, stays until its turn as an empty `Job`: its body went as its
+    /// caller was told. So the empty ones alone can outnumber the callers, as where `jobsBeforeOrdinary` is never empty for long.
+    var ordinaryJobs = FirstInFirstOut<@Sendable (Connection) -> Void>()
+    /// The writes called with `SQLiteWriteTurn.beforeOrdinaryWritesThatWait`, in the order called: none of `ordinaryJobs` is
+    /// taken while one waits here, however long that is.
+    var jobsBeforeOrdinary = FirstInFirstOut<@Sendable (Connection) -> Void>()
     var takesCalls = true
     var isClosed = false
     var openConnections: Int
@@ -111,7 +115,7 @@ final class Lane: Sendable {
   }
 
   func perform<T: Sendable>(
-    within limit: ReadLimit? = nil, in frame: Frame = .none,
+    turn: SQLiteWriteTurn = .ordinary, within limit: ReadLimit? = nil, in frame: Frame = .none,
     _ work: @Sendable (Connection) throws -> T
   ) async throws -> T {
     // here, in the caller's task: a connection's thread stands outside it. Nil in every program
@@ -135,7 +139,7 @@ final class Lane: Sendable {
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
           guard job.arm(continuation) else { return }
-          let isTaken = enqueue { connection in
+          let isTaken = enqueue(turn) { connection in
             connection.beginsACall(toldTo: listener)
             job.run(on: connection, in: frame)
           }
@@ -147,10 +151,15 @@ final class Lane: Sendable {
     }
   }
 
-  private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) -> Bool {
+  private func enqueue(_ turn: SQLiteWriteTurn, _ job: @escaping @Sendable (Connection) -> Void)
+    -> Bool
+  {
     let taken = queue.withLock { state in
       guard state.takesCalls else { return false }
-      state.jobs.append(job)
+      switch turn {
+      case .ordinary: state.ordinaryJobs.append(job)
+      case .beforeOrdinaryWritesThatWait: state.jobsBeforeOrdinary.append(job)
+      }
       return true
     }
     if taken { ready.signal() }
@@ -167,7 +176,9 @@ final class Lane: Sendable {
   private func serve(_ connection: Connection) {
     while true {
       let next: Next = queue.withLock {
-        if let job = $0.jobs.takeFirst() { return .job(job) }
+        if let job = $0.jobsBeforeOrdinary.takeFirst() ?? $0.ordinaryJobs.takeFirst() {
+          return .job(job)
+        }
         return $0.isClosed ? .closed : .nothing
       }
       switch next {
