@@ -1554,27 +1554,10 @@ row after the last one that you have can be missing.
    - Where the owner says that the rows are right, end `sqlite3`, and look that no log with bytes is beside the file. That
      file is what you end with. It goes to `F` without a log, as is said above these steps.
    - Where it answers with an error or anything else, or the owner misses a row, go on to step 2.
-2. **Take the rows out by `.recover`**, in another new copy, as the open of step 1 can have deleted the log in the first. It
-   reads the log beside the file too, and does not say so:
-
-   ```sh
-   sqlite3 copy/app.db .recover > rows.sql
-   sqlite3 -cmd "PRAGMA foreign_keys = OFF" rows.db < rows.sql
-   sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd "PRAGMA foreign_keys = OFF" check.db
-   ```
-
-   **Where `rows.sql` is empty after the first, `sqlite3` read nothing, as it has no `.recover`.** The other two say no word
-   of it, and leave an empty `rows.db`, which says nothing of the file: delete that, and begin this step again, with a new
-   copy and a `sqlite3` that has it, as that of this package.
-
-   The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it a
-   row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
-   prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its table.
-   A damaged page can give one key twice. `check.db` is not used after that.
-
+2. **Take the rows out by `.recover`**, in another new copy, as the open of step 1 can have deleted the log in the first.
    - **Where the file is empty or lost, make one out of the log first**, in a new folder `copy` that has neither of the two.
-     Beside an empty file, or none, `sqlite3` takes the path for a new database, and deletes the log. The last line but one
-     has the path of the log that you keep:
+     Beside an empty file, or none, `sqlite3` takes the path for a new database, and deletes the log, `.recover` too:
+     `rows.sql` has no row then, and no error says so. The last line but one has the path of the log that you keep:
 
      ```sh
      sqlite3 copy/app.db "PRAGMA page_size = 4096; PRAGMA user_version = 0"
@@ -1598,11 +1581,30 @@ row after the last one that you have can be missing.
      Where the log had no first page, as one that was begun after the last had been copied into the file, the rows are all
      in `lost_and_found`, of which a point below speaks. They are those on the pages that were written since, old rows among
      them. Every other row of the lost file is in no place but a backup.
+
+   Then give these commands. The first reads the log beside the file too, and does not say so:
+
+   ```sh
+   sqlite3 copy/app.db .recover > rows.sql
+   sqlite3 -cmd "PRAGMA foreign_keys = OFF" rows.db < rows.sql
+   sed 's/^INSERT OR IGNORE INTO/INSERT INTO/' rows.sql | sqlite3 -cmd "PRAGMA foreign_keys = OFF" check.db
+   ```
+
+   **Where `rows.sql` is empty after the first, `sqlite3` read nothing, as it has no `.recover`.** The other two say no word
+   of it, and leave an empty `rows.db`, which says nothing of the file: delete that, and begin this step again, with a new
+   copy and a `sqlite3` that has it, as that of this package.
+
+   The second makes `rows.db`, with the tables and the rows that could be read. Leave the `-cmd` out of neither: without it a
+   row that refers to another one is lost where the other is not there yet, or is lost itself. The third is for what it
+   prints alone, as the second leaves out a row without a word where its key is taken or it breaks another rule of its table.
+   A damaged page can give one key twice. `check.db` is not used after that.
+
    - Where the first command says "file is not a database", make a new copy again, and write zeros over the first 100 bytes
      of its file, which hold no row: `dd if=/dev/zero of=copy/app.db bs=100 count=1 conv=notrunc`. They hold the encoding of
      the texts: for a database in UTF-16 give the line of the next point after this one. Then give the commands again, with new
      names for all that they write. Where the first says so again, as of a file of a few bytes, nothing of the database is
-     left in the file: count it as lost, and take the point before this one with the log. Without a log it gives no row.
+     left in the file: count it as lost, and begin with the first point of this step, with the log. Without a log it gives no
+     row.
    - **Write the encoding of a database in UTF-16 into the file** where the first 100 bytes were lost, by your zeros or by the
      damage, and where you make the file out of a log. Where the log has the first page the line is not needed, and does no
      harm. The encoding stands in the bytes 56 to 59, and SQLite reads zeros there as UTF-8. No command says an error then:

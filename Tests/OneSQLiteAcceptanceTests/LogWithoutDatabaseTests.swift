@@ -852,6 +852,35 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// So README has the file made out of the log before it gives the command that reads: who takes the commands as they stand
+  /// comes to it first.
+  @Test(arguments: [Lost.empty, .missing])
+  func recoverBesideNoFileDeletesTheLogWithoutAWordAndREADMEHasTheFileMadeOfTheLogBeforeIt(
+    _ lost: Lost
+  ) async throws {
+    let recover = try commandOfREADME(Self.takeTheRowsOut)
+    let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
+    let read = try #require(readme.range(of: recover))
+    for command in Self.makeAFileOfTheLog {
+      let made = try #require(readme.range(of: command))
+      #expect(
+        made.lowerBound < read.lowerBound,
+        "README gives `\(command)` after `\(recover)`, which deletes the log where the file is empty or lost: put it before"
+      )
+    }
+    try await withScratch { folder in
+      let log = try await fileAndLog(folder).log
+      let copy = folder.appending(path: "copy")
+      try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+      try lost.leave(at: copy.appending(path: "app.db").path)
+      try log.write(to: copy.appending(path: "app.db-wal"))
+      #expect(try await shell(recover, in: folder) == "")
+      let rows = try String(contentsOf: folder.appending(path: "rows.sql"), encoding: .utf8)
+      #expect(!rows.contains("INSERT"))
+      #expect(!FileManager.default.fileExists(atPath: copy.appending(path: "app.db-wal").path))
+    }
+  }
+
   private static let makeAFileOfTheLog = [
     "sqlite3 copy/app.db \"PRAGMA page_size = 4096; PRAGMA user_version = 0\"",
     "dd if=/dev/zero of=copy/app.db bs=1 count=1 seek=1073741823 conv=notrunc",
