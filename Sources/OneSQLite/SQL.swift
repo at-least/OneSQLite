@@ -52,7 +52,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       case .mark(UInt8(ascii: "(")): isOrdering.append(false)
       case .mark(UInt8(ascii: ")")): if isOrdering.count > 1 { isOrdering.removeLast() }
       case .word:
-        if token.isWord("BY"), i > 0, tokens[i - 1].isWord(among: ["ORDER", "GROUP", "PARTITION"]) {
+        if token.isWord("BY"), beginsAnOrdering(byAt: i, in: tokens) {
           isOrdering[isOrdering.count - 1] = true
         } else if token.isWord(among: ["LIMIT", "SELECT", "VALUES", "RETURNING"]) {
           // of the words that end an ordering, those that a comma and a value can follow
@@ -60,7 +60,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
         }
       case .value(let number):
         // before the value it has the parentheses alone, which the depth below is counted by
-        let whole = inParenthesesAndCollated(i, of: tokens)
+        let whole = inParenthesesAndCollated(i...i, of: tokens)
         guard whole.lowerBound > 0, isOrdering[isOrdering.count - 1 - (i - whole.lowerBound)]
         else { continue }
         let before = tokens[whole.lowerBound - 1]
@@ -73,6 +73,23 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       }
     }
     return nil
+  }
+
+  /// Whether the BY at `i` is that of an ORDER BY, a GROUP BY or a PARTITION BY. ORDER and GROUP are words of SQLite's alone.
+  /// PARTITION and BY are names too outside a window, as in `SELECT partition by, …`, a column and its alias. So a PARTITION BY
+  /// counts only where a window is defined: after the parenthesis that OVER opens, or the AS of a WINDOW, with at most the name
+  /// of a base window between. SQLite takes such a name only in a WINDOW, and only where no window has it. A SELECT there is no name.
+  private static func beginsAnOrdering<Tokens: RandomAccessCollection<Token>>(
+    byAt i: Int, in tokens: Tokens
+  ) -> Bool where Tokens.Index == Int {
+    guard i > 0 else { return false }
+    if tokens[i - 1].isWord(among: ["ORDER", "GROUP"]) { return true }
+    guard i > 2, tokens[i - 1].isWord("PARTITION") else { return false }
+    let opening = UInt8(ascii: "(")
+    var open = i - 2
+    if tokens[open] != .mark(opening), !tokens[open].isWord("SELECT") { open -= 1 }
+    return open > 0 && tokens[open] == .mark(opening)
+      && tokens[open - 1].isWord(among: ["OVER", "AS"])
   }
 
   /// Whether a term of an ordering ends with the token at `last`.
@@ -88,13 +105,12 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       ])
   }
 
-  /// The value at `i` with all that leaves it the one value it is: each COLLATE and its name after it, and each pair of
-  /// parentheses that holds this and nothing else, in any order. The expression can go on after them, as in
-  /// `… COLLATE NOCASE = "name"`.
+  /// `inner` with all that leaves it the one value it is: each COLLATE and its name after it, and each pair of parentheses that
+  /// holds this and nothing else, in any order. The expression can go on after them, as in `… COLLATE NOCASE = "name"`.
   private static func inParenthesesAndCollated<Tokens: RandomAccessCollection<Token>>(
-    _ i: Int, of tokens: Tokens
+    _ inner: ClosedRange<Int>, of tokens: Tokens
   ) -> ClosedRange<Int> where Tokens.Index == Int {
-    var whole = i...i
+    var whole = inner
     while true {
       var wider = inParentheses(whole, of: tokens)
       while wider.upperBound + 2 < tokens.count, tokens[wider.upperBound + 1].isWord("COLLATE") {
@@ -119,8 +135,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return whole
   }
 
-  /// The first value that is a list in parentheses right after an operator that `takesOneValueNext` knows, as the `=` of a
-  /// SET. SQLite takes the `SELECT` that a list is written as for one value there, that of its first row.
+  /// The first value that is a list in parentheses beside an operator that takes one value there: right after one that
+  /// `takesOneValueNext` knows, as the `=` of a SET, or right before one that `beginsWithAComparison` knows. SQLite takes the
+  /// `SELECT` that a list is written as for one value there, that of its first row.
   static func numberOfAListTakenForOneValue<Tokens: RandomAccessCollection<Token>>(
     in tokens: Tokens
   ) -> Int? where Tokens.Index == Int {
@@ -131,13 +148,18 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       else { continue }
       let list = i - openingOfAList.count...i + 1
       // more beside it in the parentheses is a subquery that the caller wrote, as one with a LIMIT
-      let whole = inParentheses(list, of: tokens)
-      guard whole != list, takesOneValueNext(after: tokens[..<whole.lowerBound]) else { continue }
-      // to SQLite an AND's operand is all of `(…) IS NULL`, by which a caller asks whether the list is empty
-      let isAskedWhetherItIsEmpty =
-        tokens[whole.lowerBound - 1].isWord("AND")
-        && beginsWithATestForNull(tokens[(whole.upperBound + 1)...])
-      if !isAskedWhetherItIsEmpty { return number }
+      let whole = inParenthesesAndCollated(list, of: tokens)
+      guard whole != list else { continue }
+      let (before, after) = (tokens[..<whole.lowerBound], tokens[(whole.upperBound + 1)...])
+      if beginsWithATestForNull(after) {
+        // to SQLite an AND's operand is all of `(…) IS NULL`, by which a caller asks whether the list is empty, and that of any
+        // other operator the list alone
+        if takesOneValueNext(after: before), before.last?.isWord("AND") == false { return number }
+      } else if takesOneValueNext(after: before)
+        || beginsWithAComparison(after) && leavesAnOperand(before)
+      {
+        return number
+      }
     }
     return nil
   }
@@ -147,9 +169,53 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   private static func beginsWithATestForNull(_ tokens: some Collection<Token>) -> Bool {
     guard let first = tokens.first else { return false }
     if first.isWord(among: ["ISNULL", "NOTNULL"]) { return true }
-    // of IS NOT DISTINCT FROM NULL, all that can stand before the NULL
-    return tokens.first { !$0.isWord(among: ["IS", "NOT", "DISTINCT", "FROM"]) }?.isWord("NULL")
-      ?? false
+    // of IS NOT DISTINCT FROM (NULL), all that can stand before the NULL
+    return tokens.first {
+      !$0.isWord(among: ["IS", "NOT", "DISTINCT", "FROM"]) && $0 != .mark(UInt8(ascii: "("))
+    }?.isWord("NULL") ?? false
+  }
+
+  /// Whether an operator is next that compares the one value before it: a comparison, a LIKE, a GLOB, a MATCH, a BETWEEN or an
+  /// IN, or the NOT of one.
+  private static func beginsWithAComparison(_ tokens: some Collection<Token>) -> Bool {
+    let next = tokens.dropFirst().first
+    switch tokens.first {
+    // and not `<<`
+    case .mark(UInt8(ascii: "<")): return next != .mark(UInt8(ascii: "<"))
+    // and not `>>`
+    case .mark(UInt8(ascii: ">")): return next != .mark(UInt8(ascii: ">"))
+    // the `!` of a `!=`
+    case .mark(let mark): return mark == UInt8(ascii: "=") || mark == UInt8(ascii: "!")
+    case let word?:
+      if word.isWord(among: ["IS", "NOT", "BETWEEN", "IN"]) { return true }
+      // a name of the list too, where it stands in a FROM: what can follow one there is no operand, or, as LEFT, may be none
+      guard word.isWord(among: ["LIKE", "GLOB", "MATCH"]), let next else { return false }
+      return ![UInt8(ascii: ","), UInt8(ascii: ")"), UInt8(ascii: ";")].contains {
+        next == .mark($0)
+      }
+        && !next.isWord(among: [
+          "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "EXCEPT", "INTERSECT", "WINDOW",
+          "ON", "USING", "RETURNING", "JOIN", "NATURAL", "CROSS", "INNER", "LEFT", "RIGHT", "FULL",
+          "OUTER",
+        ])
+    case nil: return false
+    }
+  }
+
+  /// Whether what is next in parentheses is surely an operand of the expression that goes on after it, and not taken whole by
+  /// the last token, as by an IN, an EXISTS or the name of a function. A word that is not among these counts as one that may.
+  private static func leavesAnOperand(_ tokens: some BidirectionalCollection<Token>) -> Bool {
+    switch tokens.last {
+    // of `main.name(…)`, and the end of what a name was given
+    case .mark(let mark): mark != UInt8(ascii: ".") && mark != UInt8(ascii: ")")
+    case let word?:
+      word.isWord(among: [
+        "SELECT", "DISTINCT", "ALL", "WHERE", "ON", "HAVING", "BY", "LIMIT", "RETURNING", "OR",
+        "NOT",
+        "CASE", "WHEN", "THEN", "ELSE",
+      ])
+    case nil: false
+    }
   }
 
   /// Whether the last token ends a comparison, a LIKE, a GLOB or a MATCH, or is the BETWEEN or the AND before a bound. Which

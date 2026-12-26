@@ -824,13 +824,42 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  @Test func aTextWithAByteOfZeroIsCutByRecoverAndTheStatementOfREADMENamesItWhole() async throws {
+  /// An encoding with rows of bytes that are no valid text in it, as `hex` gives them: those that hold a NUL, those that hold
+  /// none, and those of UTF-16 where SQLite takes a NUL after a half of a surrogate pair for the other half.
+  struct Encoded: Sendable, CustomTestStringConvertible {
+    let name: String
+    let (whole, cut): (String, String)
+    let (invalidWithNUL, invalidWithNone, invalidMerged): ([String], [String], [String])
+    var testDescription: String { name }
+
+    static let all = [
+      Encoded(
+        name: "UTF-8", whole: "0A6C007A", cut: "0A6C",
+        invalidWithNUL: ["FF0041", "C300", "E28200"],
+        invalidWithNone: ["FF41", "C3"], invalidMerged: []),
+      Encoded(
+        name: "UTF-16le", whole: "0A006C0000007A00", cut: "0A006C00",
+        invalidWithNUL: ["00D841000000"], invalidWithNone: ["00DC4100", "00D84100"],
+        invalidMerged: ["00D800004100", "00DC00004100"]),
+      Encoded(
+        name: "UTF-16be", whole: "000A006C0000007A", cut: "000A006C",
+        invalidWithNUL: ["D80000410000"], invalidWithNone: ["DC000041", "D8000041"],
+        invalidMerged: ["D80000000041", "DC0000000041"]),
+    ]
+  }
+
+  @Test(arguments: Encoded.all)
+  func aTextWithANULIsCutByRecoverAndTheStatementOfREADMENamesItWhole(_ encoded: Encoded)
+    async throws
+  {
     let recover = try commandOfREADME(Self.takeTheRowsOut)
     let write = try commandOfREADME(Self.writeTheRows)
     let name = try commandOfREADME(
-      "SELECT \"id\", hex(\"x\") FROM \"t\" WHERE typeof(\"x\") = 'text' AND instr(CAST(\"x\" AS BLOB), x'00');"
+      "SELECT \"id\", hex(\"x\") FROM \"t\" WHERE typeof(\"x\") = 'text' AND instr(\"x\", char(0));"
     )
-    let whole = try commandOfREADME("CAST(x'0A6C007A' AS TEXT)")
+    // README's form of a text by its bytes, with those of this encoding
+    let form = try commandOfREADME("CAST(x'0A6C007A' AS TEXT)")
+    func text(_ hex: String) -> String { form.replacing("0A6C007A", with: hex) }
     try await withScratch { folder in
       try FileManager.default.createDirectory(
         at: folder.appending(path: "copy"), withIntermediateDirectories: false)
@@ -838,19 +867,60 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try Data(statements.utf8).write(to: folder.appending(path: "ask.sql"))
         return try await shell("sqlite3 \(database) < ask.sql", in: folder)
       }
+      let named = [encoded.whole] + encoded.invalidWithNUL
+      let notNamed = encoded.invalidWithNone + encoded.invalidMerged
+      let rows = (named + notNamed).enumerated().map { "(\($0 + 1), \(text($1)))" }
       let made = try await ask(
         "copy/app.db",
-        "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY, \"x\" ANY) STRICT; INSERT INTO \"t\" VALUES (1, \(whole)), (2, 'a'), (3, x'00');"
-      )
+        """
+        PRAGMA encoding = '\(encoded.name)';
+        CREATE TABLE "t" ("id" INTEGER PRIMARY KEY, "x" ANY) STRICT;
+        INSERT INTO "t" VALUES \(rows.joined(separator: ", ")), (100, 'a'), (101, 'é漢'), (102, x'00'), (103, 7), (104, NULL);
+        """)
       #expect(made == "")
-      #expect(try await ask("copy/app.db", name) == "1|0A6C007A\n")
+      let want = named.enumerated().map { "\($0 + 1)|\($1)\n" }.joined()
+      #expect(try await ask("copy/app.db", name) == want)
       _ = try await shell(recover, in: folder)
       _ = try await shell(write, in: folder)
+      // each named is shorter by its NUL at least, and one whose NUL SQLite took for half of a character is as long as before
+      let lengths =
+        "SELECT \"id\" || ' ' || length(CAST(\"x\" AS BLOB)) FROM \"t\" WHERE \"id\" < 100"
+      let (before, after) = (
+        try await ask("copy/app.db", "\(lengths);").split(separator: "\n"),
+        try await ask("rows.db", "\(lengths);").split(separator: "\n")
+      )
+      try #require(before.count == rows.count)
+      try #require(after.count == rows.count)
+      let changed = zip(before, after).map { $0 != $1 }
+      #expect(changed.prefix(named.count).allSatisfy { $0 }, "\(before) \(after)")
+      #expect(changed.suffix(encoded.invalidMerged.count).allSatisfy { !$0 }, "\(before) \(after)")
       let hex = "SELECT hex(\"x\") FROM \"t\" WHERE \"id\" = 1;"
-      #expect(try await ask("rows.db", hex) == "0A6C\n")
+      #expect(try await ask("rows.db", hex) == "\(encoded.cut)\n")
       #expect(
-        try await ask("rows.db", "UPDATE \"t\" SET \"x\" = \(whole) WHERE \"id\" = 1; \(hex)")
-          == "0A6C007A\n")
+        try await ask(
+          "rows.db", "UPDATE \"t\" SET \"x\" = \(text(encoded.whole)) WHERE \"id\" = 1; \(hex)")
+          == "\(encoded.whole)\n")
+    }
+  }
+
+  @Test(arguments: Encoded.all)
+  func theStatementOfREADMEForZerosNamesAPageOfThemAndNoOrdinaryTextInEachEncoding(
+    _ encoded: Encoded
+  ) async throws {
+    let list = try commandOfREADME(
+      "SELECT \"id\" FROM \"t\" WHERE instr(CAST(\"x\" AS BLOB), zeroblob(500));")
+    try await withScratch { folder in
+      let statements = """
+        PRAGMA encoding = '\(encoded.name)';
+        CREATE TABLE "t" ("id" INTEGER PRIMARY KEY, "x" ANY) STRICT;
+        INSERT INTO "t" VALUES (1, CAST('before' || zeroblob(500) || 'after' AS TEXT)),
+          (2, replace(hex(zeroblob(2000)), '00', 'a')), (3, replace(hex(zeroblob(2000)), '00', 'é漢')),
+          (5, zeroblob(500)), (6, zeroblob(499)), (7, 'a' || char(0) || 'b'), (8, 7), (9, NULL),
+          (10, replace(hex(zeroblob(500)), '00', char(0)));
+        \(list)
+        """
+      try Data(statements.utf8).write(to: folder.appending(path: "ask.sql"))
+      #expect(try await shell("sqlite3 a.db < ask.sql", in: folder) == "1\n5\n10\n")
     }
   }
 

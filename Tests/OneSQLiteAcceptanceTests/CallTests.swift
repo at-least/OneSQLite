@@ -369,6 +369,32 @@ extension StatementTests {
     }
   }
 
+  /// To SQLite PARTITION and BY are names outside a window: here a column and its alias.
+  @Test func aValueAfterAColumnNamedPartitionWithTheAliasByIsBound() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"parts\" (partition INTEGER, \"x\" INTEGER) STRICT")
+        try tx.execute("INSERT INTO \"parts\" VALUES (7, 1)")
+        for from: SQL in [
+          "SELECT partition by, \(20), \"x\" FROM \"parts\"",
+          "SELECT * FROM (SELECT partition by, \(20), \"x\" FROM \"parts\")",
+          "WITH \"a\" AS (SELECT partition by, \(20), \"x\" FROM \"parts\") SELECT * FROM \"a\"",
+        ] {
+          let row = try #require(try tx.row(from))
+          let (by, value, x): (Int64, Int64, Int64) = (
+            try row["by"], try row[":value1"], try row["x"]
+          )
+          #expect([by, value, x] == [7, 20, 1], "\(from.text)")
+        }
+        let window: SQL = "SELECT 1 FROM \"parts\" WINDOW \"w\" AS (\"base\" PARTITION BY \("x"))"
+        #expect(throws: SQLiteError.valueOrdersNothing(sql: window.text, valueNumber: 1)) {
+          try tx.rows(window)
+        }
+      }
+    }
+  }
+
   @Test(arguments: [
     "REPLACE INTO \"keyed\" (\"k\") VALUES (7)", "insert into \"keyed\" (\"k\") VALUES (7)",
     "\n  INSERT INTO \"keyed\" (\"k\") VALUES (7)", "Replace Into \"keyed\" (\"k\") VALUES (7)",

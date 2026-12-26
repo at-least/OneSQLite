@@ -39,7 +39,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .listTakenForOneValue(sql: "S", valueNumber: 2),
-    "interpolated value 2 (shown as :value2) of `S` is a list, or the JSON of one, right after =, <>, <, IS, LIKE, BETWEEN, AND or another operator that takes one value, where SQLite would use the list's first element alone: write IN (\\(ids)) for what is equal to any of its elements, NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
+    "interpolated value 2 (shown as :value2) of `S` is a list, or the JSON of one, beside an operator that takes one value there: right after =, <>, <, IS, LIKE, BETWEEN, AND or another, or right before =, <>, <, IS, LIKE, BETWEEN, IN or another; SQLite would use the list's first element alone: write \"x\" IN (\\(ids)), the list on the right, for what is equal to any of its elements, \"x\" NOT IN (\\(ids)) for what is equal to none, or interpolate the one value that is meant in place of the list; to compare with the first element of a SELECT FROM json_each that you wrote, end it with LIMIT 1"
   ),
   (
     .wrongCall(sql: "S", returnsRows: true),
@@ -186,6 +186,24 @@ private let checkTheStatement =
           == "SQLite failed (1): near \"SELECT\": syntax error, for `SELECT 1 AS \"x\" SELECT 2`"
           + checkTheStatement,
         "a syntax error at a SELECT in a statement with no list says: \(words)")
+    }
+  }
+
+  @Test func aNULLThatAWriteReturnsIsToldWithTheRowThatIsWrittenAndACatchCommits() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"n\" (\"x\") VALUES (NULL) RETURNING \"x\""
+      let refused = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"x\" INTEGER) STRICT")
+        return #expect(throws: SQLiteError.self) { try tx.oneValue(sql) as Int64 }
+      }
+      let count: Int64 = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"n\"") }
+      #expect(count == 1)
+      #expect(refused == .noValue(column: "x", sql: sql.text, wanted: "Int64"))
+      let words = "\(refused.map { "\($0)" } ?? "")"
+      #expect(
+        words.contains("; the statement has changed its rows by now: let this error leave"),
+        "\(words)")
     }
   }
 

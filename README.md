@@ -409,37 +409,65 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   import OneSQLite
   import Synchronization
 
-  /// What the readers of `db` give for one statement, and a line that begins with `--` for each that failed, and where not all
-  /// were asked. A row that one of them alone has in its memory is among it where no such line says that not all were asked.
+  /// What the readers of `db` give for one statement, and a line that begins with `--` for each failure, and where a reader may
+  /// not have been asked. A row that one of them alone has in its memory is among it where no line begins with `-- not all
+  /// readers`. A reader that cannot begin a read, as one that lacks the first page of the file, has its `-- a reader failed`.
   func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
-    let begun = DispatchGroup()
-    let wereAll = Mutex(true)
-    for _ in 0..<db.readerCount { begun.enter() }
-    var said = await withTaskGroup(of: [String].self) { group in
-      for _ in 0..<db.readerCount {
+    struct Asked {
+      var said: Set<String> = []
+      /// The tasks whose read has begun. Each holds its reader until all are settled, so each has another one.
+      var begun: Set<Int> = []
+      var gaveUp = false
+    }
+    let asked = Mutex(Asked())
+    let count = db.readerCount
+    let unsettled = DispatchGroup()
+    for _ in 0..<count { unsettled.enter() }
+    await withTaskGroup(of: Void.self) { group in
+      for task in 0..<count {
         group.addTask {
-          do {
-            return try await db.read { tx in
-              begun.leave()
-              // none ends before all have begun, so that each has a reader of its own; a second is for one that cannot begin
-              if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
-              return try tx.values(SQL(trusted: statement)) as [String]
+          // a reader that cannot begin is free again at once, and can be given the next call too, so a task asks on
+          for _ in 1...100 {
+            let isLast = asked.withLock { $0.begun.count == count - 1 }
+            do {
+              let answer = try await db.read { tx in
+                asked.withLock { _ = $0.begun.insert(task) }
+                unsettled.leave()
+                // a second is for a task whose call still waits, as another read holds a reader
+                if unsettled.wait(timeout: .now() + 1) == .timedOut {
+                  asked.withLock {
+                    _ = $0.said.insert(
+                      "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+                    )
+                  }
+                }
+                return try tx.values(SQL(trusted: statement)) as [String]
+              }
+              return asked.withLock { $0.said.formUnion(answer) }
+            } catch {
+              // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
+              let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+              let hasBegun = asked.withLock {
+                $0.said.insert("-- a reader failed: \(words)")
+                return $0.begun.contains(task)
+              }
+              if hasBegun { return }
+              // all others were held by then, so it was the one left that cannot begin
+              if isLast { return unsettled.leave() }
             }
-          } catch {
-            // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
-            let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
-            return ["-- a reader failed: \(words)"]
           }
+          asked.withLock { $0.gaveUp = true }
+          unsettled.leave()
         }
       }
-      return await group.reduce(into: Set<String>()) { $0.formUnion($1) }
     }
-    if !wereAll.withLock({ $0 }) {
-      said.insert(
-        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
-      )
+    return asked.withLock {
+      $0.gaveUp
+        ? $0.said.union([
+          "-- not all readers are known to be asked: \($0.begun.count) of \(count) began a read, and a call that fails before that does not say which reader it met: end the other reads, and ask ten times in all, as another call can meet another reader"
+        ])
+        : $0.said
     }
-    return said
   }
   ```
 
@@ -1426,9 +1454,16 @@ without one. Then ask it for its rows as any other.
    emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
    - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of each
      key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other.
-   - Where the answer has the line `-- not all readers were asked at once`, the row can be missing in it, or an answer
-     that differs: end the other reads, and ask for this key again. Once for each key is enough only where the answer has
-     no such line, as all four were asked then.
+   - Where the answer has a line that begins with `-- not all readers`, the row can be missing in it, or an answer that
+     differs. Once for each key is enough only where it has none, as all four were asked then. There are two such lines:
+     - `-- not all readers were asked at once` tells of a reader that another read held: end the other reads, and ask for
+       this key again. The line is gone then.
+     - `-- not all readers are known to be asked` tells of calls that failed before their read began, as they do in a reader
+       that lacks the first page of the file. Such a reader gives no row at all, whatever it has in its memory, and no call
+       says which one it met. Where two or more are so, the line stays however often you ask. End the other reads, ask ten
+       times in all for each key whose answer has this line, also where a row came, keep each different answer, and go on.
+       That a reader which can give the row was met by none of these calls is unlikely then, and not proven: tell the owner
+       so where a row is missing still after step 7.
    - A line that begins with `--` is no row, and `sqlite3` takes it for a comment. A row counts also beside a line
      `-- a reader failed`, as another reader gave it. A key with such a line and no row is one whose read failed, also
      where its `write` gave no row and no error.
@@ -1703,15 +1738,17 @@ row after the last one that you have can be missing.
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
    what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
-   ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of
-   which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you made
-   out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
+   ends a text at its first NUL, the character 0, and says nothing, so tell the owner too that such a text can be cut, as is
+   one of which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you
+   made out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
    and the column `"x"`, each with the whole text in `hex`:
-   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
-   ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
-   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds
-   of `00` on end: these are a missing page, and the owner says what becomes of that text. Then go on as is said above these
-   steps.
+   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr("x", char(0));`. On a damaged table it ends with an
+   error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`, and around that
+   page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds of `00` on end:
+   these are a missing page, and the owner says what becomes of that text. The hex is in the encoding of the database, which
+   `rows.db` has too. In a database of UTF-16 the statement does not name a text that is no valid one, in which a NUL follows
+   a half of a surrogate pair without its other half: `.recover` does not cut that one, and changes the two into another
+   character. Then go on as is said above these steps.
 
 ## Write copied rows into a backup
 
@@ -2016,10 +2053,11 @@ At run time, before SQLite runs anything, a call is refused when
 - a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
   \(term) || '%'` instead, or in a name's place), or as a whole term of an `ORDER BY`, `GROUP BY` or `PARTITION BY`, the
   first or a later one, where it would be a constant that orders nothing;
-- a list stands in parentheses right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`,
-  `IS NOT DISTINCT FROM`, `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, as in `"id" = (\(ids))`, where SQLite would use its
-  first element alone: `IN (\(ids))` and `NOT IN (\(ids))` take them all. `AND (\(ids)) IS NULL`, which asks whether the
-  list is empty, is taken;
+- a list stands in parentheses beside an operator that takes one value there, where SQLite would use its first element
+  alone: right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`, `IS NOT DISTINCT FROM`,
+  `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, as in `"id" = (\(ids))`, or right before one of these but `AND`, or before
+  `IN`, as in `(\(ids)) = "id"`. `"id" IN (\(ids))` and `"id" NOT IN (\(ids))` take them all. `(\(ids)) IS NULL`, which asks
+  whether the list is empty, is taken, after an `AND` too;
 - `value`, `oneValue` or `values` is given a statement of more than one column. Where a table gained a column since a
   `SELECT *` of it was prepared, the refusal comes once SQLite has begun to read; a statement that writes is refused before
   it writes, always;
@@ -2033,9 +2071,9 @@ At run time, before SQLite runs anything, a call is refused when
   9999.
 
 After the statement ran, a call is refused as below. A statement that writes has changed its rows by then. Where the error
-leaves the body, all is rolled back, and a body that catches it and goes on commits the rows, so let it leave: the words of
-`severalRows` and `notUTF8` say so. A row can also be read after its transaction was committed, where the body returned it.
-Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
+leaves the body, all is rolled back, and a body that catches it and goes on commits the rows, so let it leave: the error's
+words say so of a statement that writes. A row can also be read after its transaction was committed, where the body returned
+it. Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
 
 - `row`, `value`, `oneValue` or `insert` finds a second row, `oneValue` or `insert` none, or `oneValue` a NULL;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
