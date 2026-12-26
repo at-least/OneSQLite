@@ -405,6 +405,11 @@ public final class SQLiteDatabase: Sendable {
   /// The pages this database's writes put into the log since it was opened, those of the writes called before this
   /// included: what one write cost is the difference of two. It waits among the ordinary writes, so those of a `write` with the
   /// turn `.beforeOrdinaryWritesThatWait` that is called while it waits are included too.
+  ///
+  /// It returns once every write called before it has ended, one that threw or was cancelled too, whose caller can be told
+  /// before that: a write that is cancelled while it waits for another program's lock tells its caller at once, and still has
+  /// the connection until that wait ends. So a program that stops its work calls it last, to know that no write is under way.
+  /// It waits for no read. Cancelled until its turn comes, it throws `CancellationError` at once, and says nothing of the writes.
   public func pagesWritten() async throws -> Int64 {
     try await writer.perform { connection in connection.pagesWritten }
   }

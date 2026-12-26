@@ -264,6 +264,69 @@ import Testing
     }
   }
 
+  /// By this a program that stops its work knows that no write is under way: the caller of a write that is cancelled is told before
+  /// the write has let go of its wait for a lock.
+  @Test func pagesWrittenReturnsOnceEachWriteCalledBeforeItHasEndedAlsoOneThatThrewOrWasCancelled()
+    async throws
+  {
+    try await withScratch { folder in
+      let other = try await freshDatabase(folder)
+      let db = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist,
+        busyTimeout: longerThanPatience)
+      let (lock, body, order, ran) = (Latch(), Latch(), CallOrder(), Events())
+      func pagesWritten() async -> Task<Void, any Error> {
+        let task = Task(executorPreference: order) {
+          _ = try await db.pagesWritten()
+          ran.add("pagesWritten() returned")
+        }
+        await order.allCalled()
+        return task
+      }
+
+      let holder = Task { try await other.write { _ in try lock.hold() } }
+      try await lock.waitEntered()
+      let cancelled = try await callWaitingForALock {
+        try await db.write { _ in ran.add("the body of a write that was cancelled before it") }
+      }
+      cancelled.cancel()
+      await #expect(throws: CancellationError.self) { try await cancelled.value }
+      let throwing = Task(executorPreference: order) {
+        try await db.write { _ in
+          ran.add("the write that throws")
+          throw NeverHappened("a body's own error")
+        }
+      }
+      await order.allCalled()
+      let counted = await pagesWritten()
+      ran.add("the lock is let go")
+      lock.release()
+      try await holder.value
+      await #expect(throws: NeverHappened.self) { try await throwing.value }
+      try await counted.value
+
+      let inItsBody = Task {
+        try await db.write { _ in
+          try body.hold()
+          ran.add("the body that was cancelled under way ended")
+        }
+      }
+      try await body.waitEntered()
+      inItsBody.cancel()
+      let countedAfterIt = await pagesWritten()
+      body.release()
+      _ = await inItsBody.result
+      try await countedAfterIt.value
+      #expect(
+        ran.list == [
+          "the lock is let go", "the write that throws", "pagesWritten() returned",
+          "the body that was cancelled under way ended", "pagesWritten() returned",
+        ])
+      await db.close()
+      await other.close()
+    }
+  }
+
   /// That one is under way, though its body has not begun.
   @Test func aWriteWithTheTurnBeforeOrdinaryWritesThatWaitGoesBehindOneThatWaitsForALock()
     async throws

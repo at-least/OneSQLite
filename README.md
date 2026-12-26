@@ -589,7 +589,10 @@ of a machine that shuts down. It gives what it still has first, as all of that i
 This is that way out. Before it is called, `stopWork()` has returned, and so has every read, and a copy that was under way.
 For that `stopWork()` cancels the tasks of the writes and reads that still wait, and awaits them: left to themselves the
 writes wait the whole `busyTimeout` for a lock of another program, one after the other, and the SIGKILL can come before `end`
-has begun. The time that it takes comes off `within`.
+has begun. The task of a write that is cancelled ends before the write has let go of its wait for a lock, and no call is there for
+that wait alone: `stopWork()` calls `db.pagesWritten()` last, from a task that is not cancelled, which returns once every write
+called before it has ended, one that threw or was cancelled too. It waits for no read. The time that all this takes comes off
+`within`.
 
 - `whoseCopyCanLackRows` is true in the first of the three cases, and once `aCopyCanLackRows(after:)`, which stands before
   `end` below, was true of an answer of `db.lostFiles()`. It is true of one that says of the database's own file that it is
@@ -611,8 +614,11 @@ has begun. The time that it takes comes off `within`.
   the program notes the highest key of each table (the highest `"rowid"`, where the key is a text) right before each backup is
   begun, and again each time it asks `db.lostFiles()`, as the question can fail later. **It keeps the highest number that it
   ever noted for a table, and never puts a lower one in its place**: once another file was at the path, the question can give
-  the highest key of an older state, with no error. It begins past that highest one by as many keys as can be written between
-  two looks, and no more, as each takes time too. Rows that were changed since the backup come next, where the program can
+  the highest key of an older state, with no error. Once its work has stopped, its reads too, it notes no more, and the keys
+  that it noted last stand from then on: it writes no row after that. It begins past that highest one by as many keys as can
+  be written between two notes, and no more, as each takes time too. You choose that number for each table, by what the
+  program does: the most rows that it adds there in the time from one note to the next, an import counted in, and twice that
+  for room, as a note can come late. For one that adds up to 50 rows in a second and notes each second that is 100. Rows that were changed since the backup come next, where the program can
   name them, and then all others. Without that a changed row that is not reached is lost, though the backup has its older one.
   All these statements are in its memory at once, so give it of the last kind no more than the time lasts for, at some 2,000
   for each second, which one busy machine read. Give it all of the first two kinds however short the time is, and tell the
