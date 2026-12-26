@@ -1758,7 +1758,8 @@ row after the last one that you have can be missing.
    these are a missing page, and the owner says what becomes of that text. The hex is in the encoding of the database, which
    `rows.db` has too. In a database of UTF-16 the statement does not name a text that is no valid one, in which a NUL follows
    a half of a surrogate pair without its other half: `.recover` does not cut that one, and changes the two into another
-   character. Then go on as is said above these steps.
+   character. Nothing here finds such a text, so where `PRAGMA encoding;` answers `UTF-16le` or `UTF-16be` in `rows.db`, tell
+   the owner too that a text of this kind can be changed so. Then go on as is said above these steps.
 
 ## Write copied rows into a backup
 
