@@ -36,6 +36,36 @@ import Testing
     )
   }
 
+  /// Another program deletes its journal at each commit, and the log and the `-shm` file as its last connection closes: an open that has
+  /// seen one of them there asks for its rights once it is gone. So it is with the database's own file, where that is deleted.
+  @Test(arguments: ["", "-wal", "-shm", "-journal"])
+  func aFileThatIsGoneSinceItWasSeenHindersNothing(_ end: String) async throws {
+    try await withScratch { folder in
+      let file = try realPath(folder) + "/app.db" + end
+      try Data("a file".utf8).write(to: URL(filePath: file))
+      var found = stat()
+      try #require(unsafe lstat(file, &found) == 0)
+      try FileManager.default.removeItem(atPath: file)
+      #expect(FileLayer.hindrance(at: Array(file.utf8CString), found) == nil)
+    }
+  }
+
+  /// A folder that is gone counts so too, and one that may not be searched is told with the system's reason.
+  @Test func aRightIsLackingOnlyWhereTheSystemSaysSo() async throws {
+    try await withScratch { folder in
+      let gone = Array((try realPath(folder) + "/gone").utf8CString)
+      #expect(FileLayer.refusal(of: W_OK | X_OK, at: gone) == nil)
+      let behindAFile = try realPath(folder) + "/file"
+      try Data().write(to: URL(filePath: behindAFile))
+      #expect(FileLayer.refusal(of: R_OK, at: Array((behindAFile + "/db").utf8CString)) == nil)
+      if geteuid() == 0 { return }
+      let shut = try realPath(folder) + "/shut"
+      try Data().write(to: URL(filePath: shut))
+      try #require(unsafe chmod(shut, 0) == 0)
+      #expect(FileLayer.refusal(of: R_OK, at: Array(shut.utf8CString)) == EACCES)
+    }
+  }
+
   /// A database in SQLite's own first journal mode, of 1,000 rows of 1, whose program was killed as it set each to 2: some pages of the
   /// file are of after the write, and the journal has them as they were before it.
   private func killedInAWrite(in folder: URL) throws -> String {

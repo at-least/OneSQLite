@@ -104,9 +104,9 @@ package enum FileLayer {
   }
 
   /// What hinders SQLite to open what is at `file`, a database's own or a path beside it, for reading and writing, and what to do
-  /// about it. Nil where nothing does. `found`: what the system says of it, of a link and not of its target. By questions alone: a
-  /// file opened and closed here would take the locks of this process from it.
-  private static func hindrance(at file: [CChar], _ found: stat) -> String? {
+  /// about it. Nil where nothing does, and where nothing is there any more. `found`: what the system said of it, of a link and not of
+  /// its target. By questions alone: a file opened and closed here would take the locks of this process from it.
+  static func hindrance(at file: [CChar], _ found: stat) -> String? {
     let name = "`\(text(of: file))`"
     if found.st_mode & S_IFMT == S_IFLNK {
       return
@@ -124,9 +124,13 @@ package enum FileLayer {
     }
   }
 
-  /// The system's reason why this process may not use what is at `path` so, as its effective user. Nil where it may.
-  private static func refusal(of use: Int32, at path: [CChar]) -> Int32? {
-    unsafe faccessat(AT_FDCWD, path, use, AT_EACCESS) == 0 ? nil : errno
+  /// The system's reason why this process may not use what is at `path` so, as its effective user. Nil where it may, and where the
+  /// system has another answer than that a right is lacking: what stood there a moment ago can be gone, as another program deletes
+  /// its journal at each commit, and the log and the `-shm` file as its last connection closes.
+  static func refusal(of use: Int32, at path: [CChar]) -> Int32? {
+    guard unsafe faccessat(AT_FDCWD, path, use, AT_EACCESS) != 0 else { return nil }
+    let reason = errno
+    return [EACCES, EPERM, EROFS].contains(reason) ? reason : nil
   }
 
   /// Who may use the file, and what is to change so that this process may, `use` being what it lacks the right to.
