@@ -108,6 +108,115 @@ import Testing
           : $0.said
       }
     }
+
+    /// The one way out of a program that lost a file, or met a damaged one, and that has to end all the same: in place of
+    /// `db.close()`, and of letting go of `db`, which closes it too. `rows`: statements that give one row each as a statement that
+    /// writes it again, the keys that no backup has first. `folder`: on another disk than the database's.
+    func end(
+      _ db: SQLiteDatabase, whoseFileIsGoneFromItsPath fileIsGone: Bool, rows: [String],
+      into folder: String
+    ) async -> Never {
+      let name = "\(folder)/ended-\(UUID().uuidString)"
+      @Sendable func inOneLine(_ words: String) -> String {
+        words.split(whereSeparator: \.isNewline).joined(separator: " ")
+      }
+      @Sendable func add(_ lines: some Sequence<String>, of statement: String, to end: String)
+        throws
+      {
+        let path = name + end
+        if !FileManager.default.fileExists(atPath: path) {
+          try Data().write(to: URL(filePath: path), options: .withoutOverwriting)
+        }
+        let file = try FileHandle(forWritingTo: URL(filePath: path))
+        defer { try? file.close() }
+        try file.seekToEnd()
+        let text = (["-- \(inOneLine(statement))"] + lines).joined(separator: "\n")
+        try file.write(contentsOf: Data((text + "\n").utf8))
+      }
+      /// By the connection that writes. A read that failed is a line that begins with `--`.
+      @Sendable func givenByTheWriter(_ statement: String) async -> [String] {
+        do {
+          return try await db.write { tx in try tx.values(SQL(trusted: statement)) as [String] }
+        } catch { return ["-- the writer failed: \(inOneLine("\(error)"))"] }
+      }
+      @Sendable func isWhole(_ answer: some Sequence<String>) -> Bool {
+        // zeros: a part of a long value that SQLite read in the file, where it is gone
+        answer.contains {
+          $0.hasPrefix("INSERT") && !$0.contains(String(repeating: "0", count: 200))
+        }
+      }
+      @Sendable func giveRows() async throws {
+        for statement in [
+          "SELECT \"sql\" || ';' FROM sqlite_schema WHERE \"sql\" IS NOT NULL",
+          "SELECT 'PRAGMA user_version = ' || \"user_version\" || ';' FROM pragma_user_version",
+          "SELECT 'PRAGMA encoding = ''' || \"encoding\" || ''';' FROM pragma_encoding",
+        ] {
+          try add(await givenByTheWriter(statement), of: statement, to: "-definitions.sql")
+        }
+        var (missing, given): ([String], [String]) = ([], [])
+        for row in rows {
+          let answer = await givenByTheWriter(row)
+          try add(answer, of: row, to: "-writer.sql")
+          if isWhole(answer) { given.append(row) } else { missing.append(row) }
+        }
+        // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
+        var (toAsk, stillMissing) = (missing + given, Set(missing))
+        for _ in 1...10 where !toAsk.isEmpty {
+          var again: [String] = []
+          for row in toAsk {
+            let answer = await askEachReader(of: db, row)
+            try add(answer.sorted(), of: row, to: "-readers.sql")
+            if isWhole(answer) { stillMissing.remove(row) }
+            if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
+          }
+          toAsk = again
+        }
+        // step 7 of "Have a running program give its rows": no read of the writer may come after it
+        struct NothingIsCommitted: Error {}
+        let last = missing.filter(stillMissing.contains)
+        if last.isEmpty { return }
+        do {
+          try await db.write { tx in
+            try tx.execute("PRAGMA user_version = 0")
+            for row in last {
+              let answer: [String]
+              do { answer = try tx.values(SQL(trusted: row)) } catch {
+                answer = ["-- the writer failed: \(inOneLine("\(error)"))"]
+              }
+              try add(answer, of: row, to: "-last.sql")
+            }
+            throw NothingIsCommitted()
+          }
+        } catch is NothingIsCommitted {}
+      }
+      @Sendable func writeACopy() async -> Bool {
+        do {
+          try await db.writeCopy(to: name + ".db")
+          await tellAPerson("A copy is at \(name).db.")
+          return true
+        } catch {
+          await tellAPerson("No copy was written: \(error)")
+          return false
+        }
+      }
+
+      // before all else, as the end can come at any moment: the program looks for it before each open
+      let isMarked = FileManager.default.createFile(
+        atPath: "\(folder)/do-not-open", contents: Data("\(name)\n".utf8))
+      await tellAPerson(
+        "This program was told to end after its database's files were lost or damaged. What it still has goes to files that begin with \(name). Let nothing open the database: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+          + (isMarked
+            ? ""
+            : ". \(folder)/do-not-open could not be written: see that nothing starts this program")
+      )
+      if fileIsGone, await writeACopy() { exit(75) }
+      do {
+        try await giveRows()
+        await tellAPerson("The rows that it still gave are in the files that begin with \(name).")
+      } catch { await tellAPerson("Not all rows were given: \(error)") }
+      if !fileIsGone { _ = await writeACopy() }
+      exit(75)
+    }
   }
 
   private static let notAll =
@@ -411,11 +520,150 @@ import Testing
     }
   }
 
+  // iOS starts no other program, and so has no exit test.
+  #if !os(iOS)
+    /// What befell the files of a program that is then told to end.
+    enum BeforeTheEnd: String, CaseIterable, Codable, CustomTestStringConvertible {
+      case emptied = "the file was emptied"
+      case writtenOver = "an older copy was written over the file"
+      case deleted = "the file, the log and the -shm file were deleted"
+      var testDescription: String { rawValue }
+    }
+
+    private static func contents(at path: String) -> [Data?] {
+      ["", "-wal"].map { FileManager.default.contents(atPath: path + $0) }
+    }
+
+    /// By README's `end(_:whoseFileIsGoneFromItsPath:rows:into:)`, in a process of its own. The rows 1 to 3 are in a backup, the row
+    /// 7 in the memory of the program alone where the file was emptied or written over, and the row 8 in the log. No close comes: the
+    /// file and the log at the path are byte for byte what they were as the program was told to end.
+    @Test(arguments: BeforeTheEnd.allCases)
+    func aProgramThatIsToldToEndGivesItsRowsAndLeavesTheFilesAtThePathAsTheyWere(
+      _ befell: BeforeTheEnd
+    ) async throws {
+      try await withScratch { folder in
+        let (path, saved) = (
+          folder.appending(path: "test.db").path, folder.appending(path: "saved")
+        )
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: false)
+        await #expect(processExitsWith: .exitCode(75)) {
+          [folder = folder as URL, befell = befell as BeforeTheEnd] in
+          let path = folder.appending(path: "test.db").path
+          let db = try await freshDatabase(folder)
+          try await db.write { tx in
+            for x in 1...3 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+          }
+          let backup = folder.appending(path: "backup.db").path
+          try await db.writeCopy(to: backup)
+          try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+          try await db.emptyWriteAheadLog()
+          try await db.write { tx in
+            _ = try tx.rows("SELECT \"x\" FROM \"t\"")
+            try tx.execute("CREATE TABLE \"later\" (\"y\" INTEGER PRIMARY KEY) STRICT")
+            try tx.execute("INSERT INTO \"later\" (\"y\") VALUES (8)")
+          }
+          switch befell {
+          case .emptied: try #require(unsafe truncate(path, 0) == 0)
+          case .writtenOver:
+            let file = try FileHandle(forWritingTo: URL(filePath: path))
+            try file.write(contentsOf: Data(contentsOf: URL(filePath: backup)))
+            try file.close()
+          case .deleted:
+            for end in ["", "-wal", "-shm"] {
+              try FileManager.default.removeItem(atPath: path + end)
+            }
+          }
+          for end in ["", "-wal"] where befell != .deleted {
+            try FileManager.default.copyItem(
+              atPath: path + end, toPath: folder.appending(path: "then" + end).path)
+          }
+          let rows =
+            [
+              "SELECT 'INSERT INTO \"later\" (\"y\") VALUES (' || \"y\" || ');' FROM \"later\" WHERE \"y\" = 8"
+            ]
+            + [7, 6, 5, 4, 3, 2, 1].map {
+              "SELECT 'INSERT INTO \"t\" (\"x\") VALUES (' || \"x\" || ');' FROM \"t\" WHERE \"x\" = \($0)"
+            }
+          await Program().end(
+            db, whoseFileIsGoneFromItsPath: befell == .deleted, rows: rows,
+            into: folder.appending(path: "saved").path)
+        }
+        #expect(Self.contents(at: path) == Self.contents(at: folder.appending(path: "then").path))
+        let files = FileManager.default
+        let names = try files.contentsOfDirectory(atPath: saved.path).sorted()
+        let mark = try String(contentsOf: saved.appending(path: "do-not-open"), encoding: .utf8)
+        let begin = URL(filePath: mark.trimmingCharacters(in: .newlines)).lastPathComponent
+        let ofTheRows = ["definitions", "last", "readers", "writer"].map { "\(begin)-\($0).sql" }
+        let copy = "\(begin).db"
+        // a copy of an emptied file is refused, and one of a file that was deleted has all, so no row is read beside it
+        let want =
+          switch befell {
+          case .emptied: ofTheRows
+          case .writtenOver: ofTheRows + [copy]
+          case .deleted: [copy]
+          }
+        try #require(names == ["do-not-open"] + want)
+        if befell != .deleted {
+          let given = try String(
+            contentsOf: saved.appending(path: "\(begin)-writer.sql"), encoding: .utf8)
+          #expect(
+            given.split(separator: "\n").filter { $0.hasPrefix("INSERT") }
+              == ["INSERT INTO \"later\" (\"y\") VALUES (8);"]
+              + [7, 3, 2, 1].map { "INSERT INTO \"t\" (\"x\") VALUES (\($0));" })
+        }
+        if befell == .emptied { return }
+        let copied = try SQLiteDatabase(path: saved.appending(path: copy).path, file: .mustExist)
+        let (early, late): ([Int], [Int]) = try await copied.read { tx in
+          (try tx.values("SELECT \"x\" FROM \"t\""), try tx.values("SELECT \"y\" FROM \"later\""))
+        }
+        await copied.close()
+        #expect(
+          early == (befell == .deleted ? [1, 2, 3, 7] : [1, 2, 3]),
+          "a copy of a file that was written over lacks the row that the program read before it, with no error"
+        )
+        #expect(late == [8])
+        if befell == .deleted { return }
+        func written(_ name: String) throws -> Date {
+          try #require(
+            files.attributesOfItem(atPath: saved.appending(path: name).path)[.modificationDate]
+              as? Date)
+        }
+        #expect(
+          try written("\(begin)-last.sql") <= written(copy),
+          "the copy comes after the last read, as it can cost rows that one reader alone has in its memory"
+        )
+      }
+    }
+
+    /// So README has the program end by `exit` while it holds its database: a return lets go of it.
+    @Test
+    func aProgramThatLetsGoOfADatabaseWhoseFileWasEmptiedHasItsLogWrittenIntoTheFileAndDeleted()
+      async throws
+    {
+      try await withScratch { folder in
+        let path = folder.appending(path: "test.db").path
+        var db: SQLiteDatabase? = try await freshDatabase(folder)
+        try await db?.emptyWriteAheadLog()
+        try await db?.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+        try #require(unsafe truncate(path, 0) == 0)
+        try #require((Self.contents(at: path)[1]?.count ?? 0) > 0)
+        db = nil
+        try await until(
+          { Self.contents(at: path)[1] == nil }, awaiting: "the close of a database that was let go"
+        )
+        #expect((Self.contents(at: path)[0]?.count ?? 0) > 0)
+      }
+    }
+  #endif
+
   private static func notKnown(_ begun: Int) -> String {
     "-- not all readers are known to be asked: \(begun) of 4 began a read, "
   }
 
-  @Test(arguments: ["/// Called until it returns true", "/// What the readers of `db` give"])
+  @Test(arguments: [
+    "/// Called until it returns true", "/// What the readers of `db` give",
+    "/// The one way out of a program",
+  ])
   func theProgramOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
     let tested = try function(

@@ -396,7 +396,8 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
 - `folder` is another one than the database's, best on another disk: what took the files can take the copy too.
 - The program runs on after that, and calls neither `db.close()` nor `db.vacuum()` nor `db.emptyWriteAheadLog()`: each can
   write the log into a file that was emptied, and the close can delete a log at the path, also one of another program. It does
-  not end itself: a supervisor would start it again, and it would open what is at the path now.
+  not end itself: a supervisor would start it again, and it would open what is at the path now. What it does where it is told
+  to end all the same stands below.
 - **`db.lostFiles()` does not see everything.** It stays empty where the file or its log was written over in its place, as
   by `cp`, where the log was cut or emptied, and where a file that was emptied or cut has bytes again, as an ordinary write
   can copy the log into it within a tenth of a second. So never copy a backup over the file of a database that a program has
@@ -486,6 +487,166 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   }
   ```
 
+**A program can be told to end all the same** once it has lost a file or met a damaged one: by the SIGTERM of its supervisor, or
+of a machine that shuts down. It gives what it still has first, as all of that is gone with its end:
+
+- Have it catch SIGTERM from its start on, with `signal(SIGTERM, SIG_IGN)` and a `DispatchSource.makeSignalSource`. A program that
+  does not is ended by the signal at once, and gives nothing. While all is well it goes on ending by `db.close()`, as before.
+- A SIGKILL follows, which no program can catch: systemd sends it 90 seconds after the SIGTERM, where the unit has no
+  `TimeoutStopSec=` with another time. Set that time before it is needed. How long the reads and a copy of your database last
+  nobody can say but by trying it there.
+- Once the end is certain nothing is left to be spared. A copy costs at most the rows that the one reader which writes it
+  has in its memory, and the end costs those of every connection. So the program writes a copy now also where it wrote none
+  before, but reads the rows first where the copy can cost some or lack some. Which of the two comes first is the only thing that
+  its state decides:
+  - *A read, a write or a copy failed as by a damaged file* ("malformed", "not a database", the code 522), or `db.lostFiles()`
+    says of the database's own file that it is `.emptied`: first the rows, then the copy. Of a file that was written over the
+    copy can be written with no error and lack rows that the reads gave, so both are kept.
+  - *It lost a file and has written its copy.* It keeps that one, and writes another to a new path, as another program can
+    have written since. Where `db.lostFiles()` names the database's own file as `.missing` or `.replaced`, that copy comes first,
+    and the rows are read only where it fails. Where only the log or the `-shm` file is lost, the rows come first: a program that
+    opened the path since can have written over some, which this one has in its memory alone.
+  - *It lost a file, and its copy failed.* The same two, by the same question, with one thing more: where the first copy failed
+    for its disk or its folder, as a full one, the program is given another folder on another disk for this.
+- It ends by `exit` while it still holds its database, and calls neither `db.close()` nor `db.vacuum()` nor
+  `db.emptyWriteAheadLog()`. **A return from the function that holds the database is no way out**: a `SQLiteDatabase` that is let go
+  closes itself, and of an emptied file that writes the log into the file and deletes the log. By `exit` the file and the log
+  at the path stay byte for byte as they were. A file or a log that was deleted is gone with the end of the last program that
+  has it open, and what the program gave is then all there is of it.
+
+This is that way out. `whoseFileIsGoneFromItsPath` is true only where `db.lostFiles()` named the database's own file as `.missing` or
+`.replaced` and nothing failed as by a damaged file. `rows` is the statement of step 3 of "Have a running program give its
+rows" below for each key of its step 4, each written on one line, which the program has to make by itself, as nobody gives it
+one then: the tables with the fewest rows first, and in each the keys from the highest down, as no backup has the newest.
+`stopWork()` has returned before, and no other read is under way.
+
+```swift
+import Foundation
+import OneSQLite
+
+/// The one way out of a program that lost a file, or met a damaged one, and that has to end all the same: in place of
+/// `db.close()`, and of letting go of `db`, which closes it too. `rows`: statements that give one row each as a statement that
+/// writes it again, the keys that no backup has first. `folder`: on another disk than the database's.
+func end(
+  _ db: SQLiteDatabase, whoseFileIsGoneFromItsPath fileIsGone: Bool, rows: [String],
+  into folder: String
+) async -> Never {
+  let name = "\(folder)/ended-\(UUID().uuidString)"
+  @Sendable func inOneLine(_ words: String) -> String {
+    words.split(whereSeparator: \.isNewline).joined(separator: " ")
+  }
+  @Sendable func add(_ lines: some Sequence<String>, of statement: String, to end: String)
+    throws
+  {
+    let path = name + end
+    if !FileManager.default.fileExists(atPath: path) {
+      try Data().write(to: URL(filePath: path), options: .withoutOverwriting)
+    }
+    let file = try FileHandle(forWritingTo: URL(filePath: path))
+    defer { try? file.close() }
+    try file.seekToEnd()
+    let text = (["-- \(inOneLine(statement))"] + lines).joined(separator: "\n")
+    try file.write(contentsOf: Data((text + "\n").utf8))
+  }
+  /// By the connection that writes. A read that failed is a line that begins with `--`.
+  @Sendable func givenByTheWriter(_ statement: String) async -> [String] {
+    do {
+      return try await db.write { tx in try tx.values(SQL(trusted: statement)) as [String] }
+    } catch { return ["-- the writer failed: \(inOneLine("\(error)"))"] }
+  }
+  @Sendable func isWhole(_ answer: some Sequence<String>) -> Bool {
+    // zeros: a part of a long value that SQLite read in the file, where it is gone
+    answer.contains {
+      $0.hasPrefix("INSERT") && !$0.contains(String(repeating: "0", count: 200))
+    }
+  }
+  @Sendable func giveRows() async throws {
+    for statement in [
+      "SELECT \"sql\" || ';' FROM sqlite_schema WHERE \"sql\" IS NOT NULL",
+      "SELECT 'PRAGMA user_version = ' || \"user_version\" || ';' FROM pragma_user_version",
+      "SELECT 'PRAGMA encoding = ''' || \"encoding\" || ''';' FROM pragma_encoding",
+    ] {
+      try add(await givenByTheWriter(statement), of: statement, to: "-definitions.sql")
+    }
+    var (missing, given): ([String], [String]) = ([], [])
+    for row in rows {
+      let answer = await givenByTheWriter(row)
+      try add(answer, of: row, to: "-writer.sql")
+      if isWhole(answer) { given.append(row) } else { missing.append(row) }
+    }
+    // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
+    var (toAsk, stillMissing) = (missing + given, Set(missing))
+    for _ in 1...10 where !toAsk.isEmpty {
+      var again: [String] = []
+      for row in toAsk {
+        let answer = await askEachReader(of: db, row)
+        try add(answer.sorted(), of: row, to: "-readers.sql")
+        if isWhole(answer) { stillMissing.remove(row) }
+        if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
+      }
+      toAsk = again
+    }
+    // step 7 of "Have a running program give its rows": no read of the writer may come after it
+    struct NothingIsCommitted: Error {}
+    let last = missing.filter(stillMissing.contains)
+    if last.isEmpty { return }
+    do {
+      try await db.write { tx in
+        try tx.execute("PRAGMA user_version = 0")
+        for row in last {
+          let answer: [String]
+          do { answer = try tx.values(SQL(trusted: row)) } catch {
+            answer = ["-- the writer failed: \(inOneLine("\(error)"))"]
+          }
+          try add(answer, of: row, to: "-last.sql")
+        }
+        throw NothingIsCommitted()
+      }
+    } catch is NothingIsCommitted {}
+  }
+  @Sendable func writeACopy() async -> Bool {
+    do {
+      try await db.writeCopy(to: name + ".db")
+      await tellAPerson("A copy is at \(name).db.")
+      return true
+    } catch {
+      await tellAPerson("No copy was written: \(error)")
+      return false
+    }
+  }
+
+  // before all else, as the end can come at any moment: the program looks for it before each open
+  let isMarked = FileManager.default.createFile(
+    atPath: "\(folder)/do-not-open", contents: Data("\(name)\n".utf8))
+  await tellAPerson(
+    "This program was told to end after its database's files were lost or damaged. What it still has goes to files that begin with \(name). Let nothing open the database: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+      + (isMarked
+        ? ""
+        : ". \(folder)/do-not-open could not be written: see that nothing starts this program")
+  )
+  if fileIsGone, await writeACopy() { exit(75) }
+  do {
+    try await giveRows()
+    await tellAPerson("The rows that it still gave are in the files that begin with \(name).")
+  } catch { await tellAPerson("Not all rows were given: \(error)") }
+  if !fileIsGone { _ = await writeACopy() }
+  exit(75)
+}
+```
+
+What it writes begins with the name that stands in the file `do-not-open`: a copy ends in `.db`, and the answers of the reads
+are in `-definitions.sql`, `-writer.sql`, `-readers.sql` and `-last.sql`. The rows are in the files as they are given, so a SIGKILL costs those
+that were not asked for yet, and the copy that was not begun. **A copy is whole only where the program told of it**: one that
+the SIGKILL met is a part, and may open all the same.
+
+**Keep the program from being started again on what is at the path**, as a supervisor does, and a machine at its next start:
+
+- The program looks for `do-not-open` in that folder before each open of the database. Where it is there, and also where the
+  folder itself is not, as its disk is not mounted, the program opens nothing, tells a person and ends with the status 75.
+  It never deletes the file: a person does, in the step below that starts the program again.
+- Tell the supervisor not to start it again after that status: in a unit of systemd by `RestartPreventExitStatus=75`. Any
+  other that starts it all the same, or the next start of the machine, meets the file.
+
 A program that confirms its writes to others, as a server does, looks in each write too, so that it confirms none into a file
 that is gone. It asks `tx.lostFiles()`, which waits for no reader, as the last thing in the body, and a body that throws
 writes nothing:
@@ -509,6 +670,23 @@ These steps are for the person who is told. They are also for one who finds that
 database" or a disk I/O error of the code 522, as it runs or as it opens the database, or that something emptied, cut or
 wrote over the file or the log of a database in use, though no program said a word. `L`, `F` and the three rules are those
 of "A log without its database" below.
+
+**Where the program has ended by itself in the way above**, its message and the file `do-not-open` name what it gave. Leave that
+file where it is until a step has you start the program. Take step 1 here first, which finds the other programs that have the
+database open and keeps the rest out. Then go by the files whose names begin so:
+
+- *There is a `.db` file that the program told of, and no `.sql` file.* It is the copy of a program whose file was gone from its
+  path. Take step 2 for the other programs, with the ended one as one whose copy is there and that cannot be told anything,
+  and go on as it says. In step 4 no program is left to end, and the owner and the permissions are those of a program's file or
+  of the log, as the third rule says.
+- *There are `.sql` files.* They are the answers of steps 2 to 7 of "Have a running program give its rows" below. Where another
+  program has the database open, have that one give its rows by those steps too, before it is ended. Then take step 8 there,
+  and leave out what it asks of the program that has ended: `-readers.sql` is what it calls the file of step 6, and `-last.sql`
+  has the answers of step 7. A `.db` file that the program told of is one answer more, which can lack rows without a word.
+  Rows that are still missing can be in the file and the log at the path, which the end left as they were: "Read the rows out of
+  a damaged file" below gives them out of a copy of the two. Then take steps 3 and 5 of "A log without its database".
+- *There is neither*, or the program told of no copy and the `.sql` files have no `INSERT`: it had nothing more to give, or no
+  time. Take step 2 as for a program that has ended.
 
 1. **Stop the work first, and end nothing.** Two programs that write on can write over each other's rows, so each second can
    lose more.

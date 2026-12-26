@@ -80,6 +80,13 @@ import Testing
       let db = try! SQLiteDatabase(path: "app.db", file: .mustExist)
       """
 
+    /// Of README itself, for its block that calls what another one has.
+    private static let asking = """
+      import OneSQLite
+
+      func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> { [] }
+      """
+
     private struct Toolchain: Decodable {
       struct Paths: Decodable { let runtimeResourcePath: String }
       let paths: Paths
@@ -138,6 +145,9 @@ import Testing
                   "main.swift": atItsLine("", block.line), "names.swift": Self.names,
                 ]
                 if !block.code.contains("let db = ") { files["database.swift"] = Self.database }
+                if !block.code.contains("func askEachReader(") {
+                  files["asking.swift"] = Self.asking
+                }
                 compiled = try await compile(files: files, flags: testing, in: folder)
               }
               #expect(
