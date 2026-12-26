@@ -185,8 +185,11 @@ public struct SQLiteFailure: Hashable, Sendable {
     return told
   }
 
+  /// The words of the lost log come first, with what is not to be done now and the steps, and this failure's own come last: they can
+  /// be long, and a log can cut the words.
   func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
-    var told = adding("; \(lostLog)")
+    var told = self
+    told.message = "\(lostLog). What else refused the open: \(message)"
     told.lostLog = lostLog
     told.filesChangedDuringTheOpen = true
     return told
@@ -410,6 +413,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// README alone, under "A file that is no database", which the error's words link to. The package's words for what is no
   /// database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
+  /// Of each open that is refused and leads to steps, here and by `noFile`, `emptyFile` and `logWithoutDatabase`, the words begin
+  /// with what was found, what is not to be done now and the link to the steps, as a log can cut a long message: README says under
+  /// "Show an error to a person" within how many bytes, and what a program does whose log does so.
+  ///
   /// A database that this process may read and can write nothing to is refused too, as each write of it would fail: where its own
   /// file may not be written, and where the log or the `-shm` file beside it may only be read, or what is at the path of one is no
   /// file. So is one with a journal (`-journal`) beside it that SQLite cannot open, or with something there that is no file: it can
@@ -427,10 +434,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
   /// a read of another connection held some back, or where nothing was copied, as the file was away for that moment. It does so
-  /// on every way out once the writer is open, also where the words begin with another failure. But where the open had read the
+  /// on every way out once the writer is open, also where the words tell another failure after the lost log. But where the open had read the
   /// file with that log and found it damaged or no database, it writes nothing into it, as a sound backup that was put beside the
   /// log of another gives that word too: the writes of such a log are gone with the open, also where they did belong to the
-  /// file, unless another program has it open. The failure that the words begin with is never one with
+  /// file, unless another program has it open. The failure that the words end with then is never one with
   /// `isNotADatabase` or `isCorrupt`, which has no `lostLog`: the open is refused for the lost log.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
@@ -600,11 +607,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .noFile(let path, let log):
       "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too\(log.map(pathsOfTheSteps) ?? "; no path is what they call L, as this one leads through a file where a folder has to be"). If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or \(log == nil ? "another path for a new one, in a folder that is there, and open that one as .mustBeNew: none can be made at this path while it leads through a file" : "make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link")"
     case .emptyFile(let path, let log):
-      // as for the next: what is safe at once whatever happened, and the steps in README alone
-      "an empty file is at \(quoted(path)), which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is: what else it can be is listed at the last link here. If no database ever was at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or make one here with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log))"
+      // as for the next: what is safe at once whatever happened, and the steps in README alone. What only holds where no database
+      // ever was comes last, as a log that cuts the words is to cut that
+      "an empty file is at \(quoted(path)), which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is. If one was at this path, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log)). What else an empty file can be is listed above those steps. If no database ever was at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or make one here with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
     case .logWithoutDatabase(let path, let log):
       // what is safe at once whatever happened, and no step more: the steps stand in README alone
-      "no database is at \(quoted(path)): the file is missing or empty, and its log at \(quoted(log)) may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy \(quoted(log)) to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order\(pathsOfTheSteps(log: log))"
+      "no database is at \(quoted(path)): the file is missing or empty, and the log (-wal) beside it may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy the log, whose path is the last here, to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order\(pathsOfTheSteps(log: log))"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist); a link counts as something, and where no file is at its target, give the path of the target"
     case .cannotOpen(let path, _, let failure):
@@ -613,10 +621,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       } else if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.lostLog != nil {
-        // the message ends in what is safe for the rows of that log, which the code's own way out, as to end a program, can lose
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode))\(failure.reasonBesideALostLog): \(failure.message)"
+        // the message begins with what is safe for the rows of that log, which the code's own way out, as to end a program, can
+        // lose, and ends in what else refused the open
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message)\(failure.reasonBesideALostLog)"
       } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock\(failure.throughTheWait): end the program that has the file open, or open again"
+      } else if let steps = failure.stepsOnOpening {
+        // SQLite's words can have a name of any length out of the file, so they come after the steps
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(steps). SQLite's own words: \(failure.message)"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
@@ -725,6 +737,20 @@ extension SQLiteFailure {
     }
   }
 
+  /// What was found, what is not to be done now, and README's steps: nil where the code leads to none.
+  fileprivate var stepsOnOpening: String? {
+    switch code {
+    case SQLITE_NOTADB:
+      "the file at the path is no SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database\(pathsOfTheSteps)"
+    case SQLITE_CORRUPT:
+      "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file\(pathsOfTheSteps)"
+    // SQLITE_IOERR_SHORT_READ: the `-shm` file, which a running program keeps, tells of more in the log than is in it
+    case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
+      "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order\(pathsOfTheSteps). They say too what is done with a log of no bytes and a new file without a table, which this open can have left there. If no program has the database open, look at the disk the file is on"
+    default: nil
+    }
+  }
+
   fileprivate var adviceOnOpening: String {
     if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_PROTOCOL].contains(code),
       let way = wayOutsideTheStatement
@@ -732,13 +758,6 @@ extension SQLiteFailure {
       return way
     }
     return switch code {
-    case SQLITE_NOTADB:
-      "the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database\(pathsOfTheSteps)"
-    case SQLITE_CORRUPT:
-      "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file\(pathsOfTheSteps)"
-    // SQLITE_IOERR_SHORT_READ: the `-shm` file, which a running program keeps, tells of more in the log than is in it
-    case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
-      "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there\(pathsOfTheSteps); if none has it open, look at the disk the file is on"
     case SQLITE_IOERR:
       "look at the disk the file is on, and at what stands at its path with -wal, with -shm and with -journal after it: SQLite has a file at each, so no folder may be there, and this process must be allowed to read and write them. Delete none of them: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again"
     default:

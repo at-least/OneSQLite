@@ -59,7 +59,8 @@ import Testing
       let failure = try failure(ofTheOpenOf: path)
       #expect(failure.code == SQLITE_IOERR)
       #expect(try failure.lostLog == lost(path, .copied))
-      #expect(failure.message == "disk I/O error; \(try lost(path, .copied))")
+      #expect(
+        failure.message == "\(try lost(path, .copied)). What else refused the open: disk I/O error")
       #expect(pragmas.now == at.rawValue, "no statement ran after the one that was refused")
       if isReplaced {
         #expect(
@@ -164,8 +165,8 @@ import Testing
       #expect(ofTheLog.lostLog == lostLog)
       #expect(ofTheLog.message == "\(lostLog)")
       #expect(
-        ofTheLog.message.contains(
-          "and the writes of the log from before were not copied into the file: \(found.words.message) (\(found.words.code)); they are lost where no other program has that log open. "
+        ofTheLog.message.hasSuffix(
+          ". What became of the lost log: the writes of the log from before were not copied into the file: \(found.words.message) (\(found.words.code)); they are lost where no other program has that log open"
         ), "it says: \(ofTheLog.message)")
       if found == .longerThanTheLogSays {
         #expect(try await rows(ofDatabaseAt: path) == [11, 12, 13])

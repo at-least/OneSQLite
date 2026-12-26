@@ -231,6 +231,9 @@ package enum FileLayer {
   static let wordsOfADeletedFolder =
     "the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now"
 
+  static let wordsOfAnOpenInADeletedFolder =
+    "\(wordsOfADeletedFolder). If a database was in the deleted folder, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed"
+
   /// What SQLite asks before it opens a log or deletes it: true of a file with bytes and of whatever is no file (a folder),
   /// false where a file is empty and where nothing is. The question itself never fails on unix (`unixAccess`), and one that did
   /// counts as false.

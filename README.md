@@ -345,6 +345,14 @@ func trouble(of error: SQLiteError) -> Trouble {
   person to delete anything, to install the app anew or to start it again before the steps were taken** that the error's words
   name or link to. They say that the data cannot be opened now, that nothing is to be deleted, and whom to ask, who then reads
   the log.
+- *A log that cuts a long message*, as macOS's unified log does after some 1,015 bytes, is given the words in several messages,
+  each within what it takes and cut between two characters, as nothing of them may be lacking there. For a log that cuts them
+  all the same, each refusal of an open that leads to steps begins with what was found, what is not to be done now and the link
+  to the steps, all of it within 900 bytes of UTF-8 where the path that the program gave has no more than 200. Each byte that
+  the path has more moves the end of the link back by one: by a path of more than some 300 bytes such a log cuts it off. After
+  the link come the paths that the steps call `F` and `L`, and then the rest: what holds only where no database ever was at the
+  path, what became of a log that was lost, and SQLite's own words. The logger of Apple's systems also shows `<private>` in the
+  place of a text that is put into a message as the program runs, unless it is marked: `\(part, privacy: .public)`.
 - *A store that can be made again*, as a cache, needs no steps for these: the program makes it anew by itself, at a new path,
   where no file and no log of the old one is and no other program has it open, and the person needs no word of it.
 - `.notOpened`: the path, the folder, a file beside the database or the system refused the open, as the log says: a folder

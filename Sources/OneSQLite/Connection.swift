@@ -796,8 +796,7 @@ struct ReadLimit: Sendable {
     if FileLayer.isRelativeToADeletedFolder(path) {
       throw Self.refusedToOpen(
         path, log: nil,
-        saying:
-          "\(FileLayer.wordsOfADeletedFolder). If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
+        saying: FileLayer.wordsOfAnOpenInADeletedFolder,
         busyTimeout: busyTimeout)
     }
     // before a file is made that no open would take
@@ -1024,10 +1023,10 @@ struct ReadLimit: Sendable {
     // SQLite's own path of the file has no link in it, so the caller's led to it by one where it leads elsewhere now, or to no
     // name of a file while that file is at its own path still. Asked first: the file can be whole, and none where the link leads
     let isALinkChanged = resolved.map { $0 != its.path } ?? its.isStillThere
-    let first = "`\(FileLayer.text(of: its.path))`"
+    let first = isALinkChanged ? "the file that the link led to before" : "the file"
     let met: String? =
       if isALinkChanged {
-        "a link in the path was pointed from \(first) to \(isAFileThere ? "another file" : "a path where none is")"
+        "a link in the path was pointed to \(isAFileThere ? "another file" : "a path where none is")"
       } else if !isAFileThere {
         "the file was moved or deleted, and none is at the path"
       } else if !its.isStillThere {
@@ -1047,11 +1046,15 @@ struct ReadLimit: Sendable {
     return Self.refusedToOpen(
       path, log: resolved.map(pathOfTheLog),
       saying: SQLiteLostLog.words(
-        ofWhatWasMet: [met, lostLog?.met(beside: isALinkChanged ? first : "the file")]
+        ofWhatWasMet: [met, lostLog.map { _ in SQLiteLostLog.met(beside: first) }]
           .compactMap(\.self).joined(separator: "; "),
         // where a link was changed, README's `F` is the file that it leads to now, and the one that had the log is named by the
         // words above. By a path that names no file any more `F` is the one that was there
-        log: pathOfTheLog(beside: resolved ?? its.path)),
+        log: pathOfTheLog(beside: resolved ?? its.path),
+        then: [
+          isALinkChanged ? "The link led to `\(FileLayer.text(of: its.path))` before" : nil,
+          lostLog?.whatBecameOfTheWrites(of: first),
+        ].compactMap(\.self)),
       busyTimeout: busyTimeout, lostLog: lostLog, filesChangedDuringTheOpen: true)
   }
 
@@ -1222,7 +1225,7 @@ struct ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
+        "file is not a database: if one was ever at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`. If no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
