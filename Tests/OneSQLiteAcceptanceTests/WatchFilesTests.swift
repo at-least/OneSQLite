@@ -22,7 +22,9 @@ import Testing
       guard let told else { return }
       let before = (try? Data(contentsOf: told)) ?? Data()
       do { try (before + Data("\(message)\n".utf8)).write(to: told) } catch {
-        Issue.record("the message \(message) was not written: \(error)")
+        Issue.record(
+          "the write of \(told.path) with the message \(message) added failed with \(error), want it in that file, which the test reads"
+        )
       }
     }
 
