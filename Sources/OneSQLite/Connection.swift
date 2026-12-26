@@ -1382,10 +1382,10 @@ struct ReadLimit: Sendable {
     setCopiesLogOnClose(true)
   }
 
-  /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's. Where it could not
-  /// open a file by then, its own words do not say why, and the system's are added: the log, the `-shm` file and a journal are opened
-  /// so, and only the system's reason tells a name that has no room for one of them from a folder in its place or a process that
-  /// has too many files open.
+  /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's. SQLite has the
+  /// database's own file open by then, so a file that it could not open is one beside it: the log, the `-shm` file or a journal. Its
+  /// own words do not say so, nor why, and the system's reason tells a name that has no room for one of them from a folder in its
+  /// place or a process that has too many files open.
   func refusalToOpen(_ path: String, for error: SQLiteError) -> SQLiteError {
     switch error {
     case .failed(let cause) where cause.code == SQLITE_CANTOPEN:
@@ -1393,8 +1393,21 @@ struct ReadLimit: Sendable {
       if reason == ENAMETOOLONG, let words = FileLayer.wordsOfANameTooLong(path) {
         return Self.refusedAsTooLong(path, log: ownLog, saying: words, busyTimeout: busyTimeout)
       }
-      let told = reason == 0 ? "" : ": \(unsafe String(cString: strerror(reason)))"
-      return .cannotOpen(path: path, log: ownLog, cause.adding(told))
+      // SQLite tries each of them a second time without making it, and this is the reason of that try: of a file that is missing it
+      // says so alone, which reads as if the database were, and the reason why none could be made is gone
+      let why =
+        reason == 0 || reason == ENOENT
+        ? ", and SQLite does not tell why: this process may not be allowed to write in the folder, or its disk may be read-only or full"
+        : ": \(unsafe String(cString: strerror(reason)))"
+      let ofTheFile =
+        itsFile.isStillThere
+        ? "the database's own file is there, and SQLite has it open"
+        : "SQLite had the database's own file open, which was moved or deleted since"
+      return .cannotOpen(
+        path: path, log: ownLog,
+        cause.adding(
+          ": \(ofTheFile), and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made\(why); put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file"
+        ))
     case .failed(let cause), .busy(let cause):
       return .cannotOpen(path: path, log: ownLog, cause)
     default: return error

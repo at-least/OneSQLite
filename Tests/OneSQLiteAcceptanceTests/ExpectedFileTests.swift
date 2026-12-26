@@ -231,7 +231,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): unable to open database file: \(why.reason); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made: \(why.reason); put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
       guard case .cannotOpen(path, let log, let failure) = refused else {
         Issue.record(
@@ -241,6 +241,40 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(log == path + "-wal")
       #expect(failure.code == 14)
+    }
+  }
+
+  /// A program was killed, its `-shm` file is gone, and the folder may not be written. SQLite tries that file a second time without
+  /// making it, and the system's reason is then that no file is there: of a database that is there it would read as if it were
+  /// not. The superuser may write in the folder all the same, so his open has the row.
+  @Test func aFileBesideTheDatabaseThatCannotBeMadeIsNotToldAsADatabaseThatIsNotThere()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      let shut = folder.appending(path: "shut").path
+      try FileManager.default.createDirectory(atPath: shut, withIntermediateDirectories: false)
+      let path = try realPath(URL(filePath: shut)) + "/test.db"
+      for end in ["", "-wal"] {
+        try FileManager.default.copyItem(
+          atPath: folder.appending(path: "test.db" + end).path, toPath: path + end)
+      }
+      await db.close()
+      try #require(unsafe chmod(shut, 0o500) == 0)
+      // withScratch cannot delete it shut
+      defer { #expect(unsafe chmod(shut, 0o700) == 0) }
+      if geteuid() == 0 {
+        #expect(try await rows(ofDatabaseAt: path) == [7])
+        return
+      }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(
+        refused?.description
+          == "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made, and SQLite does not tell why: this process may not be allowed to write in the folder, or its disk may be read-only or full; put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      )
     }
   }
 
@@ -274,7 +308,7 @@ private func notADatabase(_ file: String) -> String {
           try #require(unsafe setrlimit(files, &limit) == 0)
           #expect(
             refused?.description.hasPrefix(
-              "SQLite cannot open `\(path)` (14): unable to open database file: Too many open files; "
+              "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made: Too many open files; "
             ) == true, "it says: \(refused.map { "\($0)" } ?? "no SQLiteError")")
         }
       }
