@@ -478,6 +478,16 @@ private struct ParseReport {
   /// It is a PRAGMA, for which SQLite names no table that it reads.
   var isPragma = false
 
+  /// Of the tables that it changes, one that is told of: the one that the statement itself names, where `isMeant` is true of it,
+  /// and else the first of the others by the bytes of its name, so that each run tells of the same one.
+  func tableToName(where isMeant: ([UInt8]) -> Bool) -> [UInt8]? {
+    // the first write of an ALTER TABLE and of a DROP TABLE is one of the schema's own table
+    if let named = alteredTable ?? droppedTable ?? firstWrite?.table, isMeant(named) {
+      return named
+    }
+    return writes.map(\.table).filter(isMeant).min { $0.lexicographicallyPrecedes($1) }
+  }
+
   mutating func note(_ verdict: Verdict) {
     switch verdict {
     case .allow, .deny(nil): break
@@ -2205,8 +2215,7 @@ struct ReadLimit: Sendable {
       let reads: ParseReport
       if let known = reading.parsed { reads = known } else { reads = try touched(by: reading.sql) }
       let report = try touched(by: sql)
-      let changed = report.writes.map(\.table) + (report.alteredTable.map { [$0] } ?? [])
-      if let table = changed.first(where: {
+      if let table = report.tableToName(where: {
         reads.isPragma || reads.tablesRead.contains(FoldedName($0))
       }) {
         throw .writeOfWhatIsRead(

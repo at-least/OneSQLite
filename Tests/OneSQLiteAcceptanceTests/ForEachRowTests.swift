@@ -287,6 +287,45 @@ import Testing
     }
   }
 
+  /// 20 tables that the closure reads, each with a trigger by which an INSERT into it changes all others: one table chosen at
+  /// random is the right one for one INSERT in 20.
+  @Test func aWriteOfSeveralTablesThatAreReadNamesTheOneOfTheStatementAndElseTheFirstByName()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      // by the bytes, B is before a
+      let names = (0..<10).flatMap { ["a\($0)", "B\($0)"] }.shuffled()
+      try await db.write { tx in
+        for name in names + ["outside", "Outside too"] {
+          try tx.execute("CREATE TABLE \(identifier: name) (\"x\" INTEGER NOT NULL) STRICT")
+        }
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        for name in names + ["outside", "Outside too"] {
+          let updates = names.filter { $0 != name }.map { "UPDATE \"\($0)\" SET \"x\" = 1;" }
+          try tx.execute(
+            SQL(
+              trusted:
+                "CREATE TRIGGER \"of \(name)\" AFTER INSERT ON \"\(name)\" BEGIN \(updates.joined(separator: " ")) END"
+            ))
+        }
+        let read = SQL(
+          trusted: "SELECT \"x\" FROM \"t\""
+            + names.map { " UNION ALL SELECT \"x\" FROM \"\($0)\"" }.joined())
+        for name in names + ["outside", "Outside too"] {
+          let write: SQL = "INSERT INTO \(identifier: name) (\"x\") VALUES (2)"
+          #expect(
+            throws: SQLiteError.writeOfWhatIsRead(
+              sql: write.text, table: names.contains(name) ? name : "B0", readBy: read.text)
+          ) {
+            try tx.forEachRow(read) { _ in try tx.execute(write) }
+          }
+        }
+      }
+      await db.close()
+    }
+  }
+
   /// By the parse alone it is the table's name: what the documentation names, with its way out.
   @Test func aWriteToTheTableWhoseNameAMaterializedCTEHasIsRefusedAndRunsByAnotherName()
     async throws
