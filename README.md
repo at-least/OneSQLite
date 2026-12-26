@@ -461,6 +461,10 @@ func words(of error: SQLiteError, setting: String, newOne: String) -> String? {
 - They name the program's own option, setting or command in the place of the call in Swift.
 - They keep what is not to be done now, and give the address of the steps: `error.addressOfTheSteps` is the very one that the
   error's words have, for a `cannotOpen` too, and nil where they lead to no steps.
+- **They do not give the address alone for an error of a database that is open.** With the `extendedCode` 267, of a full-text index
+  that does not fit its table, and for a `cannotWriteCopy` with the code 1, of a definition by which SQLite cannot make a table or
+  an index again, the error's words first say what to find out or to mend, and the steps are only for where the files are lost or
+  damaged. So these errors' own words are shown, as the function above has it by its nil.
 - **Of `noFile` and `emptyFile` they do not say that a new database is to be made**, but only where none ever was at that path:
   the program cannot tell that, and who makes one over a lost database can lose the rows that could be saved.
 - The error's own words go whole into the log beside them, as they have the paths `F` and `L` of the steps. Every other refusal is

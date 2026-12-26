@@ -506,6 +506,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Where the words lead to several steps this is the first, which is where a database that was there can be saved: for a damaged
   /// file the steps for a program that has it open still, which send their reader on. Of an open that is refused as its path or
   /// its file's name is too long, they are the steps by which a database is moved.
+  ///
+  /// **An address does not say that the steps are what to do first.** Of a call on an open database the words can say before the link
+  /// what to find out or to mend, and the steps are only for where the files turn out to be lost or damaged:
+  /// - of `failed` with the `extendedCode` 267, a full-text index that does not fit its table: whether the file is whole, and then how
+  ///   the index alone is written anew;
+  /// - of `cannotWriteCopy` with the code SQLITE_ERROR (1), a table or an index that SQLite cannot make again as it is defined: which
+  ///   definition to drop or to mend.
+  ///
+  /// So a program shows the error's own words for these, and not the address alone.
   public var addressOfTheSteps: String? { words.steps?.address }
 
   private var words: Words {
