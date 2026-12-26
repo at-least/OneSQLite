@@ -87,16 +87,17 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// False does not say that nothing changed, but that the open did not see it:
   /// - An open looks at certain moments, and at its end for the database's file and its log alone. So it does not see what went
   ///   and came back between two looks, and where another reason refused it first it did not look at a link or at the `-shm` file.
-  /// - One that is refused before SQLite has the file open for its writer, as for a wrong path, has seen no file that could
-  ///   change.
+  /// - One that is refused before SQLite has the file open for its writer, as for a wrong path, compares no file with another. So
+  ///   it says nothing of a file that its first look had found at the path, and that was gone, or had a folder in its place, when
+  ///   SQLite came to open it.
   /// - What was written into a file in its place, as by `cp`, is no change that it looks for. Nor is another journal mode, in
   ///   which another program put the file meanwhile: no row is lost by that.
   /// - What was lost before the open began it cannot see. By the `extendedCode` 522 an open can tell of such a loss:
   ///   `SQLiteError.cannotOpen` says of which.
   ///
-  /// It is false in every failure that is not of an open. Three errors of an open have no failure, and so say nothing of this,
-  /// also where the file went during the open: `SQLiteError.noFile`, `emptyFile` and `logWithoutDatabase`. Each asks a program to
-  /// stop and to tell a person by itself.
+  /// It is false in every failure that is not of an open. Four errors of an open have no failure, and so say nothing of this,
+  /// also where the file went during the open. `SQLiteError.noFile`, `emptyFile` and `logWithoutDatabase` each ask a program to
+  /// stop and to tell a person by themselves. `fileExists`, of an open as `.mustBeNew`, has met a file and opened none.
   public private(set) var filesChangedDuringTheOpen: Bool
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
@@ -622,8 +623,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 
 extension SQLiteError {
   /// The words of `description`, which are for whoever runs or mends the program, and go whole into its log. An app shows them to
-  /// no person who only uses it, and so neither `localizedDescription`, which gives them: it says words of its own by the kind of
-  /// the trouble, as README's "Show an error to a person" tells the kinds apart.
+  /// no person who only uses it. `localizedDescription` gives these same words, so an app shows that to no such person either: it
+  /// says words of its own by the kind of the trouble, as README's "Show an error to a person" tells the kinds apart.
   ///
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var errorDescription: String? { description }
