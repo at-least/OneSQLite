@@ -857,6 +857,12 @@ private let refusedForTheLog = everyKind.flatMap { file in
     let name = try commandOfREADME(
       "SELECT \"id\", hex(\"x\") FROM \"t\" WHERE typeof(\"x\") = 'text' AND instr(\"x\", char(0));"
     )
+    let compare = try commandOfREADME(
+      """
+      ATTACH 'rows.db' AS "read";
+         SELECT "t"."id", hex("t"."x") FROM "main"."t" AS "t" JOIN "read"."t" AS "r" ON "r"."id" = "t"."id"
+           WHERE typeof("t"."x") = 'text' AND CAST("t"."x" AS BLOB) IS NOT CAST("r"."x" AS BLOB);
+      """)
     // README's form of a text by its bytes, with those of this encoding
     let form = try commandOfREADME("CAST(x'0A6C007A' AS TEXT)")
     func text(_ hex: String) -> String { form.replacing("0A6C007A", with: hex) }
@@ -894,6 +900,11 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let changed = zip(before, after).map { $0 != $1 }
       #expect(changed.prefix(named.count).allSatisfy { $0 }, "\(before) \(after)")
       #expect(changed.suffix(encoded.invalidMerged.count).allSatisfy { !$0 }, "\(before) \(after)")
+      // against what `.recover` gave, each that it cut or changed is named, and no text that it left as it was
+      let compared = try await ask("copy/app.db", compare)
+      let wantCompared = (encoded.name == "UTF-8" ? named : named + notNamed).enumerated()
+        .map { "\($0 + 1)|\($1)\n" }.joined()
+      #expect(compared == wantCompared)
       let hex = "SELECT hex(\"x\") FROM \"t\" WHERE \"id\" = 1;"
       #expect(try await ask("rows.db", hex) == "\(encoded.cut)\n")
       #expect(

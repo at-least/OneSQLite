@@ -68,7 +68,7 @@ import Testing
                   if unsettled.wait(timeout: .now() + 1) == .timedOut {
                     asked.withLock {
                       _ = $0.said.insert(
-                        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+                        "-- not all readers were asked at once: end the other reads, and ask ten times in all, one call after the other"
                       )
                     }
                   }
@@ -111,7 +111,7 @@ import Testing
   }
 
   private static let notAll =
-    "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+    "-- not all readers were asked at once: end the other reads, and ask ten times in all, one call after the other"
 
   /// As README has the person do it: the program is asked again for as long as its answer has the line that not all readers were
   /// asked. It has that line too where one of the four reads got no turn within the program's second, or had failed a hundred times
