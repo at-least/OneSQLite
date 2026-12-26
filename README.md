@@ -2666,9 +2666,11 @@ import Testing
 
 /// A line for each statement that took more than half as many steps again on the larger database.
 func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [String] {
-  let before = Dictionary(small.map { ($0.sql, $0) }, uniquingKeysWith: { first, _ in first })
+  // by its bytes, as SQLite reads it: two Strings are equal also where only the way an accent is written differs
+  let before = Dictionary(
+    small.map { (Array($0.sql.utf8), $0) }, uniquingKeysWith: { first, _ in first })
   return large.compactMap { statement in
-    let (runs, steps) = before[statement.sql].map { ($0.runs, $0.steps) } ?? (0, 0)
+    let (runs, steps) = before[Array(statement.sql.utf8)].map { ($0.runs, $0.steps) } ?? (0, 0)
     guard statement.steps > steps * 3 / 2 else { return nil }
     return
       "`\(statement.sql)` ran \(runs) times in \(steps) steps on the small database, and \(statement.runs) times in \(statement.steps) on the larger one"

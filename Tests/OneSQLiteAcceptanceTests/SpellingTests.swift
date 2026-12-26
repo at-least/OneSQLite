@@ -67,6 +67,36 @@ import Testing
     }
   }
 
+  /// By README's `grown(from:to:)`. The first of the two takes many steps where the second is to be told, and few where not.
+  @Test(arguments: [
+    (rowsOfTheFirst: 5, small: 100, large: 100, isTold: false),
+    (rowsOfTheFirst: 100, small: 5, large: 50, isTold: true),
+  ])
+  func ofTwoStatementsThatDifferByTheSpellingOfAnAccentEachIsComparedWithItself(
+    rowsOfTheFirst: Int, small: Int, large: Int, isTold: Bool
+  ) async throws {
+    let reads = Self.names.map { "SELECT \"x\" FROM \"\($0)\"" }
+    func ran(besideRows rowsOfTheSecond: Int) async throws -> [StatementThatRan] {
+      try await withScratch { folder in
+        let db = try await freshDatabase(folder)
+        try await db.write { tx in
+          for (name, rows) in zip(Self.names, [rowsOfTheFirst, rowsOfTheSecond]) {
+            try tx.execute("CREATE TABLE \(identifier: name) (\"x\" INTEGER) STRICT")
+            for _ in 1...rows { try tx.execute("INSERT INTO \(identifier: name) VALUES (1)") }
+          }
+        }
+        let statements = try await statementsThatRan(on: db) {
+          try await db.read { tx in for read in reads { _ = try tx.rows(SQL(trusted: read)) } }
+        }
+        await db.close()
+        return statements
+      }
+    }
+    let lines = grown(from: try await ran(besideRows: small), to: try await ran(besideRows: large))
+    #expect(lines.count == (isTold ? 1 : 0), "\(lines)")
+    #expect(lines.allSatisfy { Array($0.utf8).starts(with: Array("`\(reads[1])` ran".utf8)) })
+  }
+
   @Test func aTextWrittenIntoTheStatementIsReadInItsOwnSpelling() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
