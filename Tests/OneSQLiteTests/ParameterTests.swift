@@ -164,6 +164,13 @@ import Testing
     ["SELECT group_concat(\"x\", ',' ORDER BY \"x\", ", ") AS \"all\" FROM \"t\""],
     ["INSERT INTO \"t\" SELECT \"x\" FROM \"t\" ORDER BY \"x\", ", " RETURNING \"x\""],
     ["INSERT INTO \"t\" SELECT 1 GROUP BY ", " ON CONFLICT DO NOTHING"],
+    // after the name of a base window, of which SQLite refuses each that is there
+    ["SELECT rank() OVER (\"w\" PARTITION BY ", ") AS \"r\" FROM \"t\""],
+    ["SELECT 1 FROM \"t\" WINDOW \"w\" AS (PARTITION BY ", ")"],
+    ["SELECT 1 FROM \"t\" WINDOW \"w\" AS (\"base\" PARTITION BY ", ")"],
+    ["SELECT 1 FROM \"t\" window w as (base partition by \"x\", ", ")"],
+    // columns named partition, with the alias by, beside a window
+    ["SELECT partition by, rank() OVER (PARTITION BY partition, ", ") FROM \"t\""],
     // a column named by
     ["SELECT by FROM \"t\" ORDER BY by, ", ""],
   ])
@@ -225,6 +232,8 @@ import Testing
     ["SELECT group_concat(\"x\", ", " ORDER BY \"x\") AS \"all\" FROM \"t\""],
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM \"BY\" BY ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER ", ""],
+    // columns with SQLite's words that are names too, and the alias by
+    ["SELECT partition by, ", ", \"x\" FROM \"t\""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " -- this one first\r\n = \"x\""],
     // inside a word U+FEFF is a letter of it
     ["SELECT \"x\" FROM \"t\" ORDER BY\u{FEFF} ", ""],
@@ -235,6 +244,50 @@ import Testing
     #expect(
       got == nil,
       "the value that orders nothing in \(pieces) is \(String(describing: got)), want none")
+  }
+
+  /// Each word that the two refusals read and that is a name to SQLite too, as a name: PARTITION and BY, those that end a term
+  /// of an ordering, and those that take one value.
+  @Test(
+    arguments: [
+      "SELECT partition by, \(1), \"x\" FROM \"t\"", "SELECT partition by, (\(1)) FROM \"t\"",
+      "SELECT \"x\", partition by, \(1), \"x\" FROM \"t\"",
+      "SELECT DISTINCT partition by, \(1), \"x\" FROM \"t\"",
+      "SELECT * FROM (SELECT partition by, \(1), \"x\" FROM \"t\")",
+      "SELECT \"x\" IN (SELECT partition by FROM \"t\"), \(1), \"x\" FROM \"t\"",
+      "WITH \"a\" AS (SELECT partition by, \(1), \"x\" FROM \"t\") SELECT * FROM \"a\"",
+      "WITH \"a\" AS MATERIALIZED (SELECT ALL partition by, \(1), \"x\" FROM \"t\") SELECT * FROM \"a\"",
+      "SELECT rank() OVER (ORDER BY (SELECT partition by FROM \"t\")), \(1), \"x\" FROM \"t\"",
+      "SELECT asc, desc, nulls, window, rows, range, groups, \(1) FROM \"t\"",
+      "SELECT 1 AS asc, \(1) AS rows, \(2) AS window FROM \"t\" ORDER BY desc, rows, nulls",
+      "SELECT like, glob, match, (\([2, 3])) FROM \"t\"",
+      "SELECT 1 FROM \"t\" AS like, (\([2, 3])) AS match",
+      "SELECT 1 FROM \"t\", (\([2, 3])) like, (\([2, 3])) glob WHERE \"t\".match",
+      "SELECT like(\"x\", (\([2, 3]))) FROM \"t\"",
+    ] as [SQL])
+  func aStatementWithNamesThatAreWordsOfTheRefusalsIsValidAndNotRefused(_ sql: SQL) async throws {
+    let tokens = SQL.tokens(of: sql.pieces)
+    #expect(SQL.orderingValueNumber(in: tokens) == nil, "\(sql.text)")
+    #expect(SQL.numberOfAListTakenForOneValue(in: tokens) == nil, "\(sql.text)")
+    #expect(try await refusalBySQLite(of: sql) == nil, "\(sql.text)")
+  }
+
+  /// The words with which SQLite itself refuses to prepare it, with a table `t` whose columns have the names of its words. Nil
+  /// where it is valid.
+  private func refusalBySQLite(of sql: SQL) async throws -> String? {
+    try await withScratch { folder in
+      let made = try unsafe otherConnection(
+        folder.appending(path: "a.db").path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+        running:
+          "CREATE TABLE \"t\" (\"x\", partition, asc, desc, nulls, window, rows, range, groups, like, glob, match)"
+      )
+      defer { unsafe sqlite3_close_v2(made) }
+      var statement: OpaquePointer?
+      let code = unsafe sqlite3_prepare_v2(made, sql.text, -1, &statement, nil)
+      let words = unsafe String(cString: sqlite3_errmsg(made))
+      unsafe sqlite3_finalize(statement)
+      return code == SQLITE_OK ? nil : words
+    }
   }
 
   @Test(arguments: [

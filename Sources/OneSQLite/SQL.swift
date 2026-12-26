@@ -52,7 +52,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       case .mark(UInt8(ascii: "(")): isOrdering.append(false)
       case .mark(UInt8(ascii: ")")): if isOrdering.count > 1 { isOrdering.removeLast() }
       case .word:
-        if token.isWord("BY"), i > 0, tokens[i - 1].isWord(among: ["ORDER", "GROUP", "PARTITION"]) {
+        if token.isWord("BY"), beginsAnOrdering(byAt: i, in: tokens) {
           isOrdering[isOrdering.count - 1] = true
         } else if token.isWord(among: ["LIMIT", "SELECT", "VALUES", "RETURNING"]) {
           // of the words that end an ordering, those that a comma and a value can follow
@@ -73,6 +73,23 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       }
     }
     return nil
+  }
+
+  /// Whether the BY at `i` is that of an ORDER BY, a GROUP BY or a PARTITION BY. ORDER and GROUP are words of SQLite's alone.
+  /// PARTITION and BY are names too outside a window, as in `SELECT partition by, …`, a column and its alias. So a PARTITION BY
+  /// counts only where a window is defined: after the parenthesis that OVER opens, or the AS of a WINDOW, with at most the name
+  /// of a base window between. SQLite takes such a name only in a WINDOW, and only where no window has it. A SELECT there is no name.
+  private static func beginsAnOrdering<Tokens: RandomAccessCollection<Token>>(
+    byAt i: Int, in tokens: Tokens
+  ) -> Bool where Tokens.Index == Int {
+    guard i > 0 else { return false }
+    if tokens[i - 1].isWord(among: ["ORDER", "GROUP"]) { return true }
+    guard i > 2, tokens[i - 1].isWord("PARTITION") else { return false }
+    let opening = UInt8(ascii: "(")
+    var open = i - 2
+    if tokens[open] != .mark(opening), !tokens[open].isWord("SELECT") { open -= 1 }
+    return open > 0 && tokens[open] == .mark(opening)
+      && tokens[open - 1].isWord(among: ["OVER", "AS"])
   }
 
   /// Whether a term of an ordering ends with the token at `last`.
