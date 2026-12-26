@@ -469,8 +469,9 @@ private struct ParseReport {
   var analyzes = false
   /// The statement's own.
   var firstWrite: AuthorizedWrite?
-  /// The bytes of the name of the table that a DROP TABLE drops. Its first write is of sqlite_schema.
-  var droppedTable: [UInt8]?
+  /// The bytes of the name of the table that a DROP TABLE drops, a virtual one too, or of the view that a DROP VIEW drops. Its first
+  /// write is of sqlite_schema.
+  var droppedTableOrView: [UInt8]?
   /// With those of its triggers and of the foreign keys' actions, where the parse was to keep them.
   var writes: Set<AuthorizedWrite> = []
   /// The tables, and the views, that it reads anything of, by itself or through a view: where the parse was to keep them.
@@ -481,8 +482,8 @@ private struct ParseReport {
   /// Of the tables that it changes, one that is told of: the one that the statement itself names, where `isMeant` is true of it,
   /// and else the first of the others by the bytes of its name, so that each run tells of the same one.
   func tableToName(where isMeant: ([UInt8]) -> Bool) -> [UInt8]? {
-    // the first write of an ALTER TABLE and of a DROP TABLE is one of the schema's own table
-    if let named = alteredTable ?? droppedTable ?? firstWrite?.table, isMeant(named) {
+    // the first write of an ALTER TABLE, of a DROP TABLE and of a DROP VIEW is one of the schema's own table
+    if let named = alteredTable ?? droppedTableOrView ?? firstWrite?.table, isMeant(named) {
       return named
     }
     return writes.map(\.table).filter(isMeant).min { $0.lexicographicallyPrecedes($1) }
@@ -583,8 +584,8 @@ private let authorize:
       authorizer.report.alteredTable = unsafe argument.map { unsafe bytes(of: $0) } ?? []
     }
     if action == SQLITE_ANALYZE { authorizer.report.analyzes = true }
-    if action == SQLITE_DROP_TABLE {
-      authorizer.report.droppedTable = unsafe name.map { unsafe bytes(of: $0) }
+    if action == SQLITE_DROP_TABLE || action == SQLITE_DROP_VTABLE || action == SQLITE_DROP_VIEW {
+      authorizer.report.droppedTableOrView = unsafe name.map { unsafe bytes(of: $0) }
     }
     let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
     if writes, authorizer.keepsWritesAndReads || authorizer.report.firstWrite == nil {
@@ -597,7 +598,7 @@ private let authorize:
           $0.table == table
             && ($0.action == action || $0.action == SQLITE_INSERT && action == SQLITE_UPDATE)
         } ?? true
-        || action == SQLITE_DELETE && table == authorizer.report.droppedTable
+        || action == SQLITE_DELETE && table == authorizer.report.droppedTableOrView
       let write = unsafe AuthorizedWrite(
         action: action, table: table,
         column: action == SQLITE_UPDATE ? argument.map { unsafe bytes(of: $0) } : nil,

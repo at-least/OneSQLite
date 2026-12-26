@@ -326,7 +326,7 @@ import Testing
     }
   }
 
-  /// The first write of both is one of the schema's own table. A DROP TABLE writes to `children` too, by the key's action, and that
+  /// The first write of each is one of the schema's own table. A DROP TABLE writes to `children` too, by the key's action, and that
   /// name is before `parents`, as `sqlite_master` is before `t`.
   @Test(arguments: [
     (
@@ -337,6 +337,16 @@ import Testing
       "SELECT \"x\" FROM \"t\" UNION ALL SELECT \"rootpage\" FROM \"sqlite_schema\"",
       "ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER", "t"
     ),
+    (
+      "SELECT \"x\" FROM \"v\" UNION ALL SELECT \"rootpage\" FROM \"sqlite_schema\"",
+      "DROP VIEW \"v\"", "v"
+    ),
+    (
+      "SELECT \"text\" FROM \"words\" UNION ALL SELECT \"rootpage\" FROM \"sqlite_schema\"",
+      "DROP TABLE \"words\"", "words"
+    ),
+    // the view that is dropped is not read
+    ("SELECT \"rootpage\" FROM \"sqlite_schema\"", "DROP VIEW \"v\"", "sqlite_master"),
   ])
   func aDropOrAnAlterationWhileSeveralTablesThatItWritesAreReadNamesItsOwn(
     _ read: String, _ write: String, _ table: String
@@ -344,6 +354,9 @@ import Testing
     try await withScratch { folder in
       let db = try await family(folder)
       try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute("CREATE VIEW \"v\" AS SELECT \"x\" FROM \"t\"")
+        try tx.execute("CREATE VIRTUAL TABLE \"words\" USING fts5(\"text\")")
         let (read, write) = (SQL(trusted: read), SQL(trusted: write))
         #expect(
           throws: SQLiteError.writeOfWhatIsRead(sql: write.text, table: table, readBy: read.text)
