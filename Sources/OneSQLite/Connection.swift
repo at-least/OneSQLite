@@ -775,7 +775,7 @@ struct ReadLimit: Sendable {
       try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
-    try Self.refuseNameTooLongForANewFile(path, busyTimeout: busyTimeout)
+    try Self.refuseNameTooLongForANewFile(path, file: file, busyTimeout: busyTimeout)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
@@ -805,15 +805,28 @@ struct ReadLimit: Sendable {
     }
   }
 
-  /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log.
-  private static func refuseNameTooLongForANewFile(_ path: String, busyTimeout: Duration)
-    throws(SQLiteError)
-  {
+  /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log. So it
+  /// does where an empty one is and a database must exist, which makes none: `refuseNonDatabase` says of it that a program may have
+  /// its rows still.
+  private static func refuseNameTooLongForANewFile(
+    _ path: String, file: SQLiteFile, busyTimeout: Duration
+  ) throws(SQLiteError) {
     guard let resolved = FileLayer.resolved(path), !FileLayer.holdsSomething(at: resolved),
       let words = FileLayer.wordsOfANameTooLong(path)
     else { return }
-    throw Self.refusedAsTooLong(
-      path, log: log(ofDatabaseAt: path), saying: words, busyTimeout: busyTimeout)
+    let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved))
+    var found = stat()
+    let isEmptyFileThere =
+      unsafe stat(resolved, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_size == 0
+    guard isEmptyFileThere else {
+      throw Self.refusedAsTooLong(path, log: log, saying: words, busyTimeout: busyTimeout)
+    }
+    if file == .mustExist { return }
+    throw Self.refusedToOpen(
+      path, log: log,
+      saying:
+        "\(words). An empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log))",
+      busyTimeout: busyTimeout)
   }
 
   private static func refusedAsTooLong(
@@ -1369,16 +1382,22 @@ struct ReadLimit: Sendable {
     setCopiesLogOnClose(true)
   }
 
-  /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's.
+  /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's. Where it could not
+  /// open a file by then, its own words do not say why, and the system's are added: the log, the `-shm` file and a journal are opened
+  /// so, and only the system's reason tells a name that has no room for one of them from a folder in its place or a process that
+  /// has too many files open.
   func refusalToOpen(_ path: String, for error: SQLiteError) -> SQLiteError {
     switch error {
-    case .failed(let cause), .busy(let cause):
-      if cause.code == SQLITE_CANTOPEN, let words = FileLayer.wordsOfANameTooLong(path) {
-        Self.refusedAsTooLong(path, log: ownLog, saying: words, busyTimeout: busyTimeout)
-      } else {
-        .cannotOpen(path: path, log: ownLog, cause)
+    case .failed(let cause) where cause.code == SQLITE_CANTOPEN:
+      let reason = unsafe sqlite3_system_errno(handle)
+      if reason == ENAMETOOLONG, let words = FileLayer.wordsOfANameTooLong(path) {
+        return Self.refusedAsTooLong(path, log: ownLog, saying: words, busyTimeout: busyTimeout)
       }
-    default: error
+      let told = reason == 0 ? "" : ": \(unsafe String(cString: strerror(reason)))"
+      return .cannotOpen(path: path, log: ownLog, cause.adding(told))
+    case .failed(let cause), .busy(let cause):
+      return .cannotOpen(path: path, log: ownLog, cause)
+    default: return error
     }
   }
 

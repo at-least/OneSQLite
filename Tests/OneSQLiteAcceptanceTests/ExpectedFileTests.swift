@@ -160,6 +160,125 @@ private func notADatabase(_ file: String) -> String {
     "cannot open `\(path)`: the name of the file has \(length) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough. Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved"
   }
 
+  /// It can be what is left of a database that a program still has open, whose file had room for its log: the length of the name is
+  /// not what its reader has to know first.
+  @Test(arguments: [248, 251, 255])
+  func anEmptyFileWithALongNameIsToldAsOneWhereADatabaseMustExist(_ length: Int) async throws {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
+      try Data().write(to: URL(filePath: path))
+      #expect(throws: SQLiteError.emptyFile(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(FileManager.default.contents(atPath: path) == Data())
+    }
+  }
+
+  /// No database can be made there, and the words are not to have the file deleted or a program ended.
+  @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew], [248, 251, 255])
+  func anEmptyFileWithALongNameIsRefusedForTheNameWithTheStepsOfAnEmptyFileWhereOneIsToBeMade(
+    _ file: SQLiteFile, _ length: Int
+  ) async throws {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
+      try Data().write(to: URL(filePath: path))
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      #expect(
+        refused?.description
+          == "cannot open `\(path)`: the name of the file has \(length) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough. An empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call F is `\(path)`, and the path they call L is `\(path)-wal`"
+      )
+      #expect(
+        try FileManager.default.contentsOfDirectory(atPath: folder.path)
+          == [URL(filePath: path).lastPathComponent])
+      #expect(FileManager.default.contents(atPath: path) == Data())
+    }
+  }
+
+  private enum WhyTheLogCannotBeOpened: String, CaseIterable, CustomTestStringConvertible {
+    case folder = "a folder is there"
+    case mayNotBeRead = "this process may not read it"
+    var testDescription: String { rawValue }
+
+    var reason: String { self == .folder ? "Is a directory" : "Permission denied" }
+
+    func befall(_ log: String) throws {
+      switch self {
+      case .folder:
+        try FileManager.default.createDirectory(atPath: log, withIntermediateDirectories: false)
+      case .mayNotBeRead:
+        try Data("a log".utf8).write(to: URL(filePath: log))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: log)
+      }
+    }
+  }
+
+  /// A name of 251 bytes has room for the log, and none for a journal, of which a database in WAL mode has no need.
+  @Test(arguments: WhyTheLogCannotBeOpened.allCases, [7, 248, 251])
+  private func aLogThatCannotBeOpenedIsToldByTheSystemsReasonWhateverTheLengthOfTheName(
+    _ why: WhyTheLogCannotBeOpened, _ length: Int
+  ) async throws {
+    try await withScratch { folder in
+      await (try await freshDatabase(folder)).close()
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
+      try FileManager.default.moveItem(atPath: folder.appending(path: "test.db").path, toPath: path)
+      try why.befall(path + "-wal")
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(
+        refused?.description
+          == "SQLite cannot open `\(path)` (14): unable to open database file: \(why.reason); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      )
+      guard case .cannotOpen(path, let log, let failure) = refused else {
+        Issue.record(
+          "SQLiteDatabase(path: \(path), file: .mustExist) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
+        return
+      }
+      #expect(log == path + "-wal")
+      #expect(failure.code == 14)
+    }
+  }
+
+  // iOS starts no other program.
+  #if !os(iOS)
+    /// In a process of its own, as it limits what files that may have open: to the database's own.
+    @Test func aDatabaseWithALongNameSaysThatTheProcessHasTooManyFilesOpen() async {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          await (try await freshDatabase(folder)).close()
+          let path = try realPath(folder) + "/" + String(repeating: "n", count: 251)
+          try FileManager.default.moveItem(
+            atPath: folder.appending(path: "test.db").path, toPath: path)
+          // the lowest number that is free, which the next file has
+          let next = unsafe open("/dev/null", O_RDONLY | O_CLOEXEC)
+          close(next)
+          var limit = rlimit()
+          #if os(Linux)
+            let files = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
+          #else
+            let files = RLIMIT_NOFILE
+          #endif
+          try #require(unsafe getrlimit(files, &limit) == 0)
+          let before = limit.rlim_cur
+          limit.rlim_cur = rlim_t(next) + 1
+          try #require(unsafe setrlimit(files, &limit) == 0)
+          let refused = #expect(throws: SQLiteError.self) {
+            _ = try SQLiteDatabase(path: path, file: .mustExist)
+          }
+          limit.rlim_cur = before
+          try #require(unsafe setrlimit(files, &limit) == 0)
+          #expect(
+            refused?.description.hasPrefix(
+              "SQLite cannot open `\(path)` (14): unable to open database file: Too many open files; "
+            ) == true, "it says: \(refused.map { "\($0)" } ?? "no SQLiteError")")
+        }
+      }
+    }
+  #endif
+
   /// One that was renamed. With 251 bytes there is room for `-wal`, and SQLite makes no journal for a database in WAL mode.
   @Test func aDatabaseWithALongNameIsOpenedWhereItsLogHasRoomAndElseRefusedForTheName()
     async throws

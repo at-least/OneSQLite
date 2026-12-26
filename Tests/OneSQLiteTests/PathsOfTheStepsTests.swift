@@ -10,10 +10,10 @@ import Testing
 @Suite struct PathsOfTheStepsTests {
   /// Each error whose words link to steps that go by the two, where the program has a file open or SQLite makes a name of the
   /// path. Not among them: a path given to an open in a folder that was deleted, or through a file, by which SQLite names no
-  /// file; and the words for a name that is too long, whose one link is to the steps by which a database is moved, where `F` is
-  /// the path that the reader chooses.
+  /// file; and the words for a name that is too long where no empty file is, whose one link is to the steps by which a database is
+  /// moved, where `F` is the path that the reader chooses.
   enum Refusal: String, CaseIterable, CustomTestStringConvertible {
-    case logWithoutDatabase, emptyFile, noFile, noDatabase
+    case logWithoutDatabase, emptyFile, emptyFileWithATooLongName, noFile, noDatabase
     case fileReplacedDuringTheOpen, linkPointedElsewhereDuringTheOpen, logLostDuringTheOpen
     case sharedMemoryLostDuringTheOpen, lostLog
     case openOfADamagedFile, openByAnIndexOfMoreThanTheLogHas, openOfWhatSQLiteFindsToBeNoDatabase
@@ -38,8 +38,9 @@ import Testing
       case .copyOfADamagedFile: (11, .writeCopy)
       case .copyOfWhatIsNoDatabase: (26, .writeCopy)
       case .copyOfAFileThatWasCut: (522, .writeCopy)
-      case .logWithoutDatabase, .emptyFile, .noFile, .noDatabase, .fileReplacedDuringTheOpen,
-        .linkPointedElsewhereDuringTheOpen, .logLostDuringTheOpen, .sharedMemoryLostDuringTheOpen,
+      case .logWithoutDatabase, .emptyFile, .emptyFileWithATooLongName, .noFile, .noDatabase,
+        .fileReplacedDuringTheOpen, .linkPointedElsewhereDuringTheOpen, .logLostDuringTheOpen,
+        .sharedMemoryLostDuringTheOpen,
         .lostLog:
         nil
       }
@@ -65,6 +66,15 @@ import Testing
     case .emptyFile:
       try Data().write(to: URL(filePath: target))
       return (try words(ofTheOpenOf: path), target)
+    case .emptyFileWithATooLongName:
+      let target = own + "/" + String(repeating: "n", count: 248)
+      try Data().write(to: URL(filePath: target))
+      try FileManager.default.removeItem(atPath: path)
+      try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
+      let refused = try #require(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+      return (refused.description, target)
     case .noFile: return (try words(ofTheOpenOf: path), target)
     case .noDatabase:
       try Data("a page of text".utf8).write(to: URL(filePath: target))
