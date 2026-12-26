@@ -238,7 +238,9 @@ extension FileTests {
         return
       }
       #expect(
-        failure.message == "this process may read the file but not write it: make the file writable"
+        failure.message.hasPrefix(
+          "this process may read `\(try realPath(URL(filePath: path)))` and not write it (Permission denied): "
+        ), "it says: \(failure.message)"
       )
       #expect(log == (try logPath(besideFileAt: path)))
       #expect(try openPaths().filter { $0.hasPrefix(path) } == [])

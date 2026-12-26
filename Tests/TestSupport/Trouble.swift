@@ -1,6 +1,6 @@
 public import OneSQLite
 
-// README's "Show an error to a person" has these two, without the word `public`: TroubleTests compares them.
+// README's "Show an error to a person" has these three, without the word `public`: TroubleTests compares them.
 
 public enum Trouble {
   case filesChangedDuringTheOpen, lost, noDatabase, damaged, indexDoesNotFit, heldByAnother, disk
@@ -28,6 +28,28 @@ public func trouble(of error: SQLiteError) -> Trouble {
     }
   default: return .other
   }
+}
+
+/// What a command or a server prints where its database is not opened, for whoever started it. `setting` is what they gave the path
+/// by, and `newOne` the command that makes a database. Nil: the error's own words are printed.
+public func words(of error: SQLiteError, setting: String, newOne: String) -> String? {
+  let found: String
+  var ifNoneEverWas =
+    " Only if no database ever was at this path: correct \(setting), or make one with \(newOne)."
+  switch error {
+  case .fileExists(let path):
+    return "\(setting) names \(path), where something is already: name a path where nothing is."
+  case .noFile(let path, _): found = "\(setting) names \(path), where no file is."
+  case .emptyFile(let path, _): found = "\(setting) names \(path), where an empty file is."
+  case .logWithoutDatabase(let path, _):
+    found =
+      "\(setting) names \(path), where a log (-wal) may hold the last writes of a lost database."
+    ifNoneEverWas = ""
+  default: return nil
+  }
+  guard let steps = error.addressOfTheSteps else { return nil }
+  return
+    "\(found) Delete nothing, make no file there, start nothing that opens this path, end nothing that may have the database open, and look at it with no other tool, before you have taken these steps: \(steps) .\(ifNoneEverWas)"
 }
 
 // Swift infers it of the enum in an app, which is not public

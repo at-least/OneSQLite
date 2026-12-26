@@ -10,7 +10,7 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     case copiedInPart(pages: Int, copied: Int)
     /// None is in the database's file, or not all are. They are lost where no other program has that log open. The code and the
     /// words say why, and are one of these:
-    /// - SQLite's as it could not copy them, as where this process may read the file and not write it;
+    /// - SQLite's as it could not copy them, as on a full disk;
     /// - SQLite's of the file, SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), as this open read it with that log: the file is damaged or
     ///   no database, or the two do not go together, as a sound backup that was put beside the log of another. SQLite was not
     ///   asked to copy then, and this open has written nothing into the file, which may be the only one. It costs the writes of a
@@ -31,8 +31,12 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     self.writes = writes
   }
 
+  static func met(beside file: String) -> String {
+    "the log beside \(file) was deleted, or another was put in its place"
+  }
+
   /// `file`: how the words call the database's file, which is not the one that the steps call `F` where a link was changed.
-  func met(beside file: String) -> String {
+  func whatBecameOfTheWrites(of file: String) -> String {
     let became =
       switch writes {
       case .copied:
@@ -42,20 +46,25 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
       case .notCopied(let code, let message):
         "the writes of the log from before were not copied into \(file): \(message) (\(code)); they are lost where no other program has that log open"
       }
-    return "the log beside \(file) was deleted, or another was put in its place, and \(became)"
+    return "What became of the lost log: \(became)"
   }
 
   /// What was met, what is safe, where the steps are, and which files they mean by `F` and `L`: the whole of what a person has to
   /// be told of it. The refused open's own message has these words too. But where a link in the path was pointed elsewhere during
   /// the open as well, its message says that too, with the path of the file that had the log, and names as `F` the one to which the
   /// link leads now; these words call the one that had the log so.
-  public var description: String {
-    Self.words(ofWhatWasMet: met(beside: "the file"), log: path)
+  public var description: String { words.text }
+
+  var words: Words {
+    Self.words(
+      ofWhatWasMet: Self.met(beside: "the file"), log: path,
+      then: [whatBecameOfTheWrites(of: "the file")])
   }
 
   /// Of every open that found not the same files for all its connections. `log` is where that of the file at the path is, or would
-  /// be.
-  static func words(ofWhatWasMet met: String, log: String) -> String {
-    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order\(pathsOfTheSteps(log: log))"
+  /// be. `met` holds no path and no words of SQLite's or the system's, which can be long: those are for `then`, the sentences after
+  /// the steps, as a log can cut the words.
+  static func words(ofWhatWasMet met: String, log: String, then: [String] = []) -> Words {
+    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of \(ReadmeSteps.aFileThatWasReplacedDuringTheOpen) in their order\(pathsOfTheSteps(log: log))\(then.map { ". " + $0 }.joined())"
   }
 }

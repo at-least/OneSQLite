@@ -280,4 +280,55 @@ import Testing
       await db.close()
     }
   }
+
+  /// As README says at the open: it holds the write lock as it asks whether it can write, and a wait is the way out for the other program.
+  /// The act runs while it holds the lock, on the open's own thread, and returns once the other has met it.
+  @Test(.timeLimit(.minutes(testLimitInMinutes)), arguments: [false, true])
+  func aConnectionThatWaitsForNoLockMeetsTheOneOfAnOpenAndOneThatWaitsWritesAfterIt(
+    _ itWaits: Bool
+  ) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      await (try await freshDatabase(folder)).close()
+      let path = folder.appending(path: VFSByFileName.actedOnOnceItHoldsTheWriteLock).path
+      try FileManager.default.moveItem(atPath: folder.appending(path: "test.db").path, toPath: path)
+      // it has the log and the `-shm` file open, so that no lock is taken for their making
+      let other = try unsafe Handover(
+        otherConnection(
+          path, flags: SQLITE_OPEN_READWRITE, running: "SELECT * FROM \"t\""))
+      let hasMetTheLock = DispatchSemaphore(value: 0)
+      let hasEnded = DispatchSemaphore(value: 0)
+      let codes = Events()
+      VFSByFileName.once(in: folder) {
+        Thread {
+          defer { hasEnded.signal() }
+          guard let other = unsafe other.take() else { return }
+          defer { unsafe sqlite3_close_v2(other) }
+          if itWaits {
+            unsafe sqlite3_busy_handler(
+              other,
+              { semaphore, tries in
+                guard let semaphore = unsafe semaphore else { return 0 }
+                if tries == 0 {
+                  unsafe Unmanaged<DispatchSemaphore>.fromOpaque(semaphore).takeUnretainedValue()
+                    .signal()
+                }
+                pause(.milliseconds(1))
+                return 1
+              }, unsafe Unmanaged.passUnretained(hasMetTheLock).toOpaque())
+          }
+          codes.add(
+            "\(unsafe sqlite3_exec(other, "INSERT INTO \"t\" VALUES (7)", nil, nil, nil))")
+          if !itWaits { hasMetTheLock.signal() }
+        }.start()
+        return hasMetTheLock.wait(timeout: .now() + patience) == .success
+          ? SQLITE_OK : SQLITE_IOERR
+      }
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      try await waitOffPool(for: hasEnded, awaiting: "the end of the other connection's write")
+      #expect(codes.list == ["\(itWaits ? SQLITE_OK : SQLITE_BUSY)"])
+      #expect(try await rowCountOfT(in: db) == (itWaits ? 1 : 0))
+      await db.close()
+    }
+  }
 }

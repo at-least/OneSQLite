@@ -60,7 +60,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   where no file is or an empty one. An empty file can be what is left of a database: "An empty file without a log" below
   lists what it can be, and has the steps. The words of `.emptyFile` and of `.noFile` say what to do at once. So a program
   that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
-  where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the
+  where it is sure that no database it needs was at that path: "Tell a first start from a lost database" below says how an app
+  can be. A new file has the permissions SQLite gives it, 0644 less the
   process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there,
   and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
   `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile,
@@ -73,6 +74,22 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   program is given its new path.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
+- A database that this process may read and can write nothing to is refused by every kind of open, as `.cannotOpen`, so that no
+  program says that it is up and then fails at each write. A write needs the log (`-wal`) and the `-shm` file as well as the
+  database's own: it is refused where one of the three may only be read, and where a folder or a pipe is at the path of the
+  log or of the `-shm` file. So is a database with a folder or a pipe at the path of its journal (`-journal`), and one that is
+  not in WAL with a journal there that this process may not read and write: that can be what brings the database back whose
+  program was killed in a write, and is to be kept. The words name the file, whose it is and its permissions, or what stands
+  there. The open changes no row and deletes nothing, and changes no byte of a database that is not in WAL: it asks all this
+  before it puts the database into WAL. Where nothing is at the path, an open that would make the file looks before that at
+  what is beside the path, and makes none where SQLite could not use it. The documentation of `SQLiteError.cannotOpen` says what can still refuse an open after
+  that. A folder that this process may not write is no hindrance to a database in WAL while all three files are there. It is one
+  where the log or the `-shm` file has to be made, and to each database that is not in WAL. That another program is writing at that
+  moment is none either, and the open does not wait for it.
+- **An open holds the write lock for a moment**, by which it asks whether it can write, though it writes nothing. A connection that
+  waits for no lock can meet "database is locked" then, as the `sqlite3` program does unless it is told to wait. Give each other
+  program that writes to the database a wait: `.timeout 10000` in `sqlite3`, and `PRAGMA busy_timeout = 10000` or
+  `sqlite3_busy_timeout` in a program that has SQLite of its own. The databases of this package wait already.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
@@ -80,8 +97,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   back. So a program that deletes a database closes it first, and deletes the file before the log, where the close
   left one: stopped between the two, it leaves what every open refuses until the log is deleted too. In the other
   order it leaves a file without its last writes, or a damaged one, which can open as if it were whole.
-- The package deletes no database file. One that `.mustBeNew` made is left where the open then fails, empty or as a
-  database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
+- The package deletes no database file. One that `.mustBeNew` or `.madeIfMissing` made is left where the open then
+  fails, empty or as a database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
   file, and then the log (`-wal`), where one is left: a close that could not copy the log into the file, as on a full
   disk, leaves it.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
@@ -223,14 +240,15 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   own for a refused open says them too. No failure with `isNotADatabase` or `isCorrupt` has it, as what a reader of the open
   reads of a file without its log says nothing of the file: words of a program's own for one of the two need none for a lost
   log beside it. `lostLog` is nil too where the file itself was moved, deleted or replaced meanwhile and is not back: its log
-  may be lost with it, and the words of the failure name the file then, unless something else refused the open too.
+  may be lost with it, and the words of the failure name the file then.
 - `failure.filesChangedDuringTheOpen` is true of each `cannotOpen` whose open saw its files change under it: the file, its log
-  or its `-shm` file was moved, deleted or replaced meanwhile, or a link in the path was pointed elsewhere. It is true with every
-  `lostLog`, where the file itself was taken, and beside another reason for the refusal. A program that starts again by itself
-  asks this first: where it is true it opens nothing at the path again, and a person takes "A file that was replaced during the
-  open" below. False says that the open saw no such change, and not that there was none: the property's documentation says what
-  an open does not look for. A test has an open that loses its log or its `-shm` file by OneSQLiteTesting's
-  `losing(_:duringTheOpenOf:)`.
+  or its `-shm` file was moved, deleted or replaced meanwhile, or a link in the path was pointed elsewhere. It is true with
+  every `lostLog`, where the file itself was taken, and beside another reason for the refusal, as a lock: the words begin with
+  the change, with what is not to be done now and with the link to the steps, and that reason comes last, for once they are
+  taken. A program that starts again by itself asks this first: where it is true it opens nothing at the path again, and a
+  person takes "A file that was replaced during the open" below. False says that the open saw no such change, and not that
+  there was none: the property's documentation says what an open does not look for. A test has an open that loses its log or
+  its `-shm` file by OneSQLiteTesting's `losing(_:duringTheOpenOf:)`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
   it is 1811, a trigger's, where a key with RESTRICT refuses the change of the row referred to, and 787 everywhere else, also
   where a row under the same key refers to nothing.
@@ -294,6 +312,76 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
+## Tell a first start from a lost database
+
+An app that makes its own database finds no file at its first start, and none after it has lost the database. The open cannot
+tell the two apart, as the file is missing in both, and says nothing of it: `.madeIfMissing` makes a new database without a word,
+and of a file that is there it does not say that a start was cut short before its tables were made. **A note does that the app
+keeps outside the database**, and that says that the database was made once:
+
+```swift
+import Foundation
+import OneSQLite
+
+/// Opens the database of an app, and makes it at the app's first start alone. `note` is a file outside the database that says that it
+/// was made once: where that is there, no file or an empty one at `path` is a lost database, and is thrown.
+func openStore(at path: String, notedAt note: URL) async throws -> SQLiteDatabase {
+  let wasMade: Bool
+  // a note that is there and cannot be read is thrown: it is no first start
+  do {
+    _ = try Data(contentsOf: note)
+    wasMade = true
+  } catch CocoaError.fileReadNoSuchFile { wasMade = false }
+  let db = try SQLiteDatabase(path: path, file: wasMade ? .mustExist : .madeIfMissing)
+  if wasMade { return db }
+  do {
+    try await db.write { tx in
+      let made: Int = try tx.oneValue("SELECT count(*) FROM \"sqlite_schema\"")
+      if made > 0 { return }
+      try tx.execute(
+        "CREATE TABLE \"notes\" (\"id\" INTEGER PRIMARY KEY, \"text\" TEXT NOT NULL) STRICT")
+    }
+    // once the write has returned, and not before: a note of a database that was never made tells a loss at each start
+    try Data().write(to: note)
+  } catch {
+    await db.close()
+    throw error
+  }
+  return db
+}
+```
+
+- *The note is there*: the database is opened as `.mustExist`, and `SQLiteError.noFile` and `.emptyFile` are a lost database. The
+  app makes none, and does as "Show an error to a person" below says of `.lost`.
+- *It is not there*: the database is opened as `.madeIfMissing`, its tables are made where the schema holds nothing, and the note
+  is written once that write has returned. An app that ends anywhere before the note finds its own database at the next
+  start, with its tables or without, and writes the note then.
+- **An app that is in use already has no note at the first start of the version that brings it.** It cannot tell a loss at that
+  one start: it opens the database that is there and writes the note, and where the database was lost it makes a new one, as it did
+  before. Only a log with bytes, which was left alone, is refused then too, as `logWithoutDatabase`.
+- **After a loss each start throws for as long as the note is there.** Where the steps to which the error leads end in a new, empty
+  database, whoever takes them moves the note away right before the start that is to make it, and not earlier: a start without the
+  note makes a new database over what the steps can still save. Where they end in a database that was put back, the note stays, and the
+  next start opens that one.
+- The note is of the one database at that path, and belongs where it is removed and restored together with it:
+  - *Both are removed*, as with the app or its data: the next start is a first one, and that is right. An app that deletes its
+    database on purpose deletes the note first: ended between the two, it finds its database again, and tells no loss.
+  - *The note alone is lost, or the database alone is restored*: the next start opens the database that is there, and writes the
+    note again. Where the database is lost too before that start, the loss is not told.
+  - *The note is restored without the database*, as on a new device from a backup that leaves the database out: each start tells a
+    loss that was none. Such a backup leaves the note out too.
+  - *Both are lost at once*, as with their folder or while the disk of both is not mounted: that looks like a first start. Where
+    the database is on a disk of its own, keep the note on that of the app.
+  - *The power is cut soon after the first start*, on a Mac or an iPhone. The note is written after the commit of the tables, but a
+    commit that returned can be gone there after a power cut, as "Use" above says, and the note be there all the same. Where the
+    file is gone too, or empty, each start tells a loss. It was none where nothing had been written into the database yet, and
+    is one of what had been. Where the file is there without its tables, no start tells a loss: the database opens, and the app's
+    first statement fails with "no such table". The app cannot tell either from another loss, so the steps are taken for both, and
+    the note is moved away as is said above. A later power cut can take the last writes alone, and no start tells that. On Linux the
+    commit is on the disk before the note is written, so the note alone can be gone, and the next start writes it again.
+- A place that gives nothing also where it could not be read tells a first start where there was none. So the code above reads a
+  file, and throws where that fails for any other reason than that no file is there.
+
 ## Show an error to a person
 
 The words of a `SQLiteError`, its `description` and its `localizedDescription` alike, are for whoever runs or mends the
@@ -338,6 +426,14 @@ func trouble(of error: SQLiteError) -> Trouble {
   person to delete anything, to install the app anew or to start it again before the steps were taken** that the error's words
   name or link to. They say that the data cannot be opened now, that nothing is to be deleted, and whom to ask, who then reads
   the log.
+- *A log that cuts a long message*, as macOS's unified log does after some 1,015 bytes, is given the words in several messages,
+  each within what it takes and cut between two characters, as nothing of them may be lacking there. For a log that cuts them
+  all the same, each refusal of an open that leads to steps begins with what was found, what is not to be done now and the link
+  to the steps, all of it within 900 bytes of UTF-8 where the path that the program gave has no more than 200. Each byte that
+  the path has more moves the end of the link back by one: by a path of more than some 300 bytes such a log cuts it off. After
+  the link come the paths that the steps call `F` and `L`, and then the rest: what holds only where no database ever was at the
+  path, what became of a log that was lost, and SQLite's own words. The logger of Apple's systems also shows `<private>` in the
+  place of a text that is put into a message as the program runs, unless it is marked: `\(part, privacy: .public)`.
 - *A store that can be made again*, as a cache, needs no steps for these: the program makes it anew by itself, at a new path,
   where no file and no log of the old one is and no other program has it open, and the person needs no word of it.
 - `.notOpened`: the path, the folder, a file beside the database or the system refused the open, as the log says: a folder
@@ -348,6 +444,48 @@ func trouble(of error: SQLiteError) -> Trouble {
   an open was refused so: the app opens it once more, and is not started again.
 - `.disk`: the disk is full, fails, or may not be written. It is told so, and tried again once that is mended.
 - `.other`: most are a mistake in the program, which nobody mends by trying again.
+
+A third reader stands between these two: **whoever runs a server or a command, and sees what it prints as it does not start.**
+They can take the steps, but they gave the path by an option or a setting, and the error's words speak of `.mustExist` and of a
+call in Swift. So such a program catches `noFile`, `emptyFile`, `fileExists` and `logWithoutDatabase`, and prints words of its own:
+
+```swift
+import OneSQLite
+
+/// What a command or a server prints where its database is not opened, for whoever started it. `setting` is what they gave the path
+/// by, and `newOne` the command that makes a database. Nil: the error's own words are printed.
+func words(of error: SQLiteError, setting: String, newOne: String) -> String? {
+  let found: String
+  var ifNoneEverWas =
+    " Only if no database ever was at this path: correct \(setting), or make one with \(newOne)."
+  switch error {
+  case .fileExists(let path):
+    return "\(setting) names \(path), where something is already: name a path where nothing is."
+  case .noFile(let path, _): found = "\(setting) names \(path), where no file is."
+  case .emptyFile(let path, _): found = "\(setting) names \(path), where an empty file is."
+  case .logWithoutDatabase(let path, _):
+    found =
+      "\(setting) names \(path), where a log (-wal) may hold the last writes of a lost database."
+    ifNoneEverWas = ""
+  default: return nil
+  }
+  guard let steps = error.addressOfTheSteps else { return nil }
+  return
+    "\(found) Delete nothing, make no file there, start nothing that opens this path, end nothing that may have the database open, and look at it with no other tool, before you have taken these steps: \(steps) .\(ifNoneEverWas)"
+}
+```
+
+- They name the program's own option, setting or command in the place of the call in Swift.
+- They keep what is not to be done now, and give the address of the steps: `error.addressOfTheSteps` is the very one that the
+  error's words have, for a `cannotOpen` too, and nil where they lead to no steps.
+- **They do not give the address alone for an error of a database that is open.** With the `extendedCode` 267, of a full-text index
+  that does not fit its table, and for a `cannotWriteCopy` with the code 1, of a definition by which SQLite cannot make a table or
+  an index again, the error's words first say what to find out or to mend, and the steps are only for where the files are lost or
+  damaged. So these errors' own words are shown, as the function above has it by its nil.
+- **Of `noFile` and `emptyFile` they do not say that a new database is to be made**, but only where none ever was at that path:
+  the program cannot tell that, and who makes one over a lost database can lose the rows that could be saved.
+- The error's own words go whole into the log beside them, as they have the paths `F` and `L` of the steps. Every other refusal is
+  printed by its own words.
 
 ## Remove a text from the file and its log
 
@@ -1411,6 +1549,11 @@ of this package is an open as `.madeIfMissing`. Do these things for it:
 - Give the program `F` itself as the path of its database, and not that of a link. Through a link to nothing an open as
   `.madeIfMissing` makes the database at the link's target, and one as `.mustBeNew` is refused, as is one as `.mustExist`:
   of a program that you did not write you do not know which it is.
+- Where the program keeps a note outside its database that says that the database was made once, as the code under "Tell a first
+  start from a lost database" above does, it makes none while the note is there: ask who wrote or runs the program whether it has
+  one, and where. Move the note to a new folder once all else here is done, right before the start that is to make the new
+  database, and not earlier, as from then on each start makes one, also over what could still be saved. The usual start of the
+  program is then its first one.
 - Once the database is there, end the program, and start it in its usual way, with its usual path.
 
 **Before step 1, and before you make a folder or put a file anywhere on the way to `F`, take "See that the disk of a
@@ -1677,12 +1820,13 @@ case take these steps. One that is taken wrong, or before its turn, can lose row
 ## A file that was replaced during the open
 
 An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, its log or
-its `-shm` file was not the same for all of its connections. A program tells it by `failure.filesChangedDuringTheOpen`, which is
-true also where another reason refused the open and its words name that alone: these steps are for that open too. `L`, `F` and
-the three rules are those of "A log without its database" above. Find first what put, moved or deleted the file, or changed the
-link, and see that it does not do so again. The disk of the database can have gone away, or another one been mounted over it,
-and nothing took the files then. Take step 1 of "See that the disk of a database is there" below. Where it finds that this is
-so, take that section to its end, in place of the steps here. Otherwise look with `ls -l 'F'` what is there now:
+its `-shm` file was not the same for all of its connections. A program tells it by `failure.filesChangedDuringTheOpen`. Where
+the words end in another reason that refused the open too, as a lock or a file that this program may not write, take these
+steps first, and look at that reason once they are taken. `L`, `F` and the three rules are those of "A log without its
+database" above. Find first what put, moved or deleted the file, or changed the link, and see that it does not do so again.
+The disk of the database can have gone away, or another one been mounted over it, and nothing took the files then. Take step 1
+of "See that the disk of a database is there" below. Where it finds that this is so, take that section to its end, in place of
+the steps here. Otherwise look with `ls -l 'F'` what is there now:
 
 - *No file is at `F`.* Take the steps of "An empty file without a log" above from its step 2 on: they hold here too. A file
   that was moved away goes back only where they say so, when every program is ended. Under a program that runs on, its return

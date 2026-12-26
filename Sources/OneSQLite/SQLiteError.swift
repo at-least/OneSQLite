@@ -68,16 +68,16 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///
   /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
-  /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone. One that is
-  /// refused for another reason, as that the system gave a connection no thread, tells that reason, and does not say that the file
-  /// is another or gone: `filesChangedDuringTheOpen` alone says it then, as it does in each case named here. Where the file was
-  /// away only for the moment in which the log was to be copied, and nothing else refused the
-  /// open, this stands here and says by `SQLiteLostLog.Writes.notCopied` that nothing was copied.
+  /// tell. Nothing was copied then. The words of the failure say what became of the file, and `filesChangedDuringTheOpen` is true.
+  /// Where the file was away only for the moment in which the log was to be copied, this stands here and says by
+  /// `SQLiteLostLog.Writes.notCopied` that nothing was copied.
   public private(set) var lostLog: SQLiteLostLog?
   /// Of an open that is refused (`SQLiteError.cannotOpen`): that it saw the database's files change under it. The file, its log
   /// (`-wal`) or its `-shm` file was moved or deleted meanwhile, or another was put in its place, if only for a time, or a link in
   /// the path was pointed elsewhere. It is true wherever `lostLog` is not nil, and also where the file itself was taken, of which
-  /// `lostLog` says nothing, and beside every other reason for the refusal: the words of the failure can tell that reason alone.
+  /// `lostLog` says nothing, and beside every other reason for the refusal. The words of the failure begin with the change, with what is
+  /// not to be done now and with the link to the steps, whatever else refused the open: that comes last, for once the steps are taken,
+  /// and the `code` is of that. `SQLiteError.addressOfTheSteps` gives the address of these steps.
   ///
   /// **A program that meets true opens nothing at that path again by itself**, neither at once nor when it is started the next
   /// time, and puts no file there: the next open can succeed, by another file or without the last writes, and what is written
@@ -150,6 +150,10 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// it. Nil where SQLite makes the name of no file of the path that was to be opened.
   private let log: String?
 
+  /// The steps that `message` leads to where it is the package's own words, and nil where it is SQLite's or the system's.
+  private var stepsOfTheMessage: ReadmeSteps?
+  fileprivate var ownWords: Words { Words(message, steps: stepsOfTheMessage) }
+
   /// Whether the words of an open that was refused say what to do by themselves, so that none is added by the code.
   fileprivate private(set) var sayWhatToDo = false
 
@@ -157,7 +161,7 @@ public struct SQLiteFailure: Hashable, Sendable {
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
     busyTimeout: Duration, log: String?, lostLog: SQLiteLostLog? = nil,
-    filesChangedDuringTheOpen: Bool = false
+    filesChangedDuringTheOpen: Bool = false, stepsOfTheMessage: ReadmeSteps? = nil
   ) {
     self.code = code
     self.extendedCode = extendedCode
@@ -166,6 +170,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.step = step
     self.busyTimeout = code == SQLITE_BUSY ? busyTimeout : nil
     self.log = log
+    self.stepsOfTheMessage = stepsOfTheMessage
     self.lostLog = lostLog
     self.filesChangedDuringTheOpen = filesChangedDuringTheOpen || lostLog != nil
   }
@@ -185,18 +190,23 @@ public struct SQLiteFailure: Hashable, Sendable {
     return told
   }
 
-  func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
-    var told = adding("; \(lostLog)")
+  /// As the failure of an open that saw its files change, beside what this one says. `words`, of the change, come first, with what is
+  /// not to be done now and the steps, and this failure's own come last: they can be long, and a log can cut the words, and what they
+  /// say to do is not for now. Of a file that is no database they would lead to other steps, for the file that was there before.
+  func ofAnOpenWhoseFilesChanged(saying words: Words, lostLog: SQLiteLostLog?) -> SQLiteFailure {
+    let own: Words = isNotADatabase ? "the file that it had opened holds no database" : ownWords
+    let words: Words =
+      "\(words). What else refused the open, to be seen to once the steps are taken: \(own)"
+    var told = self
+    told.message = words.text
+    told.stepsOfTheMessage = words.steps
     told.lostLog = lostLog
     told.filesChangedDuringTheOpen = true
     return told
   }
 
-  /// Its words stay as they are, which tell what else refused the open.
-  func ofAnOpenWhoseFilesChanged() -> SQLiteFailure {
-    var told = self
-    told.filesChangedDuringTheOpen = true
-    return told
+  func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
+    ofAnOpenWhoseFilesChanged(saying: lostLog.words, lostLog: lostLog)
   }
 
   func withWordsThatSayWhatToDo() -> SQLiteFailure {
@@ -411,19 +421,39 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// README alone, under "A file that is no database", which the error's words link to. The package's words for what is no
   /// database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
+  /// Of each open that is refused and leads to steps, here and by `noFile`, `emptyFile` and `logWithoutDatabase`, the words begin
+  /// with what was found, what is not to be done now and the link to the steps, as a log can cut a long message: README says under
+  /// "Show an error to a person" within how many bytes, and what a program does whose log does so.
+  ///
+  /// A database that this process may read and can write nothing to is refused too, as each write of it would fail: where its own
+  /// file may not be written, and where the log or the `-shm` file beside it may only be read, or what is at the path of one is no
+  /// file. So is one with something at the path of its journal (`-journal`) that is no file. A database that is not in WAL is refused
+  /// also with a journal there that this process may not read and write, as that can be the journal of a write that did not end, without
+  /// which the database is not whole, and in a folder in which this process may make no file, whichever files are there. The words name
+  /// which file it is, whose it is and its permissions, or what stands there. Where another connection holds the write lock at that
+  /// moment, the open does not wait for it and goes on. Otherwise the open itself holds that lock for a moment, as it asks: a
+  /// connection of another program that waits for no lock can meet "database is locked" then. The failure has no value for this: a program can do nothing else about it than
+  /// about every open that the system refuses.
+  ///
+  /// No row is changed by such an open and nothing is deleted, and of a database that is not in WAL no byte of the file is changed: all of
+  /// this is asked before the open puts it into WAL. What refuses an open after that leaves the database in WAL, with every row, which the
+  /// programs that have it open meet too. It is so where the disk has no room for the log or the `-shm` file, where this process may
+  /// open no more files or start no more threads, where a right was taken away or something put beside the file since it was asked, and
+  /// where another program changed the files or the journal mode while the open was under way.
+  ///
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
-  /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the failure's `filesChangedDuringTheOpen`
+  /// path path elsewhere, or deleted the log or the `-shm` file or put another in its place: the failure's `filesChangedDuringTheOpen`
   /// is true then, by which a program tells this refusal from every other, the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
   /// a read of another connection held some back, or where nothing was copied, as the file was away for that moment. It does so
-  /// on every way out once the writer is open, also where the words begin with another failure. But where the open had read the
+  /// on every way out once the writer is open, also where the words tell another reason after the lost log. But where the open had read the
   /// file with that log and found it damaged or no database, it writes nothing into it, as a sound backup that was put beside the
   /// log of another gives that word too: the writes of such a log are gone with the open, also where they did belong to the
-  /// file, unless another program has it open. The failure that the words begin with is never one with
+  /// file, unless another program has it open. The failure that the words end with then is never one with
   /// `isNotADatabase` or `isCorrupt`, which has no `lostLog`: the open is refused for the lost log.
   /// Where the file had been written over in its place before, as by a backup that `cp` put there, it is a mix of the two after
   /// that, as after any open by the log of another database: the backup is then copied there again.
@@ -468,7 +498,28 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case cannotWriteCopy(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
-  public var description: String {
+  public var description: String { words.text }
+
+  /// The address of README's steps that the words of this error lead its reader to, which are for whoever runs the program, or nil
+  /// where the words lead to none: `https://github.com/at-least/one-sqlite#` and the heading. The words are made with this very
+  /// address, and a heading that a version leads to stays in README. So a program with words of its own, as a command has for the
+  /// person who started it, tells this address in them: README's "Show an error to a person" says what else they say.
+  ///
+  /// Where the words lead to several steps this is the first, which is where a database that was there can be saved: for a damaged
+  /// file the steps for a program that has it open still, which send their reader on. Of an open that is refused as its path or
+  /// its file's name is too long, they are the steps by which a database is moved.
+  ///
+  /// **An address does not say that the steps are what to do first.** Of a call on an open database the words can say before the link
+  /// what to find out or to mend, and the steps are only for where the files turn out to be lost or damaged:
+  /// - of `failed` with the `extendedCode` 267, a full-text index that does not fit its table: whether the file is whole, and then how
+  ///   the index alone is written anew;
+  /// - of `cannotWriteCopy` with the code SQLITE_ERROR (1), a table or an index that SQLite cannot make again as it is defined: which
+  ///   definition to drop or to mend.
+  ///
+  /// So a program shows the error's own words for these, and not the address alone.
+  public var addressOfTheSteps: String? { words.steps?.address }
+
+  private var words: Words {
     switch self {
     case .busy(let failure):
       switch failure.step {
@@ -583,33 +634,39 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ?? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: do not catch that error inside the body, or throw it again"
     case .foreignKeyViolations(let violations):
       "rows refer to rows that are not there, so nothing was committed: "
-        + violations.map {
-          "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
-        }.joined(separator: "; ")
+        + Words(
+          violations.map {
+            "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
+          }.joined(separator: "; "))
         + (violations.count == SQLiteForeignKeyViolation.listLimit
           ? "; the list stops at \(SQLiteForeignKeyViolation.listLimit) rows, and more may refer so"
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path, let log):
-      "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, which hold where no file is too\(log.map(pathsOfTheSteps) ?? "; no path is what they call L, as this one leads through a file where a folder has to be"). If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or \(log == nil ? "another path for a new one, in a folder that is there, and open that one as .mustBeNew: none can be made at this path while it leads through a file" : "make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link")"
+      "no file is at \(quoted(path)), which was opened as .mustExist. If a database was at this path, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file there, let no program start that opens this path, end none that may still have that database open, and go by the steps of \(ReadmeSteps.anEmptyFileWithoutALog) in their order, which hold where no file is too\(log.map(pathsOfTheSteps) ?? "; no path is what they call L, as this one leads through a file where a folder has to be"). If the path is a link, no file is at the link's target, and all of this is said of that target. If no database was ever at this path, give the path the database is at, by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved) where it was moved or renamed, or \(log == nil ? "another path for a new one, in a folder that is there, and open that one as .mustBeNew: none can be made at this path while it leads through a file" : "make one, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew), which takes the path of the target where this one is a link")"
     case .emptyFile(let path, let log):
-      // as for the next: what is safe at once whatever happened, and the steps in README alone
-      "an empty file is at \(quoted(path)), which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is: what else it can be is listed at the last link here. If no database ever was at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or make one here with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log))"
+      // as for the next: what is safe at once whatever happened, and the steps in README alone. What only holds where no database
+      // ever was comes last, as a log that cuts the words is to cut that
+      "an empty file is at \(quoted(path)), which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is. If one was at this path, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of \(ReadmeSteps.anEmptyFileWithoutALog) in their order\(pathsOfTheSteps(log: log)). What else an empty file can be is listed above those steps. If no database ever was at this path, give the path the database is at, by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved) where it was moved or renamed, or make one here with SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing)"
     case .logWithoutDatabase(let path, let log):
       // what is safe at once whatever happened, and no step more: the steps stand in README alone
-      "no database is at \(quoted(path)): the file is missing or empty, and its log at \(quoted(log)) may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy \(quoted(log)) to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order\(pathsOfTheSteps(log: log))"
+      "no database is at \(quoted(path)): the file is missing or empty, and the log (-wal) beside it, or beside the target where a link is there, may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy the log, whose path is the last here, to a new folder. Then go by the steps of \(ReadmeSteps.aLogWithoutItsDatabase) in their order\(pathsOfTheSteps(log: log))"
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist); a link counts as something, and where no file is at its target, give the path of the target"
     case .cannotOpen(let path, _, let failure):
       if failure.sayWhatToDo {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message)"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.ownWords)"
       } else if failure.step == .openCheck {
-        "cannot open \(quoted(path)): \(failure.message)"
-      } else if failure.lostLog != nil {
-        // the message ends in what is safe for the rows of that log, which the code's own way out, as to end a program, can lose
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode))\(failure.reasonBesideALostLog): \(failure.message)"
+        "cannot open \(quoted(path)): \(failure.ownWords)"
+      } else if failure.filesChangedDuringTheOpen {
+        // the message begins with what is safe for the rows, which the code's own way out, as to end a program, can lose, and ends in
+        // what else refused the open
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.ownWords)\(failure.reasonBesideChangedFiles)"
       } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock\(failure.throughTheWait): end the program that has the file open, or open again"
+      } else if let steps = failure.stepsOnOpening {
+        // SQLite's words can have a name of any length out of the file, so they come after the steps
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(steps). SQLite's own words: \(failure.message)"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
@@ -633,8 +690,8 @@ extension SQLiteError {
 
 extension SQLiteFailure {
   /// What to do about a failure, each way that its words point to, as `; …`.
-  fileprivate var advice: String {
-    var ways: [String] = []
+  fileprivate var advice: Words {
+    var ways: [Words] = []
     if message.hasPrefix("near \"\(SQL.parameterPrefix)") {
       ways.append(
         "if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), a part of the statement as \\(sql:), an integer as \\(literal:)"
@@ -676,11 +733,11 @@ extension SQLiteFailure {
             ? "the statement, its values, and the tables and columns it names"
             : "the file and what else has it open") + " against them")
     }
-    return ways.map { "; \($0)" }.joined()
+    return ways.reduce("") { "\($0); \($1)" }
   }
 
   /// For a result that comes from the file, its disk or the memory, whatever the statement.
-  private var wayOutsideTheStatement: String? {
+  private var wayOutsideTheStatement: Words? {
     switch code {
     case SQLITE_NOMEM:
       "read many rows with tx.forEachRow, which keeps none, in place of tx.rows or tx.values, or read fewer or smaller ones at a time, or give this process more memory"
@@ -692,16 +749,16 @@ extension SQLiteFailure {
     // SQLITE_CORRUPT_VTAB: an index out of step with its table or with its own tables gives it, and so does one whose file is
     // damaged, into which a rebuild would write over other tables' pages. The check asks each FTS5 index too, by the words here
     case SQLITE_CORRUPT where extendedCode == SQLITE_CORRUPT | 1 << 8:
-      "a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, or fails, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Then, if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file, and make the index again in the file that they end with\(pathsOfTheSteps)"
+      "a virtual table, as a full-text index is, does not fit the tables that it reads, and the file may be whole or damaged: write nothing to it before you know which. Read PRAGMA integrity_check with tx.values as [String] in db.read. Where each line that it gives is ok, or begins with \"malformed inverted index for FTS5 table\" or with \"fts5: \", the file is whole, and an index alone is wrong: write an FTS5 index anew in db.write with INSERT INTO \"index\" (\"index\") VALUES ('rebuild'), its own name in both places. One with a content= table fits it from then on where triggers on that table pass every INSERT, UPDATE and DELETE on to the index, as https://sqlite.org/fts5.html#external_content_tables shows. One made with content='' keeps no texts and refuses 'rebuild': run INSERT INTO \"index\" (\"index\") VALUES ('delete-all') first, without which the old words are found still, and then write every text into it again, each with the rowid that it had. Where the check gives any other line, or fails, the file is damaged, and a rebuild would write over rows of other tables: write nothing to it. Then, if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase); if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of \(ReadmeSteps.readTheRowsOutOfADamagedFile), and make the index again in the file that they end with\(pathsOfTheSteps)"
     // the last alone with the code SQLITE_IOERR_SHORT_READ: of a log that was cut
     case SQLITE_CORRUPT, SQLITE_NOTADB,
       SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8) && step != .vacuumCheckpoint:
-      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file\(pathsOfTheSteps)"
+      "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase); if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of \(ReadmeSteps.readTheRowsOutOfADamagedFile)\(pathsOfTheSteps)"
     // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
     case SQLITE_PROTOCOL:
       "\(Self.whatHeldTheIndex): let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
-      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database\(pathsOfTheSteps)"
+      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase)\(pathsOfTheSteps)"
     default: nil
     }
   }
@@ -709,8 +766,8 @@ extension SQLiteFailure {
   private static let whatHeldTheIndex =
     "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers"
 
-  /// Of an open that also lost the log: what the code tells beyond SQLite's words, as `, as …`, and not what to do about it.
-  fileprivate var reasonBesideALostLog: String {
+  /// Of an open that also saw its files change: what the code tells beyond SQLite's words, as `, as …`, and not what to do about it.
+  fileprivate var reasonBesideChangedFiles: String {
     switch code {
     case SQLITE_BUSY: ", as another connection held its lock\(throughTheWait)"
     case SQLITE_PROTOCOL: ", as \(Self.whatHeldTheIndex)"
@@ -718,22 +775,29 @@ extension SQLiteFailure {
     }
   }
 
-  fileprivate var adviceOnOpening: String {
+  /// What was found, what is not to be done now, and README's steps: nil where the code leads to none.
+  fileprivate var stepsOnOpening: Words? {
+    switch code {
+    case SQLITE_NOTADB:
+      "the file at the path is no SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of \(ReadmeSteps.aFileThatIsNoDatabase)\(pathsOfTheSteps)"
+    case SQLITE_CORRUPT:
+      "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase); if none has, go by the steps of \(ReadmeSteps.readTheRowsOutOfADamagedFile)\(pathsOfTheSteps)"
+    // SQLITE_IOERR_SHORT_READ: the `-shm` file, which a running program keeps, tells of more in the log than is in it
+    case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
+      "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase) in their order\(pathsOfTheSteps). They say too what is done with a log of no bytes and a new file without a table, which this open can have left there. If no program has the database open, look at the disk the file is on"
+    default: nil
+    }
+  }
+
+  fileprivate var adviceOnOpening: Words {
     if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_PROTOCOL].contains(code),
       let way = wayOutsideTheStatement
     {
       return way
     }
     return switch code {
-    case SQLITE_NOTADB:
-      "the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database\(pathsOfTheSteps)"
-    case SQLITE_CORRUPT:
-      "the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file\(pathsOfTheSteps)"
-    // SQLITE_IOERR_SHORT_READ: the `-shm` file, which a running program keeps, tells of more in the log than is in it
-    case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
-      "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there\(pathsOfTheSteps); if none has it open, look at the disk the file is on"
     case SQLITE_IOERR:
-      "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+      "look at the disk the file is on, and at what stands at its path with -wal, with -shm and with -journal after it: SQLite has a file at each, so no folder may be there, and this process must be allowed to read and write them. Delete none of them: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again"
     default:
       "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
     }
@@ -742,7 +806,7 @@ extension SQLiteFailure {
   /// SQLITE_IOERR_DIR_FSYNC, a macro Swift is not given.
   static let folderNotSynced = SQLITE_IOERR | (5 << 8)
 
-  fileprivate var adviceOnCopying: String {
+  fileprivate var adviceOnCopying: Words {
     switch code {
     // the package's own words, which say what to do
     case SQLITE_MISUSE: ""
@@ -753,11 +817,11 @@ extension SQLiteFailure {
     case SQLITE_CANTOPEN:
       "; the folder must exist, and this process must be allowed to read it and to make files there"
     case SQLITE_ERROR:
-      "; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database\(pathsOfTheSteps)"
+      "; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase)\(pathsOfTheSteps)"
     // the last alone with the code SQLITE_IOERR_SHORT_READ: of the file, or of a log that was cut
     case SQLITE_CORRUPT, SQLITE_NOTADB,
       SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
-      "; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database\(pathsOfTheSteps); else look at the disks of the database and of the copy"
+      "; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase)\(pathsOfTheSteps); else look at the disks of the database and of the copy"
     default:
       "; look at the disks of the database and of the copy, and call again"
     }
@@ -789,7 +853,7 @@ extension SQLiteFailure {
     }
   }
 
-  fileprivate var constraintAdvice: String {
+  fileprivate var constraintAdvice: Words {
     if isForeignKeyRefusal {
       return
         "; a row would refer to a row that is not there\(byWhichKey): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
@@ -822,14 +886,14 @@ func pathsOfTheSteps(log: String) -> String {
 /// What the words of a refusal that comes after the statement ran end in where it changes rows. Told by its text, as the error
 /// holds no more of it. `isReadInTheBody` is false of an error that the read of a row's column throws: the body can have returned
 /// the row, and its transaction be committed by then.
-private func ofRowsWritten(by sql: String, isReadInTheBody: Bool = true) -> String {
+private func ofRowsWritten(by sql: String, isReadInTheBody: Bool = true) -> Words {
   SQL.changesRows(sql)
     ? "; the statement has changed its rows by now: \(isReadInTheBody ? "" : "where the body that ran it has not returned yet, ")\(rollThemBack)"
     : ""
 }
 
 /// The same of a statement that changes rows and gave none. One that a BEFORE trigger has skipped keeps what that trigger wrote.
-private let ofRowsOfATrigger =
+private let ofRowsOfATrigger: Words =
   "; the statement itself wrote no row, but a trigger of its table can have written some by now: \(rollThemBack)"
 
 private let rollThemBack =

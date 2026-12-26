@@ -125,7 +125,9 @@ enum VFSByFileName {
   /// The same, but right after SQLite has the `-shm` file open for the first time, which is in that same statement and after its open
   /// of the log.
   static let actedOnOnceItsSharedMemoryIsOpen = "acted-on-once-its-shared-memory-is-open.db"
-  /// The same as the first of the two, but run before each PRAGMA that SQLite runs on the file, for as long as the test lasts. The writer of an open
+  /// The same, but right after a connection has the write lock of the log for the first time.
+  static let actedOnOnceItHoldsTheWriteLock = "acted-on-once-it-holds-the-write-lock.db"
+  /// The same as the first of the three, but run before each PRAGMA that SQLite runs on the file, for as long as the test lasts. The writer of an open
   /// has the log open at the second. A code other than SQLITE_OK is what that PRAGMA then fails with.
   static let actedOnAtEachPragma = "acted-on-at-each-pragma.db"
   /// The same, and also run each time right after SQLite has opened the file: the first time before the package looks at what is
@@ -325,6 +327,14 @@ enum VFSByFileName {
         }
         unsafe file.pointee.pMethods = unsafe methodsActingOnceItsSharedMemoryIsOpen(as: methods)
       }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItHoldsTheWriteLock),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingOnceItHoldsTheWriteLock(as: methods)
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItsSizeIsAsked),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods
       {
@@ -488,6 +498,24 @@ private func methodsActingOnceItsSharedMemoryIsOpen(as methods: UnsafePointer<sq
     guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
     let code = unsafe watched.methods.pointee.xShmMap(file, piece, size, isMade, memory)
     guard code == SQLITE_OK, let act = VFSByFileName.takeAct(for: watched.path) else { return code }
+    return act()
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the write lock of the log, the first of the locks in the `-shm` file, after which an act of
+/// `VFSByFileName.once(in:_:)` is run.
+private func methodsActingOnceItHoldsTheWriteLock(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xShmLock = { file, first, count, flags in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xShmLock(file, first, count, flags)
+    guard code == SQLITE_OK, first == 0, flags == SQLITE_SHM_LOCK | SQLITE_SHM_EXCLUSIVE,
+      let act = VFSByFileName.takeAct(for: watched.path)
+    else { return code }
     return act()
   }
   return unsafe UnsafePointer(acting)

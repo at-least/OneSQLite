@@ -1,3 +1,4 @@
+import TestSupport
 import Testing
 
 @testable import OneSQLite
@@ -132,7 +133,7 @@ import Testing
       log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (11): M; the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`"
+        == "SQLite cannot open `P` (11): the file is damaged: if another program has it open, that one may have the rows still, so do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if none has, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file; the path they call F is `P`, and the path they call L is `P-wal`. SQLite's own words: M"
     )
   }
 
@@ -142,7 +143,7 @@ import Testing
       log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (522): M; if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there; the path they call F is `P`, and the path they call L is `P-wal`; if none has it open, look at the disk the file is on"
+        == "SQLite cannot open `P` (522): if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order; the path they call F is `P`, and the path they call L is `P-wal`. They say too what is done with a log of no bytes and a new file without a table, which this open can have left there. If no program has the database open, look at the disk the file is on. SQLite's own words: M"
     )
   }
 
@@ -152,7 +153,7 @@ import Testing
       log: "P-wal")
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (26): M; the file at the path must be a SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database; the path they call F is `P`, and the path they call L is `P-wal`"
+        == "SQLite cannot open `P` (26): the file at the path is no SQLite database; if one was there, or if you do not know, a wrong step now can lose rows: delete nothing, put nothing at the path, end no program that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database; the path they call F is `P`, and the path they call L is `P-wal`. SQLite's own words: M"
     )
   }
 
@@ -177,7 +178,7 @@ import Testing
       ", as another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers"
     ),
   ])
-  func anOpenThatLostTheLogEndsInWhatIsSafeForItWhateverTheCode(
+  func anOpenThatLostTheLogBeginsWithWhatIsSafeForItWhateverTheCode(
     _ code: Int32, _ extendedCode: Int32, _ reason: String
   ) {
     let lostLog = SQLiteLostLog(path: "P-wal", writes: .copied)
@@ -187,8 +188,38 @@ import Testing
     ).adding(lostLog)
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (\(extendedCode))\(reason): M; while this open was under way the log beside the file was deleted, or another was put in its place, and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it. A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `P`, and the path they call L is `P-wal`"
+        == "SQLite cannot open `P` (\(extendedCode)): while this open was under way the log beside the file was deleted, or another was put in its place. A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `P`, and the path they call L is `P-wal`. What became of the lost log: this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it. What else refused the open, to be seen to once the steps are taken: M\(reason)"
     )
+  }
+
+  /// As the documentation of `addressOfTheSteps` and README say of the two: a program that showed the address alone would send its reader
+  /// to the steps for lost files where an index alone is wrong, or a definition.
+  @Test func whatIsToBeFoundOutOrMendedStandsBeforeTheAddressWhereTheFilesMayBeWhole() throws {
+    func failure(_ code: Int32, _ step: SQLiteStep) -> SQLiteFailure {
+      SQLiteFailure(
+        code: code & 0xff, extendedCode: code, message: "M", sql: "", step: step,
+        busyTimeout: .seconds(10), log: "P-wal")
+    }
+    for (error, first) in [
+      (
+        SQLiteError.failed(failure(267, .statement)),
+        ["write nothing to it before you know which", "VALUES ('rebuild')"]
+      ),
+      (
+        .cannotWriteCopy(path: "C", failure(1, .writeCopy)),
+        ["drop or mend the definition that its words name", "where the database's files are lost"]
+      ),
+    ] {
+      let address = try #require(error.addressOfTheSteps)
+      let said = error.description
+      let link = try #require(said.firstRange(of: address))
+      for part in first {
+        #expect(said[..<link.lowerBound].contains(part), "it says: \(said)")
+      }
+      #expect(
+        words(of: error, setting: "--db", newOne: "init") == nil,
+        "its own words are printed")
+    }
   }
 
   /// Each error that is thrown once the statement has run and that a caller can meet inside the body.

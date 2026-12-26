@@ -5,7 +5,7 @@ import Testing
 
 /// `file`: where it is, with no link in its path.
 private func notADatabase(_ file: String) -> String {
-  "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`, and the journal's is `\(file)-journal`"
+  "file is not a database: if one was ever at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`, and the journal's is `\(file)-journal`. If no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there"
 }
 
 /// What an open does with what it finds at the path, by what its caller expects there.
@@ -191,15 +191,15 @@ private func notADatabase(_ file: String) -> String {
   /// No database can be made there, and the words are not to have the file deleted, a program ended, or the file renamed before the
   /// steps are taken: a program that opens it by the new name writes one file beside a program that has it open still, each with
   /// a log of its own. So what the length asks for comes last.
-  @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew], [248, 251, 255])
+  @Test(arguments: [248, 251, 255])
   func anEmptyFileWithALongNameIsRefusedForTheNameWithTheStepsOfAnEmptyFileWhereOneIsToBeMade(
-    _ file: SQLiteFile, _ length: Int
+    _ length: Int
   ) async throws {
     try await withScratch { folder in
       let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
       try Data().write(to: URL(filePath: path))
       let refused = #expect(throws: SQLiteError.self) {
-        _ = try SQLiteDatabase(path: path, file: file)
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
       #expect(
         refused?.description
@@ -226,7 +226,7 @@ private func notADatabase(_ file: String) -> String {
       case .link:
         "a link is at `\(log)`, and SQLite follows none there: the file itself has to be at that path"
       case .mayNotBeRead:
-        "this process may not read `\(log)` (Permission denied): give it the right to read and write that file"
+        "this process may not read `\(log)` (Permission denied): it belongs to the user \(ownUser()) and has the permissions 00, and this process runs as the user \(ownUser()): give this process the right to read and write it"
       }
     }
 
@@ -248,7 +248,7 @@ private func notADatabase(_ file: String) -> String {
   /// The words of a refused open where a file beside the database could not be opened: `why`, and what is safe. None is of the
   /// database's own file, which is there and sound: no advice for one that is missing or no database comes after them.
   private static func wordsOfAnOpen(of path: String, refusedAs why: String) -> String {
-    "SQLite cannot open `\(path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it: \(why). Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file"
+    "SQLite cannot open `\(path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again. What hinders it: \(why)"
   }
 
   /// A name of 251 bytes has room for the log, and none for a journal, of which a database in WAL mode has no need.
@@ -418,7 +418,7 @@ private func notADatabase(_ file: String) -> String {
             }
             #expect(
               refused?.description
-                == "cannot open `app.db`: the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken"
+                == "cannot open `app.db`: the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If a database was in the deleted folder, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed"
             )
             guard case .cannotOpen("app.db", nil, let failure) = refused else {
               Issue.record(
@@ -593,6 +593,48 @@ private func notADatabase(_ file: String) -> String {
         _ = try SQLiteDatabase(path: path(name), file: .mustBeNew)
       }
       #expect(try fileManager.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+  }
+
+  /// Such a name has no room for the files beside it, and such a path is longer than SQLite takes: a new file is refused for that alone.
+  /// `isALink`: what is there is a short name that leads to a missing file of that name or path. Otherwise it is an empty file of it.
+  @Test(arguments: [false, true], ["a long name", "a long path"])
+  func aFileThatMustBeNewIsRefusedAsOneThatIsThereWhateverTheLength(_ isALink: Bool, _ what: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let long =
+        what == "a long name"
+        ? try realPath(folder) + "/" + String(repeating: "n", count: 248)
+        : try path(of: 505, in: folder)
+      let path = isALink ? folder.appending(path: "link").path : long
+      if isALink {
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: long)
+      } else {
+        try Data().write(to: URL(filePath: path))
+      }
+      let before = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+      #expect(throws: SQLiteError.fileExists(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      let after = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+      #expect(after == before)
+    }
+  }
+
+  /// The log of a name of 248 bytes has room, and can have the last writes of a database.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew])
+  func anEmptyFileWithALongNameBesideALogWithBytesIsALogWithoutItsDatabase(_ file: SQLiteFile)
+    async throws
+  {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: 248)
+      try Data().write(to: URL(filePath: path))
+      try Data("a log".utf8).write(to: URL(filePath: path + "-wal"))
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data("a log".utf8))
     }
   }
 
@@ -861,7 +903,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "an empty file is at `\(path)`, which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is: what else it can be is listed at the last link here. If no database ever was at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or make one here with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing). If one was, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call F is `\(try realPath(URL(filePath: path)))`, and the path they call L is `\(try logPath(besideFileAt: path))`"
+          == "an empty file is at `\(path)`, which was opened as .mustExist. It can be what is left of a database, and nothing tells whether it is. If one was at this path, or if you do not know, a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and look at it with no other tool (sqlite3 would delete a journal beside it). Then go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call F is `\(try realPath(URL(filePath: path)))`, and the path they call L is `\(try logPath(besideFileAt: path))`. What else an empty file can be is listed above those steps. If no database ever was at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or make one here with SQLiteDatabase(path: \"\(path)\", file: .madeIfMissing)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == Data())
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])

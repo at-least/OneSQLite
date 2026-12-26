@@ -168,9 +168,10 @@ import Testing
       let lostLog = try #require(failure.lostLog)
       #expect(
         failure.message.contains(
-          "a link in the path was pointed from `\(own)/app.db` to another file; ")
+          "a link in the path was pointed to another file; ")
       )
       #expect(failure.message.contains("the path they call F is `\(own)/new.db`,"))
+      #expect(failure.message.contains(". The link led to `\(own)/app.db` before. "))
       #expect(lostLog.description.contains("the path they call F is `\(own)/app.db`,"))
     }
   }

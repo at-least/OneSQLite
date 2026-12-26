@@ -83,6 +83,39 @@ import Testing
     }
   }
 
+  @Test func whoStartsACommandIsToldOfItsOwnSettingAndNotToMakeANewDatabaseWhereOneMayHaveBeen()
+    throws
+  {
+    func said(of error: SQLiteError) throws -> String {
+      try #require(words(of: error, setting: "--database", newOne: "`app init`"))
+    }
+    for error in [
+      SQLiteError.noFile(path: "P", log: "P-wal"), .emptyFile(path: "P", log: "P-wal"),
+      .logWithoutDatabase(path: "P", log: "P-wal"),
+    ] {
+      let words = try said(of: error)
+      let steps = try #require(error.addressOfTheSteps)
+      #expect(words.hasPrefix("--database names P, where "))
+      let untilTheSteps = try #require(words.firstRange(of: steps)).lowerBound
+      for prohibition in [
+        "Delete nothing", "make no file there", "start nothing that opens this path",
+        "end nothing that may have the database open",
+      ] {
+        #expect(words[..<untilTheSteps].contains(prohibition), "\(words)")
+      }
+      #expect(!words[..<untilTheSteps].contains("app init"), "\(words)")
+      if case .logWithoutDatabase = error {
+        #expect(!words.contains("app init"), "a database was there: \(words)")
+      } else {
+        #expect(words.contains("Only if no database ever was at this path"), "\(words)")
+      }
+    }
+    #expect(
+      try said(of: .fileExists(path: "P"))
+        == "--database names P, where something is already: name a path where nothing is.")
+    #expect(words(of: .closed, setting: "--database", newOne: "`app init`") == nil)
+  }
+
   // iOS starts no other program, and so has no exit test.
   #if !os(iOS)
     /// In a process of its own, as it changes the working folder. A program with the database open can have its rows still, and the
@@ -129,7 +162,10 @@ import Testing
     }
   #endif
 
-  @Test(arguments: ["enum Trouble {", "/// The first kind that is so, in this order"])
+  @Test(arguments: [
+    "enum Trouble {", "/// The first kind that is so, in this order",
+    "/// What a command or a server prints where",
+  ])
   func theFunctionOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
     let tested = try String(

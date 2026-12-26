@@ -744,15 +744,15 @@ struct ReadLimit: Sendable {
   private var timedOutError: SQLiteError?
 
   private static func refusedToOpen(
-    _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: String,
+    _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: Words,
     busyTimeout: Duration, lostLog: SQLiteLostLog? = nil, filesChangedDuringTheOpen: Bool = false
   ) -> SQLiteError {
     .cannotOpen(
       path: path, log: log,
       SQLiteFailure(
-        code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
+        code: code, extendedCode: code, message: words.text, sql: "", step: .openCheck,
         busyTimeout: busyTimeout, log: log, lostLog: lostLog,
-        filesChangedDuringTheOpen: filesChangedDuringTheOpen))
+        filesChangedDuringTheOpen: filesChangedDuringTheOpen, stepsOfTheMessage: words.steps))
   }
 
   private static let whatLimitsThreads: String = {
@@ -776,7 +776,7 @@ struct ReadLimit: Sendable {
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
+    try Self.refuseNonFilePath(path, file: file, busyTimeout: busyTimeout)
     // before SQLite opens it: its open of a pipe that this process may only read waits until another program writes to it, of
     // another pipe it fails as at a broken disk, and a device opens as an empty file. By the path that SQLite makes of the
     // caller's first, as by the caller's the system may find nothing where SQLite opens something: SQLite drops a `/` at the end,
@@ -787,37 +787,46 @@ struct ReadLimit: Sendable {
     let isFoundBySQLitesPath =
       FileLayer.resolved(path).map { unsafe stat($0, &found) == 0 } ?? false
     if file != .mustBeNew, unsafe isFoundBySQLitesPath || stat(path, &found) == 0 {
-      try Self.refuseWhatIsNoFile(found, at: path, isNew: false, busyTimeout: busyTimeout)
+      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
     try Self.refuseNameTooLongForANewFile(path, file: file, busyTimeout: busyTimeout)
+    try Self.refuseWhatHindersAFileToBeMade(at: path, file: file, busyTimeout: busyTimeout)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path, busyTimeout: busyTimeout) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
   }
 
   convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
-    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
+    try Self.refuseNonFilePath(path, file: .mustExist, busyTimeout: busyTimeout)
     try self.init(path: path, writer: false, file: .mustExist, busyTimeout: busyTimeout)
   }
 
-  private static func refuseNonFilePath(_ path: String, busyTimeout: Duration)
+  private static func refuseNonFilePath(_ path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
     if let words = wordsOfNoFile(path) {
-      throw Self.refusedToOpen(path, log: nil, saying: words, busyTimeout: busyTimeout)
+      throw Self.refusedToOpen(path, log: nil, saying: Words(words), busyTimeout: busyTimeout)
     }
     if FileLayer.isRelativeToADeletedFolder(path) {
       throw Self.refusedToOpen(
         path, log: nil,
-        saying:
-          "\(FileLayer.wordsOfADeletedFolder). If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken",
+        saying: FileLayer.wordsOfAnOpenInADeletedFolder,
         busyTimeout: busyTimeout)
     }
     // before a file is made that no open would take
     if let words = FileLayer.wordsOfAPathTooLong(path) {
+      if file == .mustBeNew { try refuseWhateverIsThere(at: path) }
       throw Self.refusedAsTooLong(path, log: nil, saying: words, busyTimeout: busyTimeout)
     }
+  }
+
+  /// As .mustBeNew, before what refuses a new file for its path: with anything there that is not what stands in the way of one.
+  private static func refuseWhateverIsThere(at path: String) throws(SQLiteError) {
+    var found = stat()
+    guard unsafe lstat(path, &found) == 0 else { return }
+    try refuseLogWithoutDatabase(at: path)
+    throw .fileExists(path: path)
   }
 
   /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log. So it
@@ -830,6 +839,7 @@ struct ReadLimit: Sendable {
       !FileLayer.holdsSomething(at: resolved),
       let words = FileLayer.wordsOfANameTooLong(path), let why = FileLayer.whyANameIsTooLong(path)
     else { return }
+    if file == .mustBeNew { try refuseWhateverIsThere(at: path) }
     let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved))
     var found = stat()
     let isEmptyFileThere =
@@ -840,8 +850,26 @@ struct ReadLimit: Sendable {
     throw Self.refusedToOpen(
       path, log: log,
       saying:
-        "an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log)). Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, \(FileLayer.shorterNameThatIsEnough): no database can be made at this one, as \(why)",
+        "an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of \(ReadmeSteps.anEmptyFileWithoutALog) in their order\(pathsOfTheSteps(log: log)). Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, \(FileLayer.shorterNameThatIsEnough): no database can be made at this one, as \(why)",
       busyTimeout: busyTimeout)
+  }
+
+  /// Before a file is made beside which SQLite could not make a database: it would be left there, and the next open as .mustExist would
+  /// say of it that it can be what is left of one. As .mustBeNew the call that makes the file says what is at the path, a link too.
+  private static func refuseWhatHindersAFileToBeMade(
+    at path: String, file: SQLiteFile, busyTimeout: Duration
+  ) throws(SQLiteError) {
+    var found = stat()
+    guard file != .mustExist, let resolved = FileLayer.resolved(path),
+      unsafe lstat(resolved, &found) != 0 && errno == ENOENT,
+      unsafe file == .madeIfMissing || lstat(path, &found) != 0,
+      let why = FileLayer.whatHindersTheFirstStatement(beside: resolved, holding: .noDatabaseYet)
+    else { return }
+    throw refusedForWhatIsBeside(
+      path, log: FileLayer.text(of: FileLayer.path("-wal", beside: resolved)),
+      saying:
+        "no file is at the path, and none was made, as SQLite could then not open or make a file beside it. Put no file at the path",
+      why: why, cause: nil, busyTimeout: busyTimeout)
   }
 
   private static func refusedAsTooLong(
@@ -850,7 +878,7 @@ struct ReadLimit: Sendable {
     refusedToOpen(
       path, log: log,
       saying:
-        "\(words). Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved",
+        "\(words). Where a database is there already, move or rename it by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved)",
       busyTimeout: busyTimeout)
   }
 
@@ -1019,13 +1047,16 @@ struct ReadLimit: Sendable {
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
   /// `lost`, or found none. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
-  /// README's alone.
+  /// README's alone. `other`: what refused the open beside that, whose code and step the refusal has then, and whose words come last.
   func refusalAsItsFileWasReplaced(
-    _ path: String, orWhatIsBeside lost: LostBeside?, log: LogAtTheEnd
+    _ path: String, orWhatIsBeside lost: LostBeside?, log: LogAtTheEnd,
+    besides other: SQLiteFailure? = nil
   ) -> SQLiteError {
     let resolved = FileLayer.resolved(path)
     var found = stat()
-    let isAFileThere = unsafe stat(path, &found) == 0
+    let isSomethingThere = unsafe stat(path, &found) == 0
+    let noFile = isSomethingThere ? FileLayer.whatIsNoFile(found)?.there : nil
+    let there = isSomethingThere ? noFile ?? "another file" : nil
     // asked again, and after that look: a file that was away as the connections were asked can be back by now
     let its = itsFile
     let lostLog: SQLiteLostLog? =
@@ -1038,14 +1069,15 @@ struct ReadLimit: Sendable {
     // SQLite's own path of the file has no link in it, so the caller's led to it by one where it leads elsewhere now, or to no
     // name of a file while that file is at its own path still. Asked first: the file can be whole, and none where the link leads
     let isALinkChanged = resolved.map { $0 != its.path } ?? its.isStillThere
-    let first = "`\(FileLayer.text(of: its.path))`"
+    let first = isALinkChanged ? "the file that the link led to before" : "the file"
     let met: String? =
       if isALinkChanged {
-        "a link in the path was pointed from \(first) to \(isAFileThere ? "another file" : "a path where none is")"
-      } else if !isAFileThere {
+        "a link in the path was pointed to \(there ?? "a path where none is")"
+      } else if there == nil {
         "the file was moved or deleted, and none is at the path"
-      } else if !its.isStillThere {
-        "another file was put at the path"
+        // SQLite can have opened what is no file itself, as a device that came after the look before the open
+      } else if let there, !its.isStillThere || noFile != nil {
+        "\(there) was put at the path"
       } else if lost == .log {
         lostLog != nil
           ? nil
@@ -1055,38 +1087,52 @@ struct ReadLimit: Sendable {
       } else {
         "another file or none was at the path for a time, and the one from before is there again"
       }
-    func pathOfTheLog(beside file: [CChar]) -> String {
-      FileLayer.text(of: FileLayer.path("-wal", beside: file))
+    // where a link was changed, README's `F` is the file that it leads to now, and the one that had the log is named by the
+    // words. By a path that names no file any more `F` is the one that was there
+    let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved ?? its.path))
+    let words = SQLiteLostLog.words(
+      ofWhatWasMet: [met, lostLog.map { _ in SQLiteLostLog.met(beside: first) }]
+        .compactMap(\.self).joined(separator: "; "),
+      log: log,
+      then: [
+        isALinkChanged ? "The link led to `\(FileLayer.text(of: its.path))` before" : nil,
+        lostLog?.whatBecameOfTheWrites(of: first),
+      ].compactMap(\.self))
+    if let other {
+      return .cannotOpen(
+        path: path, log: log, other.ofAnOpenWhoseFilesChanged(saying: words, lostLog: lostLog))
     }
     return Self.refusedToOpen(
-      path, log: resolved.map(pathOfTheLog),
-      saying: SQLiteLostLog.words(
-        ofWhatWasMet: [met, lostLog?.met(beside: isALinkChanged ? first : "the file")]
-          .compactMap(\.self).joined(separator: "; "),
-        // where a link was changed, README's `F` is the file that it leads to now, and the one that had the log is named by the
-        // words above. By a path that names no file any more `F` is the one that was there
-        log: pathOfTheLog(beside: resolved ?? its.path)),
-      busyTimeout: busyTimeout, lostLog: lostLog, filesChangedDuringTheOpen: true)
+      path, log: log, saying: words, busyTimeout: busyTimeout, lostLog: lostLog,
+      filesChangedDuringTheOpen: true)
   }
 
-  /// The refusal of an open that `error` ended, for its writer: `error` itself, with what became of a log that was lost, and with
-  /// whether the file is still there.
+  /// The refusal of an open that `error` ended, for its writer: `error` itself, but where the open saw its files change. The words
+  /// begin with that then, as `error`'s own can have a way out by which rows are lost, as to end a program.
   func refusal(_ path: String, by error: SQLiteError, log: LogAtTheEnd) -> SQLiteError {
-    guard case .cannotOpen(let path, let itsLog, let failure) = error else {
+    guard case .cannotOpen(_, _, let failure) = error else {
       // a reader met no file or an empty one, and the one from before is there
       if case .isLost = log {
         return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log)
       }
       return error
     }
+    // told so alone already, and once more here for what became of the log
+    if failure.filesChangedDuringTheOpen {
+      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log)
+    }
     switch log {
-    case .isLost(let lostLog):
-      return .cannotOpen(path: path, log: itsLog, failure.adding(lostLog))
-    case .isThere where itsFile.isStillThere: return error
+    case .isLost:
+      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: .log, log: log, besides: failure)
+    case .isThere where itsFile.isStillThere && failure.extendedCode != Self.fileWasMoved:
+      return error
     case .isThere, .isLostAndTheFileWasAway:
-      return .cannotOpen(path: path, log: itsLog, failure.ofAnOpenWhoseFilesChanged())
+      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log, besides: failure)
     }
   }
+
+  /// SQLITE_READONLY_DBMOVED, a macro Swift is not given: SQLite found its file away from the path as it was to write a journal.
+  private static let fileWasMoved = SQLITE_READONLY | (4 << 8)
 
   /// The writer's log at the one look of an open that is refused.
   enum LogAtTheEnd {
@@ -1129,8 +1175,7 @@ struct ReadLimit: Sendable {
     SQLiteLostLog(
       path: FileLayer.text(of: pathOfItsLog),
       writes: .notCopied(
-        // SQLITE_READONLY_DBMOVED, a macro Swift is not given
-        code: SQLITE_READONLY | (4 << 8),
+        code: Self.fileWasMoved,
         message: "the file was away from its path at that moment, and nothing was copied"))
   }
 
@@ -1183,24 +1228,15 @@ struct ReadLimit: Sendable {
 
   private static func isOfNoFile(_ errno: Int32) -> Bool { errno == ENOENT || errno == ENOTDIR }
 
-  /// `found`: what the system says of the file at `path`. `isNew`: whether this open had looked there before and found something
-  /// else or nothing, so that what is there was put there meanwhile.
+  /// `found`: what the system says of the file at `path`.
   private static func refuseWhatIsNoFile(
-    _ found: stat, at path: String, isNew: Bool, busyTimeout: Duration
+    _ found: stat, at path: String, busyTimeout: Duration
   ) throws(SQLiteError) {
-    let kind = found.st_mode & S_IFMT
-    guard kind == S_IFREG else {
-      let there =
-        switch kind {
-        case S_IFDIR: "a folder"
-        case S_IFIFO: "a pipe"
-        case S_IFCHR, S_IFBLK: "a device"
-        default: "something other than a file"
-        }
+    if let (there, _) = FileLayer.whatIsNoFile(found) {
       throw Self.refusedToOpen(
         path, log: Self.log(ofDatabaseAt: path),
         saying: "\(there) is there, which holds no database: give the path of a file on disk",
-        busyTimeout: busyTimeout, filesChangedDuringTheOpen: isNew)
+        busyTimeout: busyTimeout)
     }
   }
 
@@ -1236,15 +1272,15 @@ struct ReadLimit: Sendable {
       }
     }
     // put there since the look before the open
-    if file != .mustBeNew, answer == 0 {
-      try Self.refuseWhatIsNoFile(found, at: path, isNew: true, busyTimeout: busyWait.timeout)
+    if file != .mustBeNew, answer == 0, FileLayer.whatIsNoFile(found) != nil {
+      throw refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: .isThere)
     }
     // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
     if file == .mustExist, isEmpty { throw .emptyFile(path: path, log: ownLog) }
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: if no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there; if one was, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`",
+        "file is not a database: if one was ever at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of \(ReadmeSteps.aFileThatIsNoDatabase) in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`. If no database was ever at this path, give the path the database is at, by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved) where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }
@@ -1258,6 +1294,27 @@ struct ReadLimit: Sendable {
       let isADatabase = found.st_size >= start.count && start == Self.startOfADatabase
       guard isADatabase || mayBeAFirstStart else { throw notADatabase }
     }
+    // SQLite opens a file it may not write for reading alone, and says so only at the first write. Asked before it makes a log or a
+    // `-shm` file beside it: they get the permissions of the file, and would refuse the next open once this one was mended
+    guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
+      // by now nothing may hinder it any more
+      let why =
+        FileLayer.hindrance(atTheDatabase: pathOfItsFile)
+        ?? "this process could read the file and not write it as SQLite opened it: open it again"
+      throw Self.refusedToOpen(
+        path, log: ownLog, saying: Words(why),
+        busyTimeout: busyWait.timeout)
+    }
+    // before SQLite opens the log and the `-shm` file, or puts the database into WAL, which it does in the next statements
+    let holding = try whatItsFileHolds
+    let hindered = [
+      FileLayer.whatHindersTheFirstStatement(beside: pathOfItsFile, holding: holding),
+      holding == .databaseInWAL
+        ? nil : FileLayer.whatHindersAChangeIntoWAL(inTheFolderOf: pathOfItsFile),
+    ].compactMap(\.self)
+    guard hindered.isEmpty else {
+      throw refusedForWhatIsBeside(path, why: hindered.joined(separator: "; "))
+    }
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
     let pages = try pragma("PRAGMA page_count", during: .open)
     // SQLite has the log open from this statement on, where the file is in WAL
@@ -1269,6 +1326,18 @@ struct ReadLimit: Sendable {
 
   /// https://sqlite.org/fileformat.html, 1.3.1: the same in every database, whatever is written to it later.
   private static let startOfADatabase = Array("SQLite format 3\0".utf8)
+
+  /// By the byte at 18 of the file, the version that a program needs to write it, which is 2 of a database in WAL
+  /// (https://sqlite.org/fileformat.html, 1.3.3).
+  private var whatItsFileHolds: FileLayer.Holding {
+    get throws(SQLiteError) {
+      let start = try firstBytes(19)
+      guard start.prefix(Self.startOfADatabase.count) == Self.startOfADatabase[...] else {
+        return .noDatabaseYet
+      }
+      return start[18] == 2 ? .databaseInWAL : .databaseNotInWAL
+    }
+  }
 
   /// On a FAT or exFAT volume on an Apple system SQLite writes this byte into an empty file as it opens it (`findInodeInfo`),
   /// and on every system it takes a file of one byte for an empty one (`unixFileSize`).
@@ -1350,32 +1419,28 @@ struct ReadLimit: Sendable {
         && (reason == ENOTDIR || FileLayer.resolved(path) != nil)
       if isMissing { throw Self.refusedAsNoFile(path) }
       let log = Self.log(ofDatabaseAt: path)
-      throw .cannotOpen(
-        path: path, log: log,
-        SQLiteFailure(
-          code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
-          busyTimeout: busyTimeout, log: log))
+      let failure = SQLiteFailure(
+        code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
+        busyTimeout: busyTimeout, log: log)
+      if reason == EACCES || reason == EPERM,
+        let why = FileLayer.resolved(path).flatMap(FileLayer.hindrance(atTheDatabase:))
+      {
+        throw .cannotOpen(
+          path: path, log: log, failure.adding(": \(why)").withWordsThatSayWhatToDo())
+      }
+      throw .cannotOpen(path: path, log: log, failure)
     }
     unsafe handle = unsafe opened
     noteItsFile()
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
     unsafe sqlite3_set_authorizer(handle, authorize, box)
-    // PRAGMA busy_timeout reads 0 with a handler of the connection's own
-    unsafe sqlite3_busy_handler(
-      handle, waitForTheLock, unsafe Unmanaged.passUnretained(busyWait).toOpaque())
+    waitForLocks()
     // until every check has passed: a refused file and the log beside it stay as they are
     setCopiesLogOnClose(false)
     do throws(SQLiteError) {
       if writer {
         try refuseNonDatabase(at: path, file: file)
         let mode = try pragma("PRAGMA journal_mode = WAL", during: .open)
-        // SQLite opens a file it may not write for reading alone, and says so only at the first write
-        guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
-          throw Self.refusedToOpen(
-            path, log: ownLog,
-            saying: "this process may read the file but not write it: make the file writable",
-            busyTimeout: busyTimeout)
-        }
         guard mode == "wal" else {
           throw Self.refusedToOpen(
             path, log: ownLog,
@@ -1395,6 +1460,7 @@ struct ReadLimit: Sendable {
               "another program put the file into journal mode \(modeOnceRead) while this open was under way, after it had put it into WAL: have every program that uses the file leave it in WAL, and open it again",
             busyTimeout: busyTimeout)
         }
+        try refuseWhereNothingCanBeWritten(to: path)
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
@@ -1407,12 +1473,74 @@ struct ReadLimit: Sendable {
     setCopiesLogOnClose(true)
   }
 
+  /// SQLite opens a log and a `-shm` file that it may only read as if all were well, and refuses each write then. What it says of the
+  /// connection (`sqlite3_db_readonly`) is of the database's own file alone, and the system's word for the two by their paths is not
+  /// of the files that SQLite has open: a process shares one `-shm` file, opened as it could be then. So SQLite itself is asked, by a
+  /// transaction that is begun as a write begins and is rolled back: it writes no byte, and holds the write lock meanwhile alone.
+  ///
+  /// SQLite looks whether it may write before it asks for that lock. So where another program holds the lock the answer is there
+  /// already: the open goes on, and waits for none.
+  private func refuseWhereNothingCanBeWritten(to path: String) throws(SQLiteError) {
+    unsafe sqlite3_busy_handler(handle, nil, nil)
+    defer { waitForLocks() }
+    do throws(SQLiteError) {
+      try control("BEGIN IMMEDIATE", during: .open)
+    } catch .busy {
+      return
+    } catch .failed(let cause) where cause.code == SQLITE_READONLY {
+      throw Self.refusedToOpen(
+        path, log: ownLog,
+        saying:
+          "this process may read the database and can write nothing to it. No row was changed, in the database's own file or in its log. Do not delete the -wal for this, as it can have rows that are in no other file: \(FileLayer.whyNoneIsWritten(beside: pathOfItsFile))",
+        busyTimeout: busyTimeout)
+    }
+    rollbackIfOpen()
+  }
+
+  /// By a handler of the package's own: PRAGMA busy_timeout reads 0 with one.
+  private func waitForLocks() {
+    unsafe sqlite3_busy_handler(
+      handle, waitForTheLock, unsafe Unmanaged.passUnretained(busyWait).toOpaque())
+  }
+
+  /// The refusal of an open that has the database's own file open and sound, and not what SQLite needs beside it. `cause` is SQLite's,
+  /// where it was asked.
+  private func refusedForWhatIsBeside(_ path: String, why: String, cause: SQLiteFailure? = nil)
+    -> SQLiteError
+  {
+    Self.refusedForWhatIsBeside(
+      path, log: ownLog,
+      saying:
+        "SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path",
+      why: why, cause: cause, busyTimeout: busyTimeout)
+  }
+
+  private static func refusedForWhatIsBeside(
+    _ path: String, log: String, saying words: String, why: String, cause: SQLiteFailure?,
+    busyTimeout: Duration
+  ) -> SQLiteError {
+    let cause =
+      cause
+      ?? SQLiteFailure(
+        code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
+        message: unsafe String(cString: sqlite3_errstr(SQLITE_CANTOPEN)), sql: "", step: .open,
+        busyTimeout: busyTimeout, log: log)
+    // what is not to be done stands before the paths, whose length nothing bounds: a log can cut the end off
+    return .cannotOpen(
+      path: path, log: log,
+      cause.adding(
+        ": \(words), and delete none beside it: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again. What hinders it: \(why)"
+      ).withWordsThatSayWhatToDo())
+  }
+
   /// SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's. SQLite has the
   /// database's own file open by then, so a file that it could not open is one beside it: the log, the `-shm` file or a journal. Its
   /// own words do not say so, nor why. Where the database's own file is not at the path any more, that alone is told.
   func refusalToOpen(_ path: String, for error: SQLiteError) -> SQLiteError {
     switch error {
-    case .failed(let cause) where cause.code == SQLITE_CANTOPEN:
+    // the second where the folder may not be written: SQLITE_READONLY_DIRECTORY, a macro Swift is not given
+    case .failed(let cause)
+    where cause.code == SQLITE_CANTOPEN || cause.extendedCode == SQLITE_READONLY | (6 << 8):
       let reason = unsafe sqlite3_system_errno(handle)
       // what hinders the file beside it is of no use to a person then, and a start by it would cost rows
       guard itsFile.isStillThere else {
@@ -1421,11 +1549,8 @@ struct ReadLimit: Sendable {
       if reason == ENAMETOOLONG, let words = FileLayer.wordsOfANameTooLong(path) {
         return Self.refusedAsTooLong(path, log: ownLog, saying: words, busyTimeout: busyTimeout)
       }
-      return .cannotOpen(
-        path: path, log: ownLog,
-        cause.adding(
-          ": SQLite has the database's own file open, and could not open or make a file beside it: \(FileLayer.whyNoneIsOpened(beside: pathOfItsFile, reason: reason)). Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file"
-        ).withWordsThatSayWhatToDo())
+      return refusedForWhatIsBeside(
+        path, why: FileLayer.whyNoneIsOpened(beside: pathOfItsFile, reason: reason), cause: cause)
     case .failed(let cause), .busy(let cause):
       return .cannotOpen(path: path, log: ownLog, cause)
     default: return error
