@@ -1738,15 +1738,17 @@ row after the last one that you have can be missing.
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
    what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
-   ends a text at its first byte of zero, and says nothing, so tell the owner too that such a text can be cut, as is one of
-   which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you made
-   out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
+   ends a text at its first NUL, the character 0, and says nothing, so tell the owner too that such a text can be cut, as is
+   one of which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you
+   made out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
    and the column `"x"`, each with the whole text in `hex`:
-   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr(CAST("x" AS BLOB), x'00');`. On a damaged table it
-   ends with an error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`,
-   and around that page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds
-   of `00` on end: these are a missing page, and the owner says what becomes of that text. Then go on as is said above these
-   steps.
+   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr("x", char(0));`. On a damaged table it ends with an
+   error at the first damaged page: ask for a range of keys at a time then, by `AND "id" BETWEEN 1 AND 1000`, and around that
+   page for each key. Write it back as `CAST(x'0A6C007A' AS TEXT)`, with that hex, but where it has hundreds of `00` on end:
+   these are a missing page, and the owner says what becomes of that text. The hex is in the encoding of the database, which
+   `rows.db` has too. In a database of UTF-16 the statement does not name a text that is no valid one, in which a NUL follows
+   a half of a surrogate pair without its other half: `.recover` does not cut that one, and changes the two into another
+   character. Then go on as is said above these steps.
 
 ## Write copied rows into a backup
 
