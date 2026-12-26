@@ -264,6 +264,8 @@ import Testing
       "SELECT 1 FROM \"t\" AS like, (\([2, 3])) AS match",
       "SELECT 1 FROM \"t\", (\([2, 3])) like, (\([2, 3])) glob WHERE \"t\".match",
       "SELECT like(\"x\", (\([2, 3]))) FROM \"t\"",
+      "SELECT offset, (\([2, 3])) FROM \"t\" LIMIT 1 OFFSET 0",
+      "SELECT 1 FROM \"t\" AS offset, (\([2, 3])) AS \"more\" WHERE offset.offset = 1",
     ] as [SQL])
   func aStatementWithNamesThatAreWordsOfTheRefusalsIsValidAndNotRefused(_ sql: SQL) async throws {
     let tokens = SQL.tokens(of: sql.pieces)
@@ -279,7 +281,7 @@ import Testing
       let made = try unsafe otherConnection(
         folder.appending(path: "a.db").path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
         running:
-          "CREATE TABLE \"t\" (\"x\", partition, asc, desc, nulls, window, rows, range, groups, like, glob, match)"
+          "CREATE TABLE \"t\" (\"x\", partition, asc, desc, nulls, window, rows, range, groups, like, glob, match, offset)"
       )
       defer { unsafe sqlite3_close_v2(made) }
       var statement: OpaquePointer?
@@ -377,6 +379,16 @@ import Testing
       "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids))",
       "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) IS 3",
       "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) NOT IN (3)",
+      // no test for NULL: what is in the parentheses begins with NULL, and is 1
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS (NULL OR 1)",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS ((NULL) OR 1)",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS (NULL IS NULL)",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS NOT (NULL OR 1)",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS NOT DISTINCT FROM (NULL OR 1)",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) IS (NULL OR 1)",
+      // the one character that escapes, also where the LIKE is compared
+      "SELECT 1 FROM \"t\" WHERE \"x\" LIKE '1a' ESCAPE (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE \"x\" LIKE '1a' escape (\(ids)) = 1",
       // not of the list alone: the sum, and whether the comparison is NULL
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) + 1",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) IS NULL",
@@ -410,6 +422,8 @@ import Testing
       "SELECT 1, (\(ids)) LIKE \"x\" FROM \"t\"", "SELECT coalesce((\(ids)) = \"x\", 0) FROM \"t\"",
       "SELECT 1 FROM \"t\" GROUP BY \"x\" HAVING (\(ids)) = \"x\"",
       "SELECT 1 FROM \"t\" ORDER BY (\(ids)) = \"x\"",
+      "SELECT 1 FROM \"t\" LIMIT (\(ids)) = 2", "SELECT 1 FROM \"t\" LIMIT 1 OFFSET (\(ids)) = 2",
+      "SELECT 1 FROM \"t\" LIMIT 1, (\(ids)) = 2",
       "SELECT CASE WHEN (\(ids)) = \"x\" THEN 1 ELSE 0 END FROM \"t\"",
       "UPDATE \"t\" SET \"x\" = 1 WHERE (\(ids)) = \"x\"",
       // the sum is what is compared, and it is of the first element alone
@@ -444,6 +458,9 @@ import Testing
       "SELECT 1 WHERE 0 OR (\(ids)) ISNULL", "SELECT 1 WHERE (\(ids)) NOTNULL",
       "SELECT 1 WHERE (\(ids)) NOT NULL", "SELECT 1 WHERE ((\(ids))) IS NOT DISTINCT FROM NULL",
       "SELECT 1 WHERE (\(ids)) IS DISTINCT FROM NULL", "SELECT (\(ids)) IS (NULL)",
+      "SELECT (\(ids)) IS ((NULL)) = 1", "SELECT 1 WHERE (\(ids)) IS NOT (NULL) OR 0",
+      "SELECT 1 WHERE 1 AND (\(ids)) IS NOT DISTINCT FROM (NULL) AND 1",
+      "SELECT 1 WHERE ((\(ids)) IS NULL) IS 1", "SELECT (\(ids)) IS (NOT NULL)",
       "SELECT 1 WHERE (\(ids)) COLLATE NOCASE IS NULL",
       // what stands before the list takes it whole, whatever follows
       "SELECT 1 FROM \"t\" WHERE \"x\" IN (\(ids)) = 1",

@@ -170,9 +170,15 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     guard let first = tokens.first else { return false }
     if first.isWord(among: ["ISNULL", "NOTNULL"]) { return true }
     // of IS NOT DISTINCT FROM (NULL), all that can stand before the NULL
-    return tokens.first {
-      !$0.isWord(among: ["IS", "NOT", "DISTINCT", "FROM"]) && $0 != .mark(UInt8(ascii: "("))
-    }?.isWord("NULL") ?? false
+    let before = tokens.prefix {
+      $0.isWord(among: ["IS", "NOT", "DISTINCT", "FROM"]) || $0 == .mark(UInt8(ascii: "("))
+    }
+    let rest = tokens.dropFirst(before.count)
+    guard rest.first?.isWord("NULL") == true else { return false }
+    // with more in the parentheses it can have a value, as (NULL OR 1) has
+    let open = before.count { $0 == .mark(UInt8(ascii: "(")) }
+    let closing = rest.dropFirst().prefix(open)
+    return closing.count == open && closing.allSatisfy { $0 == .mark(UInt8(ascii: ")")) }
   }
 
   /// Whether an operator is next that compares the one value before it: a comparison, a LIKE, a GLOB, a MATCH, a BETWEEN or an
@@ -210,17 +216,17 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     case .mark(let mark): mark != UInt8(ascii: ".") && mark != UInt8(ascii: ")")
     case let word?:
       word.isWord(among: [
-        "SELECT", "DISTINCT", "ALL", "WHERE", "ON", "HAVING", "BY", "LIMIT", "RETURNING", "OR",
-        "NOT",
-        "CASE", "WHEN", "THEN", "ELSE",
+        "SELECT", "DISTINCT", "ALL", "WHERE", "ON", "HAVING", "BY", "LIMIT", "OFFSET", "RETURNING",
+        "OR", "NOT", "CASE", "WHEN", "THEN", "ELSE",
       ])
     case nil: false
     }
   }
 
-  /// Whether the last token ends a comparison, a LIKE, a GLOB or a MATCH, or is the BETWEEN or the AND before a bound. Which
-  /// AND is a BETWEEN's is not told: SQLite takes one value after any other too, and asks whether that is 0. So the list in
-  /// `BETWEEN 1 AND (…) IS NULL`, where the bound is the list alone, is taken for one that is asked whether it is empty.
+  /// Whether the last token ends a comparison, a LIKE, a GLOB or a MATCH, or is the ESCAPE of one, or the BETWEEN or the AND
+  /// before a bound. Which AND is a BETWEEN's is not told: SQLite takes one value after any other too, and asks whether that is 0.
+  /// So the list in `BETWEEN 1 AND (…) IS NULL`, where the bound is the list alone, is taken for one that is asked whether it is
+  /// empty.
   private static func takesOneValueNext(
     after tokens: some BidirectionalCollection<Token>
   ) -> Bool {
@@ -233,7 +239,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     case .mark(UInt8(ascii: ">")):
       return before != .mark(UInt8(ascii: ">")) && before != .mark(UInt8(ascii: "-"))
     case let word?:
-      return word.isWord(among: ["IS", "LIKE", "GLOB", "MATCH", "BETWEEN", "AND"])
+      return word.isWord(among: ["IS", "LIKE", "GLOB", "MATCH", "ESCAPE", "BETWEEN", "AND"])
         || word.isWord("NOT") && before?.isWord("IS") == true
         // of IS DISTINCT FROM and IS NOT DISTINCT FROM: in a SELECT DISTINCT a column stands between the two
         || word.isWord("FROM") && before?.isWord("DISTINCT") == true

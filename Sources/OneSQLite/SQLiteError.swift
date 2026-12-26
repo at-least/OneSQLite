@@ -292,13 +292,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// A list in parentheses beside an operator that takes one value there, where SQLite would use its first element alone and
   /// an empty list as NULL:
   /// - right after `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=`, `IS`, `IS NOT`, `IS DISTINCT FROM`, `IS NOT DISTINCT FROM`,
-  ///   `LIKE`, `GLOB`, `MATCH`, `BETWEEN` or `AND`, whatever else stands after the list: `= (\(ids)) + 1` too;
-  /// - right before one of these but `AND`, or before `IN`, or the `NOT` of one, as `(\(ids)) = "x"`, whatever other operator
+  ///   `LIKE`, `GLOB`, `MATCH`, `ESCAPE`, `BETWEEN` or `AND`, whatever else stands after the list: `= (\(ids)) + 1` too;
+  /// - right before one of these but `ESCAPE` and `AND`, or before `IN`, or the `NOT` of one, as `(\(ids)) = "x"`, whatever other operator
   ///   stands before the list: `1 + (\(ids)) = "x"` too.
   ///
   /// The fix is the same for both: the list to the right of an `IN`, as `"x" IN (\(ids))`.
   ///
-  /// `(\(ids)) IS NULL`, and each other test for NULL, asks whether the list is empty, and is taken, after an `AND` too. So is a
+  /// `(\(ids)) IS NULL`, and each other test for NULL, asks whether the list is empty, and is taken, after an `AND` too. The NULL
+  /// may stand in parentheses, with nothing else in them: `(\(ids)) IS (NULL OR 1)` compares with 1, and is refused. Taken is also a
   /// list that what stands before it takes whole, as an `IN`, an `EXISTS`, a `FROM` or the name of a function, also where a
   /// comparison follows it: `"x" IN (\(ids)) = 1`. And so is one beside no other operator than `+`, `||`, `OR`, `->` or another
   /// that is not named here. Refused is also the SELECT that a list is written as, where the caller wrote it by hand:
