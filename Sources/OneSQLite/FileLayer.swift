@@ -77,23 +77,53 @@ package enum FileLayer {
     }
   }
 
-  /// What is no file at a path where SQLite has one beside the database's own at `resolved`, and what to do about it. Nil where each
-  /// is a file, a link or not there. Asked before SQLite opens any of them, as it does not refuse each of these: a folder at `-shm` it
-  /// takes for a file that may not be written, a pipe at `-wal` for an empty log, which its last close then deletes, and of a folder at
-  /// `-journal` it says "disk I/O error" alone. Its open of a pipe at `-journal` waits until another program writes to it.
+  /// What the database's own file holds, as far as it says what SQLite does with the files beside it at its first statements.
+  enum Holding {
+    case databaseInWAL
+    case databaseNotInWAL
+    /// Nothing, or what a first start that was cut short leaves: SQLite deletes a log and a journal beside it, or takes the file back by
+    /// the journal.
+    case noDatabaseYet
+  }
+
+  /// What at a path beside the database's own file at `resolved` SQLite cannot use, and what to do about it. Nil where nothing is seen to
+  /// hinder it. Asked before SQLite opens any of them, as it does not refuse each of these: a folder at `-shm` it takes for a file that
+  /// may not be written, a pipe at `-wal` for an empty log, which its last close then deletes, and of a folder at `-journal` it says
+  /// "disk I/O error" alone. Its open of a pipe at `-journal` waits until another program writes to it.
   ///
-  /// With it, of a database that is not in WAL, a journal that this process may not read and write: SQLite writes one as it puts the
-  /// database into WAL, and there it said "disk I/O error" and deleted one that held nothing.
-  static func whatHindersTheFirstStatement(beside resolved: [CChar], isInWAL: Bool) -> String? {
-    let hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
+  /// With it, of a database that is not in WAL, the rights to all three, and to the folder: SQLite puts the database into WAL and opens
+  /// the log and the `-shm` file after that, so it was refused once its file was changed, and the program that had it open could write
+  /// nothing more. Of a journal that may only be read SQLite said "disk I/O error" there, and deleted one that held nothing. Where no
+  /// database is yet the `-shm` file alone is as it was by the time that SQLite opens it.
+  static func whatHindersTheFirstStatement(beside resolved: [CChar], holding: Holding) -> String? {
+    let isInWAL = holding == .databaseInWAL
+    var hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
       let file = path(suffix, beside: resolved)
       var found = stat()
-      guard unsafe lstat(file, &found) == 0, found.st_mode & S_IFMT != S_IFLNK,
-        whatIsNoFile(found) != nil || suffix == "-journal" && !isInWAL
-      else { return nil }
-      return hindrance(at: file, found)
+      guard unsafe lstat(file, &found) == 0 else { return nil }
+      let isRightNeeded = holding == .databaseNotInWAL || !isInWAL && suffix == "-shm"
+      let isAsked =
+        found.st_mode & S_IFMT == S_IFLNK ? !isInWAL : isRightNeeded || whatIsNoFile(found) != nil
+      return isAsked ? hindrance(at: file, found) : nil
+    }
+    let folder = folder(of: resolved)
+    if !isInWAL, let reason = refusal(of: W_OK | X_OK, at: folder) {
+      hindered.append(
+        "this process may not make and delete files in the folder `\(text(of: folder))` (\(unsafe String(cString: strerror(reason)))), as SQLite does with a journal to put a database into WAL: \(wayToWrite(inAFolderRefusedFor: reason))"
+      )
     }
     return hindered.isEmpty ? nil : hindered.joined(separator: "; ")
+  }
+
+  /// The path of the folder that the file at `resolved` is in: its bytes and the 0 that ends them.
+  private static func folder(of resolved: [CChar]) -> [CChar] {
+    let end = resolved.lastIndex(of: CChar(UInt8(ascii: "/"))) ?? 0
+    return Array(resolved.prefix(max(end, 1))) + [0]
+  }
+
+  private static func wayToWrite(inAFolderRefusedFor reason: Int32) -> String {
+    reason == EROFS
+      ? wayToWriteOnADiskForReadingAlone : "give it the right to write in the folder"
   }
 
   /// `hindrance(at:_:)` of a database's own file, by the path that SQLite makes of it: nil too where the system does not say what is
@@ -194,14 +224,9 @@ package enum FileLayer {
       if let hindrance = hindrance(at: file, found) { hindered.append(hindrance) }
     }
     if !missing.isEmpty {
-      let folder =
-        Array(resolved.prefix(through: resolved.lastIndex(of: CChar(UInt8(ascii: "/"))) ?? 0)) + [0]
-      if let reason = refusal(of: W_OK | X_OK, at: folder) {
-        let way =
-          reason == EROFS
-          ? wayToWriteOnADiskForReadingAlone : "give it the right to write in the folder"
+      if let reason = refusal(of: W_OK | X_OK, at: folder(of: resolved)) {
         hindered.append(
-          "no file is at \(missing.joined(separator: " and at ")), and this process may not make one in that folder (\(unsafe String(cString: strerror(reason)))): \(way)"
+          "no file is at \(missing.joined(separator: " and at ")), and this process may not make one in that folder (\(unsafe String(cString: strerror(reason)))): \(wayToWrite(inAFolderRefusedFor: reason))"
         )
       }
     }

@@ -1250,9 +1250,9 @@ struct ReadLimit: Sendable {
         path, log: ownLog, saying: Words(why),
         busyTimeout: busyWait.timeout)
     }
-    // before SQLite opens the log and the `-shm` file, which it does in the next statement
+    // before SQLite opens the log and the `-shm` file, or puts the database into WAL, which it does in the next statements
     if let why = FileLayer.whatHindersTheFirstStatement(
-      beside: pathOfItsFile, isInWAL: try isInWALOrNoDatabaseYet)
+      beside: pathOfItsFile, holding: try whatItsFileHolds)
     {
       throw refusedForWhatIsBeside(path, why: why)
     }
@@ -1269,13 +1269,14 @@ struct ReadLimit: Sendable {
   private static let startOfADatabase = Array("SQLite format 3\0".utf8)
 
   /// By the byte at 18 of the file, the version that a program needs to write it, which is 2 of a database in WAL
-  /// (https://sqlite.org/fileformat.html, 1.3.3). True of a file without the first page of a database too, as a first start that was
-  /// cut short leaves it: SQLite deletes the journal beside it, or takes the file back by it.
-  private var isInWALOrNoDatabaseYet: Bool {
+  /// (https://sqlite.org/fileformat.html, 1.3.3).
+  private var whatItsFileHolds: FileLayer.Holding {
     get throws(SQLiteError) {
       let start = try firstBytes(19)
-      return start.prefix(Self.startOfADatabase.count) != Self.startOfADatabase[...]
-        || start[18] == 2
+      guard start.prefix(Self.startOfADatabase.count) == Self.startOfADatabase[...] else {
+        return .noDatabaseYet
+      }
+      return start[18] == 2 ? .databaseInWAL : .databaseNotInWAL
     }
   }
 

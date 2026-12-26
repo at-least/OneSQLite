@@ -79,10 +79,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   database's own: it is refused where one of the three may only be read, and where a folder or a pipe is at the path of the
   log or of the `-shm` file. So is a database with a folder or a pipe at the path of its journal (`-journal`), and one that is
   not in WAL with a journal there that this process may not read and write: that can be what brings the database back whose
-  program was killed in a write, and is to be kept. The words name the file, whose it is and its permissions, or what stands there. The open changes no
-  row and deletes nothing. A folder that this process may not write is no hindrance while all three files are there, and is
-  one where the log or the `-shm` file has to be made. That another program is writing at that moment is none either, and the
-  open does not wait for it.
+  program was killed in a write, and is to be kept. The words name the file, whose it is and its permissions, or what stands
+  there. The open changes no row and deletes nothing, and changes no byte of a database that is not in WAL: it asks all this
+  before it puts the database into WAL. The documentation of `SQLiteError.cannotOpen` says what can still refuse an open after
+  that. A folder that this process may not write is no hindrance to a database in WAL while all three files are there. It is one
+  where the log or the `-shm` file has to be made, and to each database that is not in WAL. That another program is writing at that
+  moment is none either, and the open does not wait for it.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's

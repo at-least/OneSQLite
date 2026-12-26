@@ -171,26 +171,112 @@ import Testing
     }
   }
 
-  /// The open puts it into WAL before it finds the `-shm` file, so its own file is not as it was, and the words say so of the rows
-  /// alone.
-  @Test func aDatabaseThatWasNotInWALIsRefusedForItsSharedMemoryWithEachRowAsItWas() async throws {
-    try await withScratch { folder in
-      let path = folder.appending(path: "app.db").path
-      let other = try unsafe otherConnection(
-        path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
-        running: "CREATE TABLE \"t\" (\"x\" INTEGER); INSERT INTO \"t\" VALUES (7)")
-      unsafe sqlite3_close_v2(other)
-      try Data(count: 32768).write(to: URL(filePath: path + "-shm"))
-      try #require(unsafe chmod(path + "-shm", 0o444) == 0)
-      if geteuid() != 0 {
-        let words = try #require(throws: SQLiteError.self) {
-          _ = try SQLiteDatabase(path: path, file: .mustExist)
-        }.description
-        #expect(
-          words.contains("No row was changed, in the database's own file or in its log."),
-          "it says: \(words)")
+  /// A database that is not in WAL, with the row 7, and the connection of another program that has it open. Its journal stays, as in the
+  /// journal mode PERSIST, where `keepsItsJournal`.
+  private func notInWAL(in folder: URL, keepsItsJournal: Bool = false) throws -> (
+    path: String, other: OpaquePointer
+  ) {
+    let path = try realPath(folder) + "/app.db"
+    let other = try unsafe otherConnection(
+      path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+      running: """
+        PRAGMA journal_mode = \(keepsItsJournal ? "PERSIST" : "DELETE");
+        CREATE TABLE "t" ("x" INTEGER); INSERT INTO "t" VALUES (7)
+        """)
+    return unsafe (path, other)
+  }
+
+  /// What is at the path of a file that SQLite needs once the database is in WAL.
+  enum BesideIt: String, CaseIterable, CustomTestStringConvertible {
+    case logThatMayOnlyBeRead, sharedMemoryThatMayOnlyBeRead, sharedMemoryThatMayNotBeRead
+    case sharedMemoryIsALink
+    var testDescription: String { rawValue }
+
+    var end: String { self == .logThatMayOnlyBeRead ? "-wal" : "-shm" }
+
+    func befall(_ file: String) throws {
+      if self == .sharedMemoryIsALink {
+        try FileManager.default.createSymbolicLink(
+          atPath: file, withDestinationPath: "elsewhere")
+        return
       }
-      try #require(unsafe chmod(path + "-shm", 0o600) == 0)
+      try Data(count: 32768).write(to: URL(filePath: file))
+      let mode: mode_t = self == .sharedMemoryThatMayNotBeRead ? 0 : 0o444
+      try #require(unsafe chmod(file, mode) == 0)
+    }
+
+    func hindrance(at file: String) -> String {
+      switch self {
+      case .logThatMayOnlyBeRead, .sharedMemoryThatMayOnlyBeRead:
+        "this process may read `\(file)` and not write it (Permission denied): "
+      case .sharedMemoryThatMayNotBeRead:
+        "this process may not read `\(file)` (Permission denied): "
+      case .sharedMemoryIsALink: "a link is at `\(file)`, and SQLite follows none there: "
+      }
+    }
+  }
+
+  /// The open put it into WAL, and was refused after that: the program that has the database open could write nothing from then on.
+  @Test(arguments: BesideIt.allCases)
+  func aDatabaseThatIsNotInWALIsRefusedForWhatIsBesideItWithNoByteChanged(_ beside: BesideIt)
+    async throws
+  {
+    try await withScratch { folder in
+      let (path, other) = try unsafe notInWAL(in: folder)
+      defer { unsafe sqlite3_close_v2(other) }
+      try beside.befall(path + beside.end)
+      let file = FileManager.default.contents(atPath: path)
+      let isRefused = geteuid() != 0 || beside == .sharedMemoryIsALink
+      if isRefused {
+        let refused = try #require(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        #expect(
+          refused.description.contains(
+            "What hinders it: \(beside.hindrance(at: path + beside.end))"),
+          "it says: \(refused)")
+        #expect(FileManager.default.contents(atPath: path) == file)
+        #expect(
+          try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            == ["app.db", "app.db" + beside.end])
+        // beside a log every program takes the database for one in WAL, whoever opened it before
+        if beside.end == "-shm" {
+          #expect(
+            unsafe sqlite3_exec(other, "INSERT INTO \"t\" VALUES (8)", nil, nil, nil) == SQLITE_OK)
+        }
+      }
+      try FileManager.default.removeItem(atPath: path + beside.end)
+      #expect(try await sums(ofDatabaseAt: path) == [beside.end == "-shm" && isRefused ? 15 : 7])
+    }
+  }
+
+  /// SQLite can write into a journal that is there, and so changed the file, and could not delete the journal after that.
+  @Test(arguments: [false, true])
+  func aDatabaseThatIsNotInWALIsRefusedForItsFolderWithNoByteChanged(_ isItsJournalThere: Bool)
+    async throws
+  {
+    try await withScratch { folder in
+      let home = folder.appending(path: "home")
+      try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+      let (path, other) = try unsafe notInWAL(in: home, keepsItsJournal: isItsJournalThere)
+      unsafe sqlite3_close_v2(other)
+      let names = try FileManager.default.contentsOfDirectory(atPath: home.path)
+      #expect(names.contains("app.db-journal") == isItsJournalThere)
+      let file = FileManager.default.contents(atPath: path)
+      try #require(unsafe chmod(home.path, 0o500) == 0)
+      // withScratch cannot delete it shut
+      defer { #expect(unsafe chmod(home.path, 0o700) == 0) }
+      if geteuid() != 0 {
+        let refused = try #require(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        #expect(
+          refused.description.hasSuffix(
+            "What hinders it: this process may not make and delete files in the folder `\(try realPath(home))` (Permission denied), as SQLite does with a journal to put a database into WAL: give it the right to write in the folder"
+          ), "it says: \(refused)")
+        #expect(FileManager.default.contents(atPath: path) == file)
+      }
+      try #require(unsafe chmod(home.path, 0o700) == 0)
       #expect(try await sums(ofDatabaseAt: path) == [7])
     }
   }

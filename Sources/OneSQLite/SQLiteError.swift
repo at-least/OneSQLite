@@ -426,11 +426,18 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// A database that this process may read and can write nothing to is refused too, as each write of it would fail: where its own
   /// file may not be written, and where the log or the `-shm` file beside it may only be read, or what is at the path of one is no
-  /// file. So is one with something at the path of its journal (`-journal`) that is no file, or with a journal there that SQLite needs
-  /// and this process may not read and write. It needs one of each database that is not in WAL: that can be the journal of a write
-  /// that did not end, without which the database is not whole. The words name which file it is, whose it is and its permissions, or
-  /// what stands there. No row is changed by such an open, though it can have put the database into WAL, and nothing is deleted. Where another connection holds the write lock at that moment, the open does not wait for it and goes on. The
-  /// failure has no value for this: a program can do nothing else about it than about every open that the system refuses.
+  /// file. So is one with something at the path of its journal (`-journal`) that is no file. A database that is not in WAL is refused
+  /// also with a journal there that this process may not read and write, as that can be the journal of a write that did not end, without
+  /// which the database is not whole, and in a folder in which this process may make no file, whichever files are there. The words name
+  /// which file it is, whose it is and its permissions, or what stands there. Where another connection holds the write lock at that
+  /// moment, the open does not wait for it and goes on. The failure has no value for this: a program can do nothing else about it than
+  /// about every open that the system refuses.
+  ///
+  /// No row is changed by such an open and nothing is deleted, and of a database that is not in WAL no byte of the file is changed: all of
+  /// this is asked before the open puts it into WAL. What refuses an open after that leaves the database in WAL, with every row, which the
+  /// programs that have it open meet too. It is so where the disk has no room for the log or the `-shm` file, where this process may
+  /// open no more files or start no more threads, where a right was taken away or something put beside the file since it was asked, and
+  /// where another program changed the files or the journal mode while the open was under way.
   ///
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
