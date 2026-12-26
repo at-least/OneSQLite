@@ -326,6 +326,36 @@ import Testing
     }
   }
 
+  /// The first write of both is one of the schema's own table. A DROP TABLE writes to `children` too, by the key's action, and that
+  /// name is before `parents`, as `sqlite_master` is before `t`.
+  @Test(arguments: [
+    (
+      "SELECT \"id\" FROM \"parents\" UNION ALL SELECT \"id\" FROM \"children\"",
+      "DROP TABLE \"parents\"", "parents"
+    ),
+    (
+      "SELECT \"x\" FROM \"t\" UNION ALL SELECT \"rootpage\" FROM \"sqlite_schema\"",
+      "ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER", "t"
+    ),
+  ])
+  func aDropOrAnAlterationWhileSeveralTablesThatItWritesAreReadNamesItsOwn(
+    _ read: String, _ write: String, _ table: String
+  ) async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        let (read, write) = (SQL(trusted: read), SQL(trusted: write))
+        #expect(
+          throws: SQLiteError.writeOfWhatIsRead(sql: write.text, table: table, readBy: read.text)
+        ) {
+          try tx.forEachRow(read) { _ in try tx.execute(write) }
+        }
+        try tx.execute(write)
+      }
+      await db.close()
+    }
+  }
+
   /// By the parse alone it is the table's name: what the documentation names, with its way out.
   @Test func aWriteToTheTableWhoseNameAMaterializedCTEHasIsRefusedAndRunsByAnotherName()
     async throws
