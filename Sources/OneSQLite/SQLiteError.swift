@@ -68,16 +68,16 @@ public struct SQLiteFailure: Hashable, Sendable {
   ///
   /// Nil in any other failure, and also where the database's file itself was moved, deleted or replaced during the open, so
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
-  /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone. One that is
-  /// refused for another reason, as that the system gave a connection no thread, tells that reason, and does not say that the file
-  /// is another or gone: `filesChangedDuringTheOpen` alone says it then, as it does in each case named here. Where the file was
-  /// away only for the moment in which the log was to be copied, and nothing else refused the
-  /// open, this stands here and says by `SQLiteLostLog.Writes.notCopied` that nothing was copied.
+  /// tell. Nothing was copied then. The words of the failure say what became of the file, and `filesChangedDuringTheOpen` is true.
+  /// Where the file was away only for the moment in which the log was to be copied, this stands here and says by
+  /// `SQLiteLostLog.Writes.notCopied` that nothing was copied.
   public private(set) var lostLog: SQLiteLostLog?
   /// Of an open that is refused (`SQLiteError.cannotOpen`): that it saw the database's files change under it. The file, its log
   /// (`-wal`) or its `-shm` file was moved or deleted meanwhile, or another was put in its place, if only for a time, or a link in
   /// the path was pointed elsewhere. It is true wherever `lostLog` is not nil, and also where the file itself was taken, of which
-  /// `lostLog` says nothing, and beside every other reason for the refusal: the words of the failure can tell that reason alone.
+  /// `lostLog` says nothing, and beside every other reason for the refusal. The words of the failure begin with the change, with what is
+  /// not to be done now and with the link to the steps, whatever else refused the open: that comes last, for once the steps are taken,
+  /// and the `code` is of that. `SQLiteError.addressOfTheSteps` gives the address of these steps.
   ///
   /// **A program that meets true opens nothing at that path again by itself**, neither at once nor when it is started the next
   /// time, and puts no file there: the next open can succeed, by another file or without the last writes, and what is written
@@ -190,10 +190,13 @@ public struct SQLiteFailure: Hashable, Sendable {
     return told
   }
 
-  /// The words of the lost log come first, with what is not to be done now and the steps, and this failure's own come last: they can
-  /// be long, and a log can cut the words.
-  func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
-    let words: Words = "\(lostLog.words). What else refused the open: \(ownWords)"
+  /// As the failure of an open that saw its files change, beside what this one says. `words`, of the change, come first, with what is
+  /// not to be done now and the steps, and this failure's own come last: they can be long, and a log can cut the words, and what they
+  /// say to do is not for now. Of a file that is no database they would lead to other steps, for the file that was there before.
+  func ofAnOpenWhoseFilesChanged(saying words: Words, lostLog: SQLiteLostLog?) -> SQLiteFailure {
+    let own: Words = isNotADatabase ? "the file that it had opened holds no database" : ownWords
+    let words: Words =
+      "\(words). What else refused the open, to be seen to once the steps are taken: \(own)"
     var told = self
     told.message = words.text
     told.stepsOfTheMessage = words.steps
@@ -202,11 +205,8 @@ public struct SQLiteFailure: Hashable, Sendable {
     return told
   }
 
-  /// Its words stay as they are, which tell what else refused the open.
-  func ofAnOpenWhoseFilesChanged() -> SQLiteFailure {
-    var told = self
-    told.filesChangedDuringTheOpen = true
-    return told
+  func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
+    ofAnOpenWhoseFilesChanged(saying: lostLog.words, lostLog: lostLog)
   }
 
   func withWordsThatSayWhatToDo() -> SQLiteFailure {
@@ -442,13 +442,13 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
-  /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the failure's `filesChangedDuringTheOpen`
+  /// path path elsewhere, or deleted the log or the `-shm` file or put another in its place: the failure's `filesChangedDuringTheOpen`
   /// is true then, by which a program tells this refusal from every other, the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where
   /// a read of another connection held some back, or where nothing was copied, as the file was away for that moment. It does so
-  /// on every way out once the writer is open, also where the words tell another failure after the lost log. But where the open had read the
+  /// on every way out once the writer is open, also where the words tell another reason after the lost log. But where the open had read the
   /// file with that log and found it damaged or no database, it writes nothing into it, as a sound backup that was put beside the
   /// log of another gives that word too: the writes of such a log are gone with the open, also where they did belong to the
   /// file, unless another program has it open. The failure that the words end with then is never one with
@@ -647,10 +647,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.ownWords)"
       } else if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.ownWords)"
-      } else if failure.lostLog != nil {
-        // the message begins with what is safe for the rows of that log, which the code's own way out, as to end a program, can
-        // lose, and ends in what else refused the open
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.ownWords)\(failure.reasonBesideALostLog)"
+      } else if failure.filesChangedDuringTheOpen {
+        // the message begins with what is safe for the rows, which the code's own way out, as to end a program, can lose, and ends in
+        // what else refused the open
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.ownWords)\(failure.reasonBesideChangedFiles)"
       } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock\(failure.throughTheWait): end the program that has the file open, or open again"
       } else if let steps = failure.stepsOnOpening {
@@ -755,8 +755,8 @@ extension SQLiteFailure {
   private static let whatHeldTheIndex =
     "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers"
 
-  /// Of an open that also lost the log: what the code tells beyond SQLite's words, as `, as …`, and not what to do about it.
-  fileprivate var reasonBesideALostLog: String {
+  /// Of an open that also saw its files change: what the code tells beyond SQLite's words, as `, as …`, and not what to do about it.
+  fileprivate var reasonBesideChangedFiles: String {
     switch code {
     case SQLITE_BUSY: ", as another connection held its lock\(throughTheWait)"
     case SQLITE_PROTOCOL: ", as \(Self.whatHeldTheIndex)"

@@ -26,6 +26,7 @@ import Testing
     case logLost, logLostAndLinkToAnotherFile, logAwayForATime, sharedMemoryLost
     case logLostAndNoThread, logLostAndALock, logLostAndTheIndexHeld, logLostAndNotCopied
     case logLostAndCopiedInPart, logLostAndAFileBesideHinders
+    case fileGoneAndALock, fileGoneAndNoDatabase, fileGoneAndNoThread
     var testDescription: String { rawValue }
 
     /// What is not to be done before the steps say so.
@@ -70,7 +71,8 @@ import Testing
       case .fileReplaced, .fileGone, .fileAwayForATime, .linkToAnotherFile, .linkToNoFile, .logLost,
         .logLostAndLinkToAnotherFile, .logAwayForATime, .sharedMemoryLost, .logLostAndNoThread,
         .logLostAndALock, .logLostAndTheIndexHeld, .logLostAndNotCopied, .logLostAndCopiedInPart,
-        .logLostAndAFileBesideHinders:
+        .logLostAndAFileBesideHinders, .fileGoneAndALock, .fileGoneAndNoDatabase,
+        .fileGoneAndNoThread:
         [
           "let no program open the path", "end none that has the database open",
           "move nothing there",
@@ -110,7 +112,7 @@ import Testing
   /// its log, for `other` beside that.
   private func refusal(
     ofTheOpenOf path: String, lacking lost: Connection.LostBeside?, holding target: String? = nil,
-    once act: () throws -> Void
+    besides other: SQLiteError? = nil, once act: () throws -> Void
   ) async throws -> SQLiteError {
     let folder = URL(filePath: path).deletingLastPathComponent()
     let file = URL(filePath: target ?? path).lastPathComponent
@@ -121,7 +123,8 @@ import Testing
     try reader.openLog()
     try act()
     return SQLiteDatabase.refusal(
-      path, for: .asItWasReplaced(orWhatIsBeside: lost), closing: writer, and: [reader])
+      path, for: other.map(SQLiteDatabase.Refused.by) ?? .asItWasReplaced(orWhatIsBeside: lost),
+      closing: writer, and: [reader])
   }
 
   private func failure(
@@ -202,6 +205,26 @@ import Testing
       return (
         path,
         try await self.refusal(ofTheOpenOf: path, lacking: nil) {
+          try files.removeItem(atPath: path)
+        }
+      )
+    case .fileGoneAndALock, .fileGoneAndNoDatabase, .fileGoneAndNoThread:
+      let other: SQLiteError =
+        switch refusal {
+        case .fileGoneAndALock:
+          atTheOpen(failure(SQLITE_BUSY, "database is locked", .open, at: path)).1
+        case .fileGoneAndNoDatabase:
+          atTheOpen(
+            failure(
+              SQLITE_NOTADB, Self.longWords, .openCheck, at: path, steps: .aFileThatIsNoDatabase)
+          ).1
+        default:
+          Connection.refusedForWantOfAThread(
+            path, reason: EAGAIN, threads: 5, busyTimeout: .seconds(10))
+        }
+      return (
+        path,
+        try await self.refusal(ofTheOpenOf: path, lacking: nil, besides: other) {
           try files.removeItem(atPath: path)
         }
       )

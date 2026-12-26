@@ -187,7 +187,7 @@ import Testing
     ).adding(lostLog)
     #expect(
       SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
-        == "SQLite cannot open `P` (\(extendedCode)): while this open was under way the log beside the file was deleted, or another was put in its place. A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `P`, and the path they call L is `P-wal`. What became of the lost log: this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it. What else refused the open: M\(reason)"
+        == "SQLite cannot open `P` (\(extendedCode)): while this open was under way the log beside the file was deleted, or another was put in its place. A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `P`, and the path they call L is `P-wal`. What became of the lost log: this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it. What else refused the open, to be seen to once the steps are taken: M\(reason)"
     )
   }
 

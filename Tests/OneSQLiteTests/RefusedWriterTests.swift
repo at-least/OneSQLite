@@ -60,7 +60,9 @@ import Testing
       #expect(failure.code == SQLITE_IOERR)
       #expect(try failure.lostLog == lost(path, .copied))
       #expect(
-        failure.message == "\(try lost(path, .copied)). What else refused the open: disk I/O error")
+        failure.message
+          == "\(try lost(path, .copied)). What else refused the open, to be seen to once the steps are taken: disk I/O error"
+      )
       #expect(pragmas.now == at.rawValue, "no statement ran after the one that was refused")
       if isReplaced {
         #expect(

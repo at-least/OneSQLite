@@ -727,7 +727,7 @@ import Testing
         try refused.words
           == (way == .aReaderIsRefused
             ? words(Self.logIsLost, at: path, then: Self.itsLogIsInTheFile)
-              + ". What else refused the open: unable to open database file"
+              + Self.whatElse + "unable to open database file"
             : words(
               Self.isBack + "; " + Self.logIsLost, at: path, then: Self.itsLogIsInTheFile)))
       #expect(try refused.lostLog == lost(path, .copied))
@@ -736,30 +736,130 @@ import Testing
     }
   }
 
-  /// As `SQLiteFailure.lostLog` says: the words and `lostLog` tell of a move only where nothing else refused the open, and
-  /// `filesChangedDuringTheOpen` tells of it beside every other reason.
-  @Test(arguments: [false, true])
-  func anOpenRefusedForAnotherReasonSaysThatItsFileWasMovedByTheValueAlone(_ isTheLogMoved: Bool)
-    async throws
-  {
+  private static let isGone = "the file was moved or deleted, and none is at the path"
+  private static let whatElse =
+    ". What else refused the open, to be seen to once the steps are taken: "
+
+  /// The error of an open of `path` that is refused though its files changed: its words and its address.
+  private func refusal(ofTheOpenOf path: String) throws -> (
+    error: SQLiteError, failure: SQLiteFailure
+  ) {
+    let error = try #require(throws: SQLiteError.self) {
+      _ = try SQLiteDatabase(path: path, file: .mustExist)
+    }
+    guard case .cannotOpen(path, _, let failure) = error else { throw error }
+    try #require(failure.filesChangedDuringTheOpen, "it says: \(error)")
+    let steps = ReadmeSteps.aFileThatWasReplacedDuringTheOpen
+    try #require(error.addressOfTheSteps == steps.address, "it says: \(error)")
+    return (error, failure)
+  }
+
+  /// The code's own way out, as to end the program that has the file open, can lose rows then.
+  @Test(
+    arguments: [
+      (SQLITE_CANTOPEN, "unable to open database file"),
+      (
+        SQLITE_BUSY,
+        "database is locked, as another connection held its lock for the whole wait of 10.0 seconds"
+      ), (SQLITE_IOERR, "disk I/O error"), (SQLITE_NOMEM, "out of memory"),
+    ], [false, true])
+  func anOpenThatAnotherReasonRefusedTooBeginsWithWhatIsNotToBeDoneWhereItsFileWasMoved(
+    _ other: (code: Int32, words: String), _ isTheLogMoved: Bool
+  ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
+      let code = other.code
       VFSByFileName.once(in: folder) {
         guard unsafe rename(path, away) == 0,
           unsafe !isTheLogMoved || rename(path + "-wal", away + "-wal") == 0
         else { return SQLITE_IOERR }
         // as where this process may open no more files
         errno = EMFILE
-        return SQLITE_CANTOPEN
+        return code
       }
-      let refused = try refusalAndLostLog(of: path)
-      #expect(refused.words == "unable to open database file")
-      #expect(refused.lostLog == nil)
+      let (error, failure) = try refusal(ofTheOpenOf: path)
+      #expect(
+        try error.description
+          == "SQLite cannot open `\(path)` (\(code)): "
+          + words(Self.isGone, at: path, then: Self.whatElse + other.words))
+      #expect(failure.code == code)
+      #expect(failure.lostLog == nil)
       if !isTheLogMoved { try #require(unsafe rename(path + "-wal", away + "-wal") == 0) }
       #expect(try await rows(at: away) == [1])
+    }
+  }
+
+  /// SQLite has the file open, and the package looks at what is at its path after that.
+  @Test func anOpenWhoseFileIsReplacedByAFolderSaysSo() async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killedDatabase(
+        VFSByFileName.actedOnOnceOpenedAndAtEachPragma, holding: 1, in: folder)
+      let away = folder.appending(path: "away.db").path
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        guard acts.now == 1 else { return SQLITE_OK }
+        return unsafe rename(path, away) == 0 && mkdir(path, 0o700) == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      #expect(
+        try refusal(ofTheOpenOf: path).error.description
+          == "cannot open `\(path)`: " + words("a folder was put at the path", at: path))
+      try #require(unsafe rmdir(path) == 0)
+      try #require(unsafe rename(away, path) == 0)
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
+  /// The steps for a file that is no database would be the wrong ones: the file at the path is another now.
+  @Test func aFileThatIsNoDatabaseAndWasReplacedDuringTheOpenLeadsToTheStepsOfTheLatter()
+    async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let new = try await killedDatabase("new.db", holding: 2, in: folder)
+      let path = folder.appending(path: VFSByFileName.actedOnOnceOpenedAndAtEachPragma).path
+      try Data("a page of text".utf8).write(to: URL(filePath: path))
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        guard acts.now == 1 else { return SQLITE_OK }
+        return unsafe rename(new, path) == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let (error, failure) = try refusal(ofTheOpenOf: path)
+      #expect(
+        try error.description
+          == "cannot open `\(path)`: "
+          + words(
+            Self.another, at: path,
+            then: Self.whatElse + "the file that it had opened holds no database"))
+      #expect(failure.isNotADatabase)
+    }
+  }
+
+  /// SQLite puts a database into WAL only while its file is at the path, and says so where it was not (SQLITE_READONLY_DBMOVED).
+  @Test func aFileThatSQLiteFoundAwayAndThatIsBackIsToldAsOneThatWasAway() async throws {
+    try await withScratch { folder in
+      let path = try await killedDatabase("app.db", holding: 1, in: folder)
+      let log = try logPath(besideFileAt: path)
+      let failure = try refusal(
+        ofTheOpenOf: path,
+        for: .by(
+          .cannotOpen(
+            path: path, log: log,
+            SQLiteFailure(
+              code: SQLITE_READONLY, extendedCode: 1032,
+              message: "attempt to write a readonly database", sql: "", step: .open,
+              busyTimeout: .seconds(10), log: log)))
+      ) {}
+      #expect(
+        try failure.message
+          == words(
+            Self.isBack, at: path, then: Self.whatElse + "attempt to write a readonly database"))
+      #expect(try await rows(at: path) == [1])
     }
   }
 
