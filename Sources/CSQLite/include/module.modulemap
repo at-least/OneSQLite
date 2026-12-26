@@ -4,5 +4,6 @@ module CSQLite {
   header "checkpoint_on_close.h"
   header "start_thread.h"
   header "short_reads.h"
+  header "log_index.h"
   export *
 }

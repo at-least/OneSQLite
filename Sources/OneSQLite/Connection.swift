@@ -974,6 +974,70 @@ struct ReadLimit: Sendable {
     noteWhatIsBesideIt()
   }
 
+  /// Whether the log that this connection has open is not the one, or not all of it, that the `-shm` file tells of. SQLite looks at the
+  /// log itself only for a page that is in it, and only at that page, so an open beside a log that was deleted under a running program
+  /// goes well where its first read asks for none of those: the reads after it give older rows or fail, and a write goes behind pages that are
+  /// not there, where no later open finds it.
+  ///
+  /// Asked of the memory and the file that SQLite has open, for less than a read costs. No lock: none that a program can have while others
+  /// read holds back the one that empties the log. Told apart by a second look at the header instead:
+  /// - A program that empties the log, or begins it anew, says so in the header before it touches the file, with other salts. So a file
+  ///   that is short, or of other salts, while the header is still of the same salts and tells of pages, was never whole.
+  /// - A program that is writing the header leaves its two copies different, as does one that died of it. SQLite waits for the one and
+  ///   makes the header anew from the log for the other, in the read that is asked of it before the next look.
+  ///
+  /// It cannot tell where the header tells of no page, as after `emptyWriteAheadLog()`: every row is in the file at that time, and what
+  /// the programs write later goes into two logs.
+  private func lacksPagesOfItsLog() throws(SQLiteError) -> Bool {
+    // as often as SQLite itself looks before it gives up (`WAL_RETRY_PROTOCOL_LIMIT`)
+    for _ in 0..<100 {
+      let first = try indexOfItsLog()
+      guard first.is_whole != 0 else {
+        _ = try pragma("PRAGMA schema_version", during: .open)
+        continue
+      }
+      if first.frames == 0 { return false }
+      if try holdsTheLog(of: first) { return false }
+      let second = try indexOfItsLog()
+      if second.is_whole != 0, Self.salts(of: second) == Self.salts(of: first),
+        second.frames >= first.frames
+      {
+        return true
+      }
+    }
+    throw refusalOfTheFile(SQLITE_PROTOCOL, during: .open)
+  }
+
+  private func indexOfItsLog() throws(SQLiteError) -> csqlite_log_index {
+    var index = csqlite_log_index()
+    let code = unsafe csqlite_read_log_index(handle, &index)
+    guard code == SQLITE_OK else { throw refusalOfTheFile(code, during: .open) }
+    return index
+  }
+
+  private static func salts(of index: csqlite_log_index) -> [UInt8] {
+    withUnsafeBytes(of: index.salts) { unsafe Array($0) }
+  }
+
+  /// By the length of the file and its first bytes (https://sqlite.org/fileformat2.html, 4.1).
+  private func holdsTheLog(of index: csqlite_log_index) throws(SQLiteError) -> Bool {
+    let (header, headerOfAFrame) = (32, 24)
+    guard let log = unsafe logThatIsOpen, let methods = unsafe log.pointee.pMethods else {
+      return false
+    }
+    var size: Int64 = 0
+    let answer = unsafe methods.pointee.xFileSize(log, &size)
+    guard answer == SQLITE_OK else { throw refusalOfTheFile(answer, during: .open) }
+    let wanted = Int64(header) + Int64(index.frames) * Int64(headerOfAFrame + Int(index.page_size))
+    guard size >= wanted else { return false }
+    var bytes = [UInt8](repeating: 0, count: header)
+    let read = unsafe methods.pointee.xRead(log, &bytes, Int32(header), 0)
+    // cut since it was measured
+    if read == Self.shortRead { return false }
+    guard read == SQLITE_OK else { throw refusalOfTheFile(read, during: .open) }
+    return Array(bytes[16..<24]) == Self.salts(of: index)
+  }
+
   private var pathOfItsLog: [CChar] {
     let path: UnsafePointer<CChar> = unsafe sqlite3_filename_wal(
       sqlite3_db_filename(handle, "main"))
@@ -1154,6 +1218,14 @@ struct ReadLimit: Sendable {
         SQLiteLostLog(
           path: FileLayer.text(of: pathOfItsLog),
           writes: .notCopied(code: foundWrong.extendedCode, message: foundWrong.message)))
+    }
+    // SQLite would copy what stands in the log at the places of pages that this one never had
+    if (try? lacksPagesOfItsLog()) != false {
+      return .isLost(
+        SQLiteLostLog(
+          path: FileLayer.text(of: pathOfItsLog),
+          writes: .notCopied(
+            code: Self.shortRead, message: unsafe String(cString: sqlite3_errstr(Self.shortRead)))))
     }
     var (pages, copied) = (Int32(0), Int32(0))
     let code = unsafe sqlite3_wal_checkpoint_v2(
@@ -1461,6 +1533,8 @@ struct ReadLimit: Sendable {
             busyTimeout: busyTimeout)
         }
         try refuseWhereNothingCanBeWritten(to: path)
+        // of a -shm file that it may only read SQLite may keep a copy of its own, and that open is refused by now
+        if try lacksPagesOfItsLog() { throw refusalOfTheFile(Self.shortRead, during: .open) }
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {

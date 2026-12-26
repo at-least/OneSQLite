@@ -461,9 +461,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The third is that another program took the file out of WAL in the moment after the open had put it there:
   /// the words name the journal mode, no row is lost, and the file can be opened again once that program leaves the mode alone.
   ///
-  /// With the extended code 522 the log is shorter than the `-shm` file says, which a running program keeps: something deleted,
-  /// moved or cut the log or the files of that program, which may have the rows still. SQLite makes a missing log as it looks,
-  /// and page 1 in a file that it made, before it finds that out. The refused open leaves the two, as another program can have
+  /// With the extended code 522 the log is not the one, or not all of the one, that the `-shm` file tells of, which a running program
+  /// keeps: something deleted, moved, cut or replaced the log or the files of that program, which may have the rows still. It is so
+  /// whichever pages the log had, and also where all of them were copied into the file: what that program writes later goes into a log that
+  /// is at no path. Not told is a log that was lost while it had no page, as after `emptyWriteAheadLog()`: every row was in the file
+  /// at that time, the open succeeds, and from the next write on the programs have two logs. SQLite makes a missing log as it looks,
+  /// and page 1 in a file that it made, before the open finds that out. The refused open leaves the two, as another program can have
   /// opened them by then: a log of no bytes, and as `.mustBeNew` or `.madeIfMissing` a file without a table. What is done then
   /// README says under "Watch the files of an open database", which the error's words link to.
   ///

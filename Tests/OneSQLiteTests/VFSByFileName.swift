@@ -162,6 +162,24 @@ enum VFSByFileName {
   /// said for the next time how long the file is, which SQLite asks where the log does not tell how many pages there are.
   static let actedOnOnceItsSizeIsAsked = "acted-on-once-its-size-is-asked.db"
 
+  /// On a database opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right before the next
+  /// question how long its log is, which an open asks once it has read in the `-shm` file how long it has to be.
+  static let actedOnBeforeTheSizeOfItsLogIsAsked = "acted-on-before-the-size-of-its-log-is-asked.db"
+  /// The same, but right before a connection asks for the first piece of the `-shm` file again, which SQLite asks for once and keeps: an
+  /// open asks as it looks how long the log has to be.
+  static let actedOnBeforeItsSharedMemoryIsAskedForAgain =
+    "acted-on-before-its-shared-memory-is-asked-for-again.db"
+  private static let filesWhoseSharedMemoryWasAskedFor = Mutex<Set<UInt>>([])
+
+  fileprivate static func isAskedForAgain(theSharedMemoryOf file: UInt) -> Bool {
+    filesWhoseSharedMemoryWasAskedFor.withLock { !$0.insert(file).inserted }
+  }
+
+  /// SQLite may give a file it opens the memory of one that it closed.
+  private static func forgetTheSharedMemory(of file: UInt) {
+    _ = filesWhoseSharedMemoryWasAskedFor.withLock { $0.remove(file) }
+  }
+
   /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT or exFAT
   /// volume on an Apple system.
   static let onFAT = "on-fat.db"
@@ -355,6 +373,17 @@ enum VFSByFileName {
           guard answer == SQLITE_OK else { return answer }
         }
       }
+      if code == SQLITE_OK,
+        path.hasSuffix(VFSByFileName.actedOnBeforeTheSizeOfItsLogIsAsked + "-wal")
+          || path.hasSuffix(VFSByFileName.actedOnBeforeItsSharedMemoryIsAskedForAgain),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.forgetTheSharedMemory(of: UInt(bitPattern: file))
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingBeforeTheLogIsLookedAt(as: methods)
+      }
       let isActedOnAtAWrite = path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstWrite)
       if code == SQLITE_OK,
         isActedOnAtAWrite || path.hasSuffix(VFSByFileName.actedOnBeforeItsFirstLock),
@@ -532,6 +561,34 @@ private func methodsActingOnceItsSizeIsAsked(as methods: UnsafePointer<sqlite3_i
     let code = unsafe watched.methods.pointee.xFileSize(file, size)
     guard code == SQLITE_OK, let act = VFSByFileName.takeAct(for: watched.path) else { return code }
     return act()
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the size of a log, and for the first piece of the `-shm` file where it was asked for before: an act of
+/// `VFSByFileName.once(in:_:)` is run before each.
+private func methodsActingBeforeTheLogIsLookedAt(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xFileSize = { file, size in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    if watched.path.hasSuffix("-wal"), let act = VFSByFileName.takeAct(for: watched.path) {
+      let answer = act()
+      guard answer == SQLITE_OK else { return answer }
+    }
+    return unsafe watched.methods.pointee.xFileSize(file, size)
+  }
+  unsafe acting.pointee.xShmMap = { file, piece, size, isMade, memory in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    if piece == 0, VFSByFileName.isAskedForAgain(theSharedMemoryOf: UInt(bitPattern: file)),
+      let act = VFSByFileName.takeAct(for: watched.path)
+    {
+      let answer = act()
+      guard answer == SQLITE_OK else { return answer }
+    }
+    return unsafe watched.methods.pointee.xShmMap(file, piece, size, isMade, memory)
   }
   return unsafe UnsafePointer(acting)
 }

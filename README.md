@@ -600,7 +600,10 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   open, but end every program that has it open first. And where a read, a write or `writeCopy(to:)` fails with "malformed",
   with "not a database" or with a disk I/O error of the code 522 (the error's `isCorrupt`, its `isNotADatabase` or its
   `extendedCode`), let the program stop its work, tell a person, and not end, as for a lost file, but write no copy: that can
-  cost rows which its memory alone has. Nor does a program see a loss from before it opened the database.
+  cost rows which its memory alone has. Nor does it name a loss from before the program opened the database. The open
+  itself is refused there, with the code 522, where another program has pages in a log that is not the one at the path. Where
+  that log had just been emptied, by `db.emptyWriteAheadLog()` or by SQLite, there is no page to tell it by, and the open
+  succeeds.
 - Give the program a way to be told four things by a person while it runs, before that is needed, as the code above gives it
   none: to stop its work, to write another copy to a new path, to do the reads of "Have a running program give its rows"
   below in a `write` each, and to do them by `askEachReader` below. The first copy lacks what another program wrote after
