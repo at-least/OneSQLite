@@ -4,12 +4,12 @@
 #   scripts/upstream-check.sh [x.y.z]
 # OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
 # commit ranges. Of the release vendored it tells those that a patch of Sources/CSQLite/patches mends, by the lines
-# "CVE: <id>" at the patches' heads, apart from the others: a patch that NOTICE names, as scripts/update-sqlite.sh names
-# there each one that it has put into sqlite3.c. Each line it says begins "SQLite: ". With x.y.z it ends with 2 when a
-# source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others said; else 1 when a newer release
-# is out or a vulnerability is known; else 0. With none it ends with 0 whatever it learnt: of the release vendored it is
-# news, which is said and fails no change, as the change brought none of it. Given what is no x.y.z, or none where
-# Pinned.swift names no release, it asks nobody and ends with 2.
+# "CVE: <id>" at the patches' heads, apart from the others: where NOTICE names each patch that has the line, as
+# scripts/update-sqlite.sh names there each one that it has put into sqlite3.c. Each line it says begins "SQLite: ".
+# With x.y.z it ends with 2 when a source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the
+# others said; else 1 when a newer release is out or a vulnerability is known; else 0. With none it ends with 0 whatever
+# it learnt: of the release vendored it is news, which is said and fails no change, as the change brought none of it.
+# Given what is no x.y.z, or none where Pinned.swift names no release, it asks nobody and ends with 2.
 set -euo pipefail
 folder=$(dirname "$0")
 cd "$folder/.." || exit 2
@@ -65,10 +65,11 @@ if [[ $known != "?" ]]; then
       for patch in Sources/CSQLite/patches/*.patch; do
         if [[ ! -e $patch ]] || ! grep -qxF "CVE: $id" "$patch"; then continue; fi
         name=$(basename "$patch")
-        if grep -qF "  $name SHA-256 " NOTICE; then by=$name; else waiting=" $id ($name)"; fi
+        if grep -qF "  $name SHA-256 " NOTICE; then by+=" $name"; else waiting+=" $id ($name)"; fi
       done
     fi
-    if [[ -n $by ]]; then mended+=" $id ($by)"; else unmended+=" $id" not_applied+=$waiting; fi
+    # by all of them, as each mends a part of it
+    if [[ -n $by && -z $waiting ]]; then mended+=" $id (${by# })"; else unmended+=" $id" not_applied+=$waiting; fi
   done
 fi
 

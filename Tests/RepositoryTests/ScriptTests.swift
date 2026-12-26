@@ -116,6 +116,50 @@ import Testing
       }
     }
 
+    /// A vulnerability whose mend is in two check-ins, of which NOTICE names `applied` as put into sqlite3.c.
+    @Test(arguments: [
+      ([], "CVE-2026-1 (01-aaaaaaaaaa.patch) CVE-2026-1 (02-bbbbbbbbbb.patch)"),
+      (["01-aaaaaaaaaa"], "CVE-2026-1 (02-bbbbbbbbbb.patch)"),
+      (["02-bbbbbbbbbb"], "CVE-2026-1 (01-aaaaaaaaaa.patch)"),
+      (["01-aaaaaaaaaa", "02-bbbbbbbbbb"], nil),
+    ])
+    func upstreamCheckCallsMendedOnlyWhatEveryPatchThatNamesItIsAppliedFor(
+      applied: [String], notApplied: String?
+    ) async throws {
+      let commit = String(repeating: "1", count: 40)
+      try await withCheckout(
+        programs: [
+          "git": "printf '\(commit)\\trefs/tags/version-3.10.0\\n'",
+          "curl": """
+          case "$*" in
+            *sqlite.org/download.html) echo PRODUCT,3.10.0,2026/sqlite-amalgamation-3100000.zip,1,abcd ;;
+            *) echo '{"vulns": [{"id": "CVE-2026-1"}]}' ;;
+          esac
+          """,
+        ],
+        patches: [
+          "01-aaaaaaaaaa.patch": "CVE: CVE-2026-1\n", "02-bbbbbbbbbb.patch": "CVE: CVE-2026-1\n",
+        ]
+      ) { checkout in
+        try Data("let pinnedVersion = \"3.10.0\"\n".utf8).write(to: checkout.pinned)
+        try Data(applied.map { "  \($0).patch SHA-256 abcd\n" }.joined().utf8).write(
+          to: checkout.root.appending(path: "NOTICE"))
+        let said = try await checkout.run("upstream-check.sh", arguments: []).printed
+        if let notApplied {
+          #expect(said.contains("affecting this commit: CVE-2026-1\n"), "it said: \(said)")
+          #expect(said.contains("which puts it in: \(notApplied)\n"), "it said: \(said)")
+          #expect(!said.contains("mended by"), "it said: \(said)")
+        } else {
+          #expect(
+            said.contains(
+              "mended by a patch carried here: CVE-2026-1 (01-aaaaaaaaaa.patch 02-bbbbbbbbbb.patch)\n"
+            ),
+            "it said: \(said)")
+          #expect(!said.contains("not mended yet"), "it said: \(said)")
+        }
+      }
+    }
+
     @Test func updateSQLitePutsThePatchesIntoTheReleaseInTheOrderOfTheirNames() async throws {
       let patches = [
         "01-bbbbbbbbbb.patch": patch(from: "b", to: "second"),
