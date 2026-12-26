@@ -13,7 +13,8 @@ public enum SQLiteFileBeside: Hashable, Sendable {
 
 /// For a test: runs `body`, and deletes the log or the `-shm` file of the database at `path` in the middle of a
 /// `SQLiteDatabase` that `body` opens there, as another program can at that moment. That open is then refused with
-/// `SQLiteError.cannotOpen`, always, and for the log its failure has a `lostLog`: so a test sees what a program makes of it.
+/// `SQLiteError.cannotOpen`, always, whose failure has `filesChangedDuringTheOpen`, and for the log a `lostLog` too: so a test
+/// sees what a program makes of it, as that it opens nothing at `path` again by itself.
 ///
 ///     let shown = try await losing(.log, duringTheOpenOf: path) { await program.start() }
 ///

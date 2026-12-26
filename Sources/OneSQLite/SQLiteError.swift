@@ -70,9 +70,34 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// it does not say that no log was lost: that file's log may be gone with it, or was moved with it, which the open cannot
   /// tell. Nothing was copied then. The words of the failure name the file where the open is refused for that alone. One that is
   /// refused for another reason, as that the system gave a connection no thread, tells that reason, and does not say that the file
-  /// is another or gone. Where the file was away only for the moment in which the log was to be copied, and nothing else refused the
+  /// is another or gone: `filesChangedDuringTheOpen` alone says it then, as it does in each case named here. Where the file was
+  /// away only for the moment in which the log was to be copied, and nothing else refused the
   /// open, this stands here and says by `SQLiteLostLog.Writes.notCopied` that nothing was copied.
   public private(set) var lostLog: SQLiteLostLog?
+  /// Of an open that is refused (`SQLiteError.cannotOpen`): that it saw the database's files change under it. The file, its log
+  /// (`-wal`) or its `-shm` file was moved or deleted meanwhile, or another was put in its place, if only for a time, or a link in
+  /// the path was pointed elsewhere. It is true wherever `lostLog` is not nil, and also where the file itself was taken, of which
+  /// `lostLog` says nothing, and beside every other reason for the refusal: the words of the failure can tell that reason alone.
+  ///
+  /// **A program that meets true opens nothing at that path again by itself**, neither at once nor when it is started the next
+  /// time, and puts no file there: the next open can succeed, by another file or without the last writes, and what is written
+  /// then can cost rows that could still be saved. It tells a person, who takes the steps of README's "A file that was replaced
+  /// during the open". Those begin with what a program that runs on may have open.
+  ///
+  /// False does not say that nothing changed, but that the open did not see it:
+  /// - An open looks at certain moments, and at its end for the database's file and its log alone. So it does not see what went
+  ///   and came back between two looks, and where another reason refused it first it did not look at a link or at the `-shm` file.
+  /// - One that is refused before SQLite has the file open for its writer, as for a wrong path, has seen no file that could
+  ///   change.
+  /// - What was written into a file in its place, as by `cp`, is no change that it looks for. Nor is another journal mode, in
+  ///   which another program put the file meanwhile: no row is lost by that.
+  /// - What was lost before the open began it cannot see. By the `extendedCode` 522 an open can tell of such a loss:
+  ///   `SQLiteError.cannotOpen` says of which.
+  ///
+  /// It is false in every failure that is not of an open. Three errors of an open have no failure, and so say nothing of this,
+  /// also where the file went during the open: `SQLiteError.noFile`, `emptyFile` and `logWithoutDatabase`. Each asks a program to
+  /// stop and to tell a person by itself.
+  public private(set) var filesChangedDuringTheOpen: Bool
   /// Where a foreign key refused a statement, those that can have: SQLite does not say which it was. They are told from
   /// the schema alone, by what the statement, its triggers and the keys' own actions can write, so the one that refused
   /// can be missing, and one that no row broke may stand among them. Often one is named. README says how to learn which
@@ -127,7 +152,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// `busyTimeout` is the connection's wait, whatever the code, so that none of the code SQLITE_BUSY is made without it.
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
-    busyTimeout: Duration, log: String?, lostLog: SQLiteLostLog? = nil
+    busyTimeout: Duration, log: String?, lostLog: SQLiteLostLog? = nil,
+    filesChangedDuringTheOpen: Bool = false
   ) {
     self.code = code
     self.extendedCode = extendedCode
@@ -137,6 +163,7 @@ public struct SQLiteFailure: Hashable, Sendable {
     self.busyTimeout = code == SQLITE_BUSY ? busyTimeout : nil
     self.log = log
     self.lostLog = lostLog
+    self.filesChangedDuringTheOpen = filesChangedDuringTheOpen || lostLog != nil
   }
 
   /// How long the lock was held at least, to stand after what held it.
@@ -157,6 +184,14 @@ public struct SQLiteFailure: Hashable, Sendable {
   func adding(_ lostLog: SQLiteLostLog) -> SQLiteFailure {
     var told = adding("; \(lostLog)")
     told.lostLog = lostLog
+    told.filesChangedDuringTheOpen = true
+    return told
+  }
+
+  /// Its words stay as they are, which tell what else refused the open.
+  func ofAnOpenWhoseFilesChanged() -> SQLiteFailure {
+    var told = self
+    told.filesChangedDuringTheOpen = true
     return told
   }
 
@@ -365,7 +400,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
-  /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the words say which it was, and what is done then README
+  /// path elsewhere, or deleted the log or the `-shm` file or put another in its place: the failure's `filesChangedDuringTheOpen`
+  /// is true then, by which a program tells this refusal from every other, the words say which it was, and what is done then README
   /// says under "A file that was replaced during the open". For these two, the close of the refused open copies no log into a file
   /// and deletes none. Where the log was lost and the file is at the path, the open has copied the writes of the one from before
   /// into the file, as they may be in no other place any more, and the words say so, as the failure's `lostLog` does, also where

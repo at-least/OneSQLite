@@ -83,6 +83,7 @@ import Testing
             "while this open was under way another file was put at the path. "),
           "it says: \(failure.message)")
         #expect(failure.lostLog == nil)
+        #expect(failure.filesChangedDuringTheOpen)
       }
       #expect(try await rows(ofDatabaseAt: path) == [2])
       #expect(

@@ -176,7 +176,7 @@ public final class SQLiteDatabase: Sendable {
       case .by(let error): writer.refusal(path, by: error, log: log)
       case .byAFirstRead(let error), .byTheWritersFirstRead(let error, _):
         if case .isThere = log {
-          error
+          writer.refusal(path, by: error, log: log)
         } else {
           writer.refusalAsItsFileWasReplaced(path, orWhatIsBeside: .log, log: log)
         }

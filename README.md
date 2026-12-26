@@ -220,8 +220,14 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   own for a refused open says them too. No failure with `isNotADatabase` or `isCorrupt` has it, as what a reader of the open
   reads of a file without its log says nothing of the file: words of a program's own for one of the two need none for a lost
   log beside it. `lostLog` is nil too where the file itself was moved, deleted or replaced meanwhile and is not back: its log
-  may be lost with it, and the words of the failure name the file then, unless something else refused the open too. A test has an open
-  that loses its log by OneSQLiteTesting's `losing(_:duringTheOpenOf:)`.
+  may be lost with it, and the words of the failure name the file then, unless something else refused the open too.
+- `failure.filesChangedDuringTheOpen` is true of each `cannotOpen` whose open saw its files change under it: the file, its log
+  or its `-shm` file was moved, deleted or replaced meanwhile, or a link in the path was pointed elsewhere. It is true with every
+  `lostLog`, where the file itself was taken, and beside another reason for the refusal. A program that starts again by itself
+  asks this first: where it is true it opens nothing at the path again, and a person takes "A file that was replaced during the
+  open" below. False says that the open saw no such change, and not that there was none: the property's documentation says what
+  an open does not look for. A test has an open that loses its log or its `-shm` file by OneSQLiteTesting's
+  `losing(_:duringTheOpenOf:)`.
 - That a foreign key refused a statement or a commit is told by `SQLiteFailure.isForeignKeyRefusal`, and not by a code:
   it is 1811, a trigger's, where a key with RESTRICT refuses the change of the row referred to, and 787 everywhere else, also
   where a row under the same key refers to nothing.
@@ -1115,8 +1121,9 @@ case take these steps. One that is taken wrong, or before its turn, can lose row
 ## A file that was replaced during the open
 
 An open throws `SQLiteError.cannotOpen` with the words "while this open was under way" where the file at the path, its log or
-its `-shm` file was not the same for all of its connections. `L`, `F` and the three rules are those of "A log without its
-database" above. Find first what put, moved or deleted the file, or changed the link, and see that it does not do so again.
+its `-shm` file was not the same for all of its connections. A program tells it by `failure.filesChangedDuringTheOpen`, which is
+true also where another reason refused the open and its words name that alone: these steps are for that open too. `L`, `F` and
+the three rules are those of "A log without its database" above. Find first what put, moved or deleted the file, or changed the link, and see that it does not do so again.
 The disk of the database can have gone away, or another one been mounted over it, and nothing took the files then. Take step
 1 of "See that the disk of a database is there" below. Where it finds that this is so, take that section to its end, in place
 of the steps here. Otherwise look with `ls -l 'F'` what is there now:

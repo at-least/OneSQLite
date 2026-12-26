@@ -731,13 +731,14 @@ struct ReadLimit: Sendable {
 
   private static func refusedToOpen(
     _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: String,
-    busyTimeout: Duration, lostLog: SQLiteLostLog? = nil
+    busyTimeout: Duration, lostLog: SQLiteLostLog? = nil, filesChangedDuringTheOpen: Bool = false
   ) -> SQLiteError {
     .cannotOpen(
       path: path, log: log,
       SQLiteFailure(
         code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
-        busyTimeout: busyTimeout, log: log, lostLog: lostLog))
+        busyTimeout: busyTimeout, log: log, lostLog: lostLog,
+        filesChangedDuringTheOpen: filesChangedDuringTheOpen))
   }
 
   private static let whatLimitsThreads: String = {
@@ -772,7 +773,7 @@ struct ReadLimit: Sendable {
     let isFoundBySQLitesPath =
       FileLayer.resolved(path).map { unsafe stat($0, &found) == 0 } ?? false
     if file != .mustBeNew, unsafe isFoundBySQLitesPath || stat(path, &found) == 0 {
-      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyTimeout)
+      try Self.refuseWhatIsNoFile(found, at: path, isNew: false, busyTimeout: busyTimeout)
     }
     try Self.refuseLogWithoutDatabase(at: path)
     try Self.refuseNameTooLongForANewFile(path, file: file, busyTimeout: busyTimeout)
@@ -1051,17 +1052,26 @@ struct ReadLimit: Sendable {
         // where a link was changed, README's `F` is the file that it leads to now, and the one that had the log is named by the
         // words above. By a path that names no file any more `F` is the one that was there
         log: pathOfTheLog(beside: resolved ?? its.path)),
-      busyTimeout: busyTimeout, lostLog: lostLog)
+      busyTimeout: busyTimeout, lostLog: lostLog, filesChangedDuringTheOpen: true)
   }
 
-  /// The refusal of an open that `error` ended, for its writer: `error` itself, with what became of a log that was lost.
+  /// The refusal of an open that `error` ended, for its writer: `error` itself, with what became of a log that was lost, and with
+  /// whether the file is still there.
   func refusal(_ path: String, by error: SQLiteError, log: LogAtTheEnd) -> SQLiteError {
-    guard case .isLost(let lostLog) = log else { return error }
-    guard case .cannotOpen(let path, let log, let failure) = error else {
+    guard case .cannotOpen(let path, let itsLog, let failure) = error else {
       // a reader met no file or an empty one, and the one from before is there
-      return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log)
+      if case .isLost = log {
+        return refusalAsItsFileWasReplaced(path, orWhatIsBeside: nil, log: log)
+      }
+      return error
     }
-    return .cannotOpen(path: path, log: log, failure.adding(lostLog))
+    switch log {
+    case .isLost(let lostLog):
+      return .cannotOpen(path: path, log: itsLog, failure.adding(lostLog))
+    case .isThere where itsFile.isStillThere: return error
+    case .isThere, .isLostAndTheFileWasAway:
+      return .cannotOpen(path: path, log: itsLog, failure.ofAnOpenWhoseFilesChanged())
+    }
   }
 
   /// The writer's log at the one look of an open that is refused.
@@ -1159,10 +1169,11 @@ struct ReadLimit: Sendable {
 
   private static func isOfNoFile(_ errno: Int32) -> Bool { errno == ENOENT || errno == ENOTDIR }
 
-  /// `found`: what the system says of the file at `path`.
-  private static func refuseWhatIsNoFile(_ found: stat, at path: String, busyTimeout: Duration)
-    throws(SQLiteError)
-  {
+  /// `found`: what the system says of the file at `path`. `isNew`: whether this open had looked there before and found something
+  /// else or nothing, so that what is there was put there meanwhile.
+  private static func refuseWhatIsNoFile(
+    _ found: stat, at path: String, isNew: Bool, busyTimeout: Duration
+  ) throws(SQLiteError) {
     let kind = found.st_mode & S_IFMT
     guard kind == S_IFREG else {
       let there =
@@ -1175,7 +1186,7 @@ struct ReadLimit: Sendable {
       throw Self.refusedToOpen(
         path, log: Self.log(ofDatabaseAt: path),
         saying: "\(there) is there, which holds no database: give the path of a file on disk",
-        busyTimeout: busyTimeout)
+        busyTimeout: busyTimeout, filesChangedDuringTheOpen: isNew)
     }
   }
 
@@ -1212,7 +1223,7 @@ struct ReadLimit: Sendable {
     }
     // put there since the look before the open
     if file != .mustBeNew, answer == 0 {
-      try Self.refuseWhatIsNoFile(found, at: path, busyTimeout: busyWait.timeout)
+      try Self.refuseWhatIsNoFile(found, at: path, isNew: true, busyTimeout: busyWait.timeout)
     }
     // before any statement: at its first, SQLite deletes the log (`-wal`) and the journal beside a file with no pages
     if file == .mustExist, isEmpty { throw .emptyFile(path: path, log: ownLog) }

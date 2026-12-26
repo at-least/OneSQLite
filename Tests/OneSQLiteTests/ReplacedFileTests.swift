@@ -46,22 +46,24 @@ import Testing
 
   /// The package's words for the open it refused: nil where it opened. With one reader an act around the second open is the
   /// last before the look at the files.
-  private func refusal(of path: String, readers: Int = 4) -> String? {
-    refusalAndLostLog(of: path, readers: readers).words
+  private func refusal(of path: String, readers: Int = 4) throws -> String? {
+    try refusalAndLostLog(of: path, readers: readers).words
   }
 
-  /// Nil where it opened, or was refused by another error than `cannotOpen`.
-  private func failure(ofTheOpenOf path: String) -> SQLiteFailure? {
+  /// Nil where it opened, or was refused by another error than `cannotOpen`. `sawAChange`: what its `filesChangedDuringTheOpen` has
+  /// to be, as in the one below.
+  private func failure(ofTheOpenOf path: String, sawAChange: Bool = true) throws -> SQLiteFailure? {
     do throws(SQLiteError) {
       _ = try SQLiteDatabase(path: path, file: .mustExist)
       return nil
     } catch {
       guard case .cannotOpen(path, _, let failure) = error else { return nil }
+      try #require(failure.filesChangedDuringTheOpen == sawAChange, "it says: \(failure.message)")
       return failure
     }
   }
 
-  private func refusalAndLostLog(of path: String, readers: Int = 4)
+  private func refusalAndLostLog(of path: String, readers: Int = 4, sawAChange: Bool = true) throws
     -> (words: String?, lostLog: SQLiteLostLog?)
   {
     do throws(SQLiteError) {
@@ -71,6 +73,7 @@ import Testing
       return (nil, nil)
     } catch {
       guard case .cannotOpen(path, _, let failure) = error else { return ("\(error)", nil) }
+      try #require(failure.filesChangedDuringTheOpen == sawAChange, "it says: \(failure.message)")
       return (failure.message, failure.lostLog)
     }
   }
@@ -144,7 +147,7 @@ import Testing
         let areMoved = unsafe rename(new + "-wal", path + "-wal") == 0 && rename(new, path) == 0
         return areMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path)
+      let refused = try refusalAndLostLog(of: path)
       #expect(try refused.words == words(Self.another, at: path))
       // the log of the old file is gone too, and the documentation of `lostLog` says that it does not tell so here
       #expect(refused.lostLog == nil)
@@ -264,7 +267,7 @@ import Testing
         return isDone ? SQLITE_OK : SQLITE_IOERR
       }
       if isTheLogLost {
-        let refused = refusalAndLostLog(of: path)
+        let refused = try refusalAndLostLog(of: path)
         #expect(try refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
         #expect(try refused.lostLog == lost(path, .copied))
       } else {
@@ -291,7 +294,7 @@ import Testing
         let isMoved = unsafe acts.now == 1 ? rename(path, away) == 0 : rename(away, path) == 0
         return isMoved ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path, readers: 1)
+      let refused = try refusalAndLostLog(of: path, readers: 1)
       #expect(try refused.words == words(Self.isBack, at: path))
       #expect(refused.lostLog == nil)
       #expect(acts.now == 2)
@@ -343,7 +346,7 @@ import Testing
           ? rename(other + "-wal", path + "-wal") == 0 : unlink(path + "-wal") == 0
         return isLost ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path)
+      let refused = try refusalAndLostLog(of: path)
       #expect(try refused.words == words(Self.logIsLost + Self.itsLogIsInTheFile, at: path))
       #expect(try refused.lostLog == lost(path, .copied))
       #expect(refused.lostLog?.description == refused.words)
@@ -402,7 +405,7 @@ import Testing
       let isThere = !isReplaced || FileManager.default.createFile(atPath: path + end, contents: nil)
       return isThere ? SQLITE_OK : SQLITE_IOERR
     }
-    return (path, failure(ofTheOpenOf: path), pragmas.now)
+    return (path, try failure(ofTheOpenOf: path), pragmas.now)
   }
 
   /// The first PRAGMA runs before the writer has the log open, and the last is the last reader's. So
@@ -465,7 +468,7 @@ import Testing
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + end) == 0 ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path, readers: readers)
+      let refused = try refusalAndLostLog(of: path, readers: readers)
       let isTheLog = end == "-wal"
       #expect(
         try refused.words
@@ -522,7 +525,7 @@ import Testing
         guard Self.isWrittenOver(path) else { return SQLITE_IOERR }
         return unsafe log == .isThere || unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
       }
-      let failure = try #require(failure(ofTheOpenOf: path))
+      let failure = try #require(try failure(ofTheOpenOf: path, sawAChange: log == .isGone))
       switch log {
       case .isThere:
         #expect(failure.isNotADatabase, "the code is \(failure.code)")
@@ -565,6 +568,7 @@ import Testing
         return
       }
       #expect(failure.code == SQLITE_MISUSE)
+      #expect(failure.filesChangedDuringTheOpen)
       if isTheFileGoneToo {
         #expect(
           try failure.message
@@ -616,6 +620,7 @@ import Testing
     try act()
     let refusal = SQLiteDatabase.refusal(path, for: refused, closing: writer, and: [reader])
     guard case .cannotOpen(path, _, let failure) = refusal else { throw refusal }
+    try #require(failure.filesChangedDuringTheOpen)
     return failure
   }
 
@@ -715,7 +720,7 @@ import Testing
         return unsafe rename(path, away) == 0 ? SQLITE_OK : SQLITE_IOERR
       }
       let ofTheLog = Self.logIsLost + Self.itsLogIsInTheFile
-      let refused = refusalAndLostLog(of: path, readers: 1)
+      let refused = try refusalAndLostLog(of: path, readers: 1)
       #expect(
         try refused.words
           == (way == .aReaderIsRefused
@@ -727,23 +732,29 @@ import Testing
     }
   }
 
-  /// As `SQLiteFailure.lostLog` says: the words and `lostLog` tell of a move only where nothing else refused the open.
-  @Test func anOpenRefusedForAnotherReasonDoesNotSayThatItsFileWasMoved() async throws {
+  /// As `SQLiteFailure.lostLog` says: the words and `lostLog` tell of a move only where nothing else refused the open, and
+  /// `filesChangedDuringTheOpen` tells of it beside every other reason.
+  @Test(arguments: [false, true])
+  func anOpenRefusedForAnotherReasonSaysThatItsFileWasMovedByTheValueAlone(_ isTheLogMoved: Bool)
+    async throws
+  {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = try await killedDatabase(
         VFSByFileName.actedOnBeforeItsSecondOpen, holding: 1, in: folder)
       let away = folder.appending(path: "away.db").path
       VFSByFileName.once(in: folder) {
-        guard unsafe rename(path, away) == 0, unsafe rename(path + "-wal", away + "-wal") == 0
+        guard unsafe rename(path, away) == 0,
+          unsafe !isTheLogMoved || rename(path + "-wal", away + "-wal") == 0
         else { return SQLITE_IOERR }
         // as where this process may open no more files
         errno = EMFILE
         return SQLITE_CANTOPEN
       }
-      let refused = refusalAndLostLog(of: path)
+      let refused = try refusalAndLostLog(of: path)
       #expect(refused.words == "unable to open database file")
       #expect(refused.lostLog == nil)
+      if !isTheLogMoved { try #require(unsafe rename(path + "-wal", away + "-wal") == 0) }
       #expect(try await rows(at: away) == [1])
     }
   }
@@ -763,7 +774,7 @@ import Testing
           !isReplaced || FileManager.default.createFile(atPath: path + "-shm", contents: nil)
         return isThere ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path)
+      let refused = try refusalAndLostLog(of: path)
       #expect(refused.lostLog == nil)
       #expect(
         try refused.words
@@ -798,7 +809,7 @@ import Testing
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
       }
-      let (refused, lostLog) = refusalAndLostLog(of: path)
+      let (refused, lostLog) = try refusalAndLostLog(of: path)
       let found = try #require(
         refused?.firstMatch(of: #/of the ([0-9]+) pages .* could copy ([0-9]+) into/#),
         "the words name no pages held back: \(refused ?? "the open was not refused")")
@@ -828,7 +839,7 @@ import Testing
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_IOERR
       }
-      let refused = refusalAndLostLog(of: path)
+      let refused = try refusalAndLostLog(of: path)
       #expect(
         try refused.lostLog
           == lost(path, .notCopied(code: 13, message: "database or disk is full")))
@@ -848,7 +859,8 @@ import Testing
       let path = try await killedDatabase(
         VFSByFileName.refusedFromItsFourthOpen, holding: 1, in: folder)
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
-      #expect(refusal(of: path) == "unable to open database file")
+      let refused = try refusalAndLostLog(of: path, sawAChange: false)
+      #expect(refused.words == "unable to open database file")
       #expect(VFSByFileName.opensOfTheRefused(in: folder) == 4)
       #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == log)
     }

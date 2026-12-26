@@ -13,6 +13,9 @@ import Testing
       _ = try SQLiteDatabase(path: path, file: .mustExist)
     }
     guard case .cannotOpen(path, _, let failure) = refused else { throw refused }
+    try #require(
+      failure.filesChangedDuringTheOpen == (failure.lostLog != nil),
+      "nothing but the log changes here, and it says: \(failure.message)")
     return failure
   }
 
