@@ -216,7 +216,9 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         }
         let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
         guard case .cannotWriteCopy(copy, let failure) = refused else {
-          Issue.record("the copy threw \(refused.map { "\($0)" } ?? "no SQLiteError")")
+          Issue.record(
+            "db.writeCopy(to: \(copy)) of a file that was \(shortened.rawValue) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotWriteCopy with that path"
+          )
           return
         }
         #expect(failure.extendedCode == 522)
@@ -255,7 +257,8 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         }
         guard case .failed(let failure) = met, failure.isNotADatabase else {
           Issue.record(
-            "the reader was to have a first page of zeros, and threw \(String(describing: met))")
+            "db.read of a file that is whole again, by the reader that met it empty, threw \(met.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with isNotADatabase, by the first page of zeros in that reader's memory"
+          )
           return
         }
         try await db.writeCopy(to: copy)
@@ -289,7 +292,9 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           try await again.writeCopy(to: folder.appending(path: "copy.db").path)
         }
         guard case .cannotWriteCopy(_, let failure) = refused else {
-          Issue.record("the copy threw \(String(describing: refused))")
+          Issue.record(
+            "again.writeCopy(to:) of a file over which a shorter database was written threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotWriteCopy"
+          )
           return
         }
         #expect(failure.extendedCode == 522)
@@ -297,7 +302,9 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           _ = try await again.read { tx in try tx.values(row) as [String] }
         }
         guard case .failed(let ofTheRead) = read, ofTheRead.isCorrupt else {
-          Issue.record("the read threw \(String(describing: read))")
+          Issue.record(
+            "again.read of a file over which a shorter database was written threw \(read.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with isCorrupt"
+          )
           return
         }
       }
