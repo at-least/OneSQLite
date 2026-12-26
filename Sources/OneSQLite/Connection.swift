@@ -1831,13 +1831,18 @@ struct ReadLimit: Sendable {
   /// of an empty file it finds no page, and it refuses a shorter one as corrupt. Where the log has a write, it says how many
   /// pages there are, and SQLite does not look at the file, but for its first page: where that is in no log and this connection
   /// does not have it, SQLite reads zeros and says that they are no database's. A first page that tells of more pages than such a
-  /// log is damaged, and that is thrown. With no write in the log one so damaged cannot be told from that of a file that was cut.
+  /// log is damaged, and that is thrown. Where the log had no write since it was made, one so damaged cannot be told from that of a
+  /// file that was cut. Where it had and was emptied, SQLite still goes by the count of its last write, and finds a file that was
+  /// cut no shorter: what it refuses then is a damaged first page, and is told as a cut here all the same, as nothing says that the
+  /// log had a write.
   private func pagesOfTheDatabase() throws(SQLiteError) -> Int64? {
+    // before the count: a write that another connection commits after it says nothing of the file that was counted without it
+    let log = framesReadInTheLog
     let (code, pages) = pagesAsSQLiteCountsThem()
     switch code {
     case SQLITE_OK: return pages == 0 ? nil : Int64(pages)
     case let code where code & 0xff == SQLITE_CORRUPT:
-      if let log = framesReadInTheLog, log.upperBound > 0 { break }
+      if let log, log.upperBound > 0 { break }
       return nil
     case SQLITE_NOTADB where try sizeOfItsFile(during: .writeCopy) < Self.bytesOfAHeader:
       return nil

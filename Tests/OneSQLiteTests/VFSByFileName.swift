@@ -156,6 +156,10 @@ enum VFSByFileName {
     return isInWAL ? takeAct(for: path)?() ?? SQLITE_OK : SQLITE_OK
   }
 
+  /// On a file opened by this name in a folder given to `once(in:_:)`, what was given there is run once: right after the system has
+  /// said for the next time how long the file is, which SQLite asks where the log does not tell how many pages there are.
+  static let actedOnOnceItsSizeIsAsked = "acted-on-once-its-size-is-asked.db"
+
   /// Given the one byte "S" where it is empty once SQLite has opened it, as SQLite gives it itself on a FAT or exFAT
   /// volume on an Apple system.
   static let onFAT = "on-fat.db"
@@ -321,6 +325,14 @@ enum VFSByFileName {
         }
         unsafe file.pointee.pMethods = unsafe methodsActingOnceItsSharedMemoryIsOpen(as: methods)
       }
+      if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnOnceItsSizeIsAsked),
+        let file = unsafe file, let methods = unsafe file.pointee.pMethods
+      {
+        VFSByFileName.watchedOpenFiles.withLock {
+          $0[UInt(bitPattern: file)] = unsafe WatchedFile(path: path, methods: methods)
+        }
+        unsafe file.pointee.pMethods = unsafe methodsActingOnceItsSizeIsAsked(as: methods)
+      }
       if code == SQLITE_OK, path.hasSuffix(VFSByFileName.actedOnAtEachPragma),
         let file = unsafe file, let methods = unsafe file.pointee.pMethods
       {
@@ -475,6 +487,21 @@ private func methodsActingOnceItsSharedMemoryIsOpen(as methods: UnsafePointer<sq
   unsafe acting.pointee.xShmMap = { file, piece, size, isMade, memory in
     guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
     let code = unsafe watched.methods.pointee.xShmMap(file, piece, size, isMade, memory)
+    guard code == SQLITE_OK, let act = VFSByFileName.takeAct(for: watched.path) else { return code }
+    return act()
+  }
+  return unsafe UnsafePointer(acting)
+}
+
+/// `methods`, but for the file's size, after which an act of `VFSByFileName.once(in:_:)` is run.
+private func methodsActingOnceItsSizeIsAsked(as methods: UnsafePointer<sqlite3_io_methods>)
+  -> UnsafePointer<sqlite3_io_methods>
+{
+  let acting = UnsafeMutablePointer<sqlite3_io_methods>.allocate(capacity: 1)
+  unsafe acting.initialize(to: methods.pointee)
+  unsafe acting.pointee.xFileSize = { file, size in
+    guard let watched = unsafe watched(file) else { return SQLITE_IOERR }
+    let code = unsafe watched.methods.pointee.xFileSize(file, size)
     guard code == SQLITE_OK, let act = VFSByFileName.takeAct(for: watched.path) else { return code }
     return act()
   }

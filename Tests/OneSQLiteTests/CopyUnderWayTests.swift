@@ -101,6 +101,48 @@ import Testing
     }
   }
 
+  /// The write began before the cut, and is committed right after SQLite has found the file shorter than its first page says. The
+  /// log has a write from then on, beside which such a first page is told as damage.
+  @Test func aCopyOfAFileThatWasCutIsToldSoWhereAWriteIsCommittedAsItsPagesAreCounted() async throws
+  {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = folder.appending(path: VFSByFileName.actedOnOnceItsSizeIsAsked).path
+      let made = try SQLiteDatabase(path: path, file: .mustBeNew)
+      try await made.write { tx in
+        for name in ["t", "last"] {
+          try tx.execute("CREATE TABLE \(identifier: name) (\"x\" INTEGER NOT NULL) STRICT")
+        }
+      }
+      await made.close()
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      let (latch, ended) = (Latch(), DispatchSemaphore(value: 0))
+      let write = Task {
+        defer { ended.signal() }
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+          try latch.hold()
+        }
+      }
+      defer { latch.release() }
+      try await latch.waitEntered()
+      try #require(unsafe truncate(path, 2 * 4096) == 0)
+      let acts = Counter()
+      VFSByFileName.once(in: folder) {
+        acts.add()
+        latch.release()
+        let isCommitted = (try? waitFor(ended, awaiting: "the commit of the write")) != nil
+        return isCommitted ? SQLITE_OK : SQLITE_IOERR
+      }
+      let copy = folder.appending(path: "copy.db").path
+      #expect(try await refusal(ofACopyOf: db, at: copy) == 522)
+      #expect(acts.now == 1, "the write was committed as the pages were counted")
+      latch.release()
+      try await write.value
+      await db.close()
+    }
+  }
+
   /// SQLite opens the copy before it looks at the database.
   @Test func aCopyIsRefusedWhereTheFileIsEmptiedAsTheCopyIsOpened() async throws {
     try await withScratch { folder in
