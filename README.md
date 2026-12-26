@@ -114,10 +114,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
   the write's own body read and returned. Four reads run side by side (`db.readerCount`), and a fifth waits for one of them.
-  Inside it: `rows` and `row` (at most one row, a second refused), `values`, `value` and `oneValue` for a statement of one column, and
-  `prepare`, which checks a statement against the schema, runs nothing and returns the names of the result's columns: what a
-  test that prepares every statement of a program calls, and how it holds that `execute` is given one that returns none and
-  `value`, `oneValue` and `values` one of a single column.
+  Inside it: `rows` and `row` (at most one row, a second refused), `values`, `value` and `oneValue` for a statement of one
+  column, and `prepare`, which checks a statement against the schema, runs nothing and returns the names of the result's
+  columns: what a test that prepares every statement of a program calls, and how it holds that `execute` is given one that
+  returns none and `value`, `oneValue` and `values` one of a single column.
 - `value` is nil for no row and for NULL, which `row` tells apart. `oneValue` is for a statement that always gives one row,
   a count, a `PRAGMA user_version` or a RETURNING of one row, and is no Optional: no row is `SQLiteError.noRow`, and a NULL
   is `SQLiteError.noValue`. `max()`, `min()`, `avg()` and `sum()` over no rows give one row with a NULL: they are read by
@@ -145,11 +145,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   needs the log, and then a later write brings it. An error in that copy has the step `vacuumCheckpoint`: the rebuild
   was committed. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
   included, until `db.emptyWriteAheadLog()` cuts it or `db.close()` removes it.
-- `db.writeCopy(to: path)` writes a whole copy of the database into a new file, with every write that returned before the call,
-  and in one file with no log beside it. A reader makes it, so writes go on meanwhile. It is made by the connections that are
-  open already, so a program can save its database with it when the file at the path was deleted, moved, replaced or emptied.
-  It never writes over anything: a path where something is, an empty file too, is refused. It returns once the copy is synced,
-  and until then the file at the path is no copy to use. Only its owner may read the file.
+- `db.writeCopy(to: path)` writes a copy of the whole database into a new file, with every write that returned before the
+  call, and in one file with no log beside it. A reader makes it, so writes go on meanwhile. It is made by the connections
+  that are open already, so a program can save its database with it when the file at the path was deleted, moved, replaced or
+  emptied; what such a copy can lack stands under "Watch the files of an open database" below. It never writes over anything:
+  a path where something is, an empty file too, is refused. It returns once the copy is synced, and until then the file at the
+  path is no copy to use. Only its owner may read the file.
 - `db.lostFiles()` says which of the database's file, its log and its `-shm` file the path no longer leads to, and how each
   was lost: nothing is at its path any more, another file is there, or it was emptied. It is empty where all is well, but
   also where the file or its log was written over in its place, as by `cp`, where the log was cut, and where a file that was
@@ -435,7 +436,7 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   do {
     try await db.writeCopy(to: copy)
     await tellAPerson(
-      "\(lost). A whole copy is at \(copy). Another program can write after it, so do not end this one: "
+      "\(lost). A copy is at \(copy). It can lack rows, and another program can write after it, so do not end this one: "
         + "take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
     )
   } catch {
@@ -552,9 +553,9 @@ of a machine that shuts down. It gives what it still has first, as all of that i
   look, and ends by `db.close()` only where that is empty. **An empty answer does not show a file that was written over by
   `cp`**: the close then writes the log into it, and rows that the memory alone had are gone. Nothing here tells the program
   so, but a read or a write that failed before.
-- A SIGKILL follows, which no program can catch: systemd sends it after the unit's `TimeoutStopSec=`, often 90 seconds, which
-  `systemctl show -p TimeoutStopUSec <unit>` prints. Set that time before it is needed. How long the reads and a copy of your
-  database last nobody can say but by trying it there.
+- A SIGKILL follows, which no program can catch: systemd sends it after the unit's `TimeoutStopSec=`, by the manual
+  systemd.service(5), and `systemctl show -p TimeoutStopUSec <unit>` prints how long that is. Set that time before it is
+  needed. How long the reads and a copy of your database last nobody can say but by trying it there.
 - Once the end is certain nothing is left to be spared. A copy costs at most the rows that the one reader which writes it
   has in its memory, and the end costs those of every connection. So the program writes a copy now also where it wrote none
   before, but reads the rows first where the copy can cost some or lack some. The reads have a set time, so that the copy has
@@ -563,39 +564,52 @@ of a machine that shuts down. It gives what it still has first, as all of that i
     `db.lostFiles()` said of the database's own file that it is `.emptied`: first the rows, then the copy. Of a file that was
     written over the copy can be written with no error and lack rows that the reads gave, so both are kept.
   - *It lost a file and has written its copy.* It keeps that one, and writes another to a new path, as another program can
-    have written since. Where the database's own file is gone from its path, that copy comes first, and the rows are read only
-    where it fails. Where the file is at its path and the log or the `-shm` file is lost, the rows come first: a program that
-    opened the path since can have written over some, which this one has in its memory alone. So they do where the `-shm` file
-    is lost and the log is not, whatever became of the file.
+    have written since. Where nothing is at the path of the database's own file any more, that copy comes first, and the rows
+    are read only where it fails. In each other case the rows come first, as the copy can lack some that this program has in
+    its memory alone, and no error says so:
+    - Another file is at that path, or was. A program that opened it can have met the log beside it, have written the log into
+      that other file, and have marked the log as written. From then on this program takes those rows from its own file, which
+      never got them.
+    - The file is at its path, and the log or the `-shm` file is lost: a program that opened the path since can have written
+      over some.
+    - The `-shm` file is lost and the log is not, also where the file is gone from its path: by another `-shm` file a program
+      can have written over rows in the log.
   - *It lost a file, and its copy failed.* The same: a disk that was full then can have room now, or the next folder has.
 - It ends by `exit` while it still holds its database, and calls neither `db.close()` nor `db.vacuum()` nor
-  `db.emptyWriteAheadLog()`. **A return from the function that holds the database is no way out**: a `SQLiteDatabase` that is let go
-  closes itself, and of an emptied file a close can write the log into the file and delete the log. By `exit` the file and the log
-  at the path stay byte for byte as they were. A file or a log that was deleted is gone with the end of the last program that
-  has it open, and what the program gave is then all there is of it.
+  `db.emptyWriteAheadLog()`. **A return from the function that holds the database is no way out**: a `SQLiteDatabase` that is
+  let go closes itself, and of an emptied file a close can write the log into the file and delete the log. By `exit` the file
+  and the log at the path stay byte for byte as they were. A file or a log that was deleted is gone with the end of the last
+  program that has it open, and what the program gave is then all there is of it.
 
 This is that way out. Before it is called, `stopWork()` has returned, and so has every read, and a copy that was under way.
 
-- `whoseFileMayBeDamaged` is true in the first of the three cases, and stays so once it was: a file that was emptied can have
-  bytes again. So the program remembers each such failure and each `.emptied`: write it down in `saveIfAFileIsLost` too, where
-  that asks `db.lostFiles()`, whose answers have a `loss` each, and where it catches the error of the copy.
+- `whoseCopyCanLackRows` is true in the first of the three cases, and once an answer of `db.lostFiles()` said of the
+  database's own file that it is `.replaced`. It stays true once it was: a file that was emptied can have bytes again, and a
+  file that was put at the path can be gone again, while what a program did there with the log stays. So the program remembers
+  each such failure, each `.emptied` and each `.replaced`: write it down in `saveIfAFileIsLost` too, where that asks
+  `db.lostFiles()`, whose answers have a `loss` each, and where it catches the error of the copy. Where another file came to
+  the path and went again between two looks, no answer tells of it: `end` then takes the copy alone for enough, and it can
+  lack rows. The steps below have the person ask about that.
 - `rows` has the statement of step 3 of "Have a running program give its rows" below for each key of its step 4, each written on
   one line. Nobody gives the program a key then, so it makes them by itself. The keys that the last backup lacks come first, of
   all tables, those of the table with the fewest rows before the others, and in each from the highest down. For that the
-  program notes the highest key of each table (the highest `"rowid"`, where the key is a text) right before each backup is begun, and again
-  each time it asks `db.lostFiles()`, as the question can fail later. It begins past the last of these by as many keys as can be
-  written between two looks, and no more, as each takes time too. Rows that were changed since the backup come next, where the
-  program can name them, and then all others. Without that a changed row that is not reached is lost, though the backup has its
-  older one. All these statements are in its memory at once, so give it of the last kind no more than the time lasts for, at some
-  2,000 for each second, which one busy machine read. Give it all of the first two kinds however short the time is, and tell
-  the person which keys were left out, as no file names them: in one message right before `end`, whose time comes off `within`.
-- `within` is the time for the reads: that until the SIGKILL, less what a copy lasts and some seconds, as one call that has begun
-  can go past it. The connection that writes has the first half, the readers a quarter, and a last read of what is still missing
-  the rest.
+  program notes the highest key of each table (the highest `"rowid"`, where the key is a text) right before each backup is
+  begun, and again each time it asks `db.lostFiles()`, as the question can fail later. It begins past the last of these by as
+  many keys as can be written between two looks, and no more, as each takes time too. Rows that were changed since the backup
+  come next, where the program can name them, and then all others. Without that a changed row that is not reached is lost,
+  though the backup has its older one. All these statements are in its memory at once, so give it of the last kind no more
+  than the time lasts for, at some 2,000 for each second, which one busy machine read. Give it all of the first two kinds
+  however short the time is, and tell the person which keys were left out, as no file names them: in one message right before
+  `end`, whose time comes off `within`.
+- `within` is the time for the reads: that until the SIGKILL, less what a copy lasts, less the `busyTimeout` that the database
+  was opened with, which `db.busyTimeout` reads, and less ten seconds more. The time is looked at before each read, and one
+  that has begun can go past it: a write waits up to the `busyTimeout` for a lock of another program, and `askEachReader` asks
+  for ten seconds where a reader cannot begin. The connection that writes has the first half, the readers a quarter, and a
+  last read of what is still missing the rest.
 - `into` has two folders at least, on two disks, each there and writable: where the first cannot be written, as nobody may
-  have seen before, or its disk is full, the next one is taken. **Where none can be written nothing is saved**, so have the
-  program write a small file into each as it starts, and delete it again, and tell a person where that fails. It goes on
-  where at least one can be written.
+  have seen before, or its disk is full, the next one is taken. **Where none can be written nothing is saved**, so the program
+  asks `mayOpenTheDatabase` below before it opens the database, which writes a small file into each, deletes it again, and
+  tells a person where that fails. It goes on where every folder is there and at least one can be written.
 - `tellAPerson` returns within a second or two here, also where the network is gone, as a machine that shuts down can have ended
   it: what waits for it is the rows.
 
@@ -606,10 +620,11 @@ import Synchronization
 
 /// The one way out of a program that lost a file, or met a damaged one, and that has to end all the same: in place of
 /// `db.close()`, and of letting go of `db`, which closes it too. `rows`: statements that give one row each as a statement that
-/// writes it again, the keys that no backup has first. `time`: what the reads may take before the copy has its turn. `folders`:
-/// of this database alone, on other disks than the database's, the next for where one cannot be written.
+/// writes it again, the keys that no backup has first. `time`: what the reads may take before the copy has its turn, but for one
+/// call that waits for a lock of another program. `folders`: of this database alone, on other disks than the database's, the next
+/// for where one cannot be written.
 func end(
-  _ db: SQLiteDatabase, whoseFileMayBeDamaged mayBeDamaged: Bool, rows: [String],
+  _ db: SQLiteDatabase, whoseCopyCanLackRows canLackRows: Bool, rows: [String],
   within time: Duration, into folders: [String]
 ) async -> Never {
   let name = "ended-\(UUID().uuidString)"
@@ -647,21 +662,36 @@ func end(
       return try await db.write { tx in try tx.values(SQL(trusted: statement)) as [String] }
     } catch { return ["-- the writer failed: \(inOneLine("\(error)"))"] }
   }
-  @Sendable func isSurelyWhole(_ answer: [String]) -> Bool {
-    // a part of a longer row stands in pages of its own, which SQLite can have read in the file, where they are gone or another's
-    answer.contains { $0.hasPrefix("INSERT") && $0.utf8.count < 2000 }
+  /// Whether a row of the answer stood in one page, whatever its table. Of a longer one a part stands in pages of its own, which
+  /// SQLite can have read in the file, where they are gone or another's.
+  @Sendable func isSurelyWhole(_ answer: [String], inPagesOf pageSize: Int) -> Bool {
+    // the bytes that a row has in one page at the most, by SQLite's file format, where its table is WITHOUT ROWID; and half of
+    // that, as a number can take more bytes than its digits
+    let most = ((pageSize - 12) * 64 / 255 - 23) / 2
+    return answer.contains { $0.hasPrefix("INSERT") && $0.utf8.count <= most }
   }
   @Sendable func notAsked(_ count: Int) -> [String] {
     ["-- the time was over: the last \(count) statements were not asked here"]
   }
   @Sendable func giveRows() async throws {
     let start = ContinuousClock.now
+    // the smallest that there is, for where the writer does not say it
+    var pageSize = 512
     for statement in [
+      "SELECT 'PRAGMA page_size = ' || \"page_size\" || ';' FROM pragma_page_size",
       "SELECT 'PRAGMA encoding = ''' || \"encoding\" || ''';' FROM pragma_encoding",
       "SELECT \"sql\" || ';' FROM sqlite_schema WHERE \"sql\" IS NOT NULL",
       "SELECT 'PRAGMA user_version = ' || \"user_version\" || ';' FROM pragma_user_version",
     ] {
-      try add(await givenByTheWriter(statement), of: statement, to: "-definitions.sql")
+      if .now >= start + time / 2 {
+        try add(notAsked(1), of: statement, to: "-definitions.sql")
+        continue
+      }
+      let answer = await givenByTheWriter(statement)
+      try add(answer, of: statement, to: "-definitions.sql")
+      if let words = answer.first, words.hasPrefix("PRAGMA page_size = ") {
+        pageSize = Int(words.dropFirst("PRAGMA page_size = ".count).dropLast()) ?? pageSize
+      }
     }
     var (missing, given): ([String], [String]) = ([], [])
     for (asked, row) in rows.enumerated() {
@@ -673,7 +703,11 @@ func end(
       }
       let answer = await givenByTheWriter(row)
       try add(answer, of: row, to: "-writer.sql")
-      if isSurelyWhole(answer) { given.append(row) } else { missing.append(row) }
+      if isSurelyWhole(answer, inPagesOf: pageSize) {
+        given.append(row)
+      } else {
+        missing.append(row)
+      }
     }
     // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
     var (toAsk, stillMissing) = (missing + given, Set(missing))
@@ -686,7 +720,7 @@ func end(
         }
         let answer = await askEachReader(of: db, row).sorted()
         try add(answer, of: row, to: "-readers.sql")
-        if isSurelyWhole(answer) { stillMissing.remove(row) }
+        if isSurelyWhole(answer, inPagesOf: pageSize) { stillMissing.remove(row) }
         if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
       }
       toAsk = again
@@ -695,6 +729,10 @@ func end(
     struct NothingIsCommitted: Error {}
     let last = missing.filter(stillMissing.contains)
     if last.isEmpty { return }
+    // not begun then, as its begin can wait for a lock
+    if .now >= start + time {
+      return try add(notAsked(last.count), of: last[0], to: "-last.sql")
+    }
     do {
       try await db.write { tx in
         try tx.execute("PRAGMA user_version = 0")
@@ -728,22 +766,30 @@ func end(
   // before all else, as the end can come at any moment: the program looks for it before each open
   let unmarked = folders.filter {
     !FileManager.default.createFile(
-      atPath: "\($0)/do-not-open", contents: Data("\(name)\n".utf8))
+      atPath: "\($0)/do-not-open-\(name)", contents: Data("\(name)\n".utf8))
   }
   await tellAPerson(
     "This program was told to end after its database's files were lost or damaged. What it still has goes to files that begin with \(name) in \(folders). Let nothing open the database: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
       + (unmarked.isEmpty
         ? ""
-        : ". The file do-not-open could not be written into \(unmarked): see that nothing starts this program")
+        : ". The file do-not-open-\(name) could not be written into \(unmarked): see that nothing starts this program")
   )
-  let lost = (try? await db.lostFiles()) ?? []
-  let isTheLogLost = lost.contains { $0.path.hasSuffix("-wal") }
-  let isTheIndexLost = lost.contains { $0.path.hasSuffix("-shm") }
-  let isTheFileGone = lost.contains {
-    !$0.path.hasSuffix("-wal") && !$0.path.hasSuffix("-shm") && $0.loss != .emptied
+  var hasTheCopyAll = false
+  do {
+    let lost = try await db.lostFiles()
+    let isTheLogLost = lost.contains { $0.path.hasSuffix("-wal") }
+    let isTheIndexLost = lost.contains { $0.path.hasSuffix("-shm") }
+    // not where another is there: a program that looked at it can have marked the log as written into the file, which was that one
+    let isNoFileThere = lost.contains {
+      !$0.path.hasSuffix("-wal") && !$0.path.hasSuffix("-shm") && $0.loss == .missing
+    }
+    // by another -shm file a program can have written over rows in the log, while there was a file
+    hasTheCopyAll = !canLackRows && isNoFileThere && (isTheLogLost || !isTheIndexLost)
+  } catch {
+    await tellAPerson(
+      "Which files are lost could not be asked, so the rows are read before a copy is written: \(error)"
+    )
   }
-  // with the log at the path and another -shm file beside it, another program can have written over rows in it
-  let hasTheCopyAll = !mayBeDamaged && isTheFileGone && (isTheLogLost || !isTheIndexLost)
   if hasTheCopyAll, await writeACopy() { exit(75) }
   do {
     try await giveRows()
@@ -754,19 +800,64 @@ func end(
 }
 ```
 
-What it writes begins with the name that stands in the file `do-not-open`, and can be in more than one of the folders: a copy ends
-in `.db`, and the answers of the reads are in `-definitions.sql`, `-writer.sql`, `-readers.sql` and `-last.sql`. The rows are in
-the files as they are given, so a SIGKILL costs those that were not asked for yet, and a copy that was not finished. Where the
-time was over first, a line that begins with `-- the time was over` says how many statements were not asked. **A copy is whole
-only where the program told of it**: one that the SIGKILL met is a part, and may open all the same.
+What it writes begins with one name, `ended-` and a number of its own, and can be in more than one of the folders. The name is
+also the end of the name of the file `do-not-open-ended-…`, which it leaves in each folder first, so two programs of one
+database each leave a file of their own. A copy ends in `.db`, and the answers of the reads are in `-definitions.sql`,
+`-writer.sql`, `-readers.sql` and `-last.sql`. The rows are in the files as they are given, so a SIGKILL costs those that were
+not asked for yet, and a copy that was not finished. Where the time was over first, a line that begins with `-- the time was
+over` says how many statements were not asked. **A copy is finished only where the program told of it**: one that the SIGKILL
+met is a part, and may open all the same.
 
 **Keep the program from being started again on what is at the path**, as a supervisor does, and a machine at its next start:
 
-- The program looks for `do-not-open` in each of the folders before each open of the database. Where it is in one of them, and
-  also where one of the folders is not there, as its disk is not mounted, or none can be written, as an end before can have
-  been unable to leave the file then, the program opens nothing, tells a person and ends with the status 75. It never deletes the file: a person does, in the steps below.
-- Tell the supervisor not to start it again after that status: in a unit of systemd by `RestartPreventExitStatus=75`. Any
-  other that starts it all the same, or the next start of the machine, meets the file.
+- The program asks `mayOpenTheDatabase` before each open of the database, with the folders that `end` is given. Where the
+  answer is false it opens nothing and ends with the status 75. The answer is false where a file whose name begins with
+  `do-not-open` is in one of the folders; where one of the folders is not there, as its disk is not mounted, since such a file
+  can be in it; and where none can be written, as an end before can have been unable to leave its file then. The program never
+  deletes such a file: a person does, in the steps below.
+- Tell the supervisor not to start it again after that status. In a unit of systemd that is `RestartPreventExitStatus=75`, by
+  its manual, systemd.service(5): no unit was run for this text, so try it with yours. Any other that starts it all the same,
+  or the next start of the machine, meets the file.
+
+```swift
+import Foundation
+import OneSQLite
+
+/// Asked before each open of the database, with the folders that `end` is given: whether the program may open it. Where it may
+/// not, a person was told why, and the program ends with the status 75.
+func mayOpenTheDatabase(whoseEndWritesInto folders: [String]) async -> Bool {
+  for folder in folders {
+    do {
+      let names = try FileManager.default.contentsOfDirectory(atPath: folder)
+      if let mark = names.first(where: { $0.hasPrefix("do-not-open") }) {
+        await tellAPerson(
+          "\(folder)/\(mark) is there: a program was told to end after its database's files were lost or damaged. Nothing is opened: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+        )
+        return false
+      }
+    } catch {
+      await tellAPerson(
+        "\(folder) cannot be looked at, and a file do-not-open can be in it. Nothing is opened. See that its disk is there: \(error)"
+      )
+      return false
+    }
+  }
+  var canOneBeWritten = false
+  for folder in folders {
+    let trial = URL(filePath: "\(folder)/written-at-a-start-\(UUID().uuidString)")
+    do {
+      try Data("written".utf8).write(to: trial, options: .withoutOverwriting)
+      try FileManager.default.removeItem(at: trial)
+      canOneBeWritten = true
+    } catch {
+      await tellAPerson("\(folder) cannot be written, and could save nothing: \(error)")
+    }
+  }
+  // an end before can have been unable to leave its mark
+  if !canOneBeWritten { await tellAPerson("Nothing is opened, as no folder can be written.") }
+  return canOneBeWritten
+}
+```
 
 A program that confirms its writes to others, as a server does, looks in each write too, so that it confirms none into a file
 that is gone. It asks `tx.lostFiles()`, which waits for no reader, as the last thing in the body, and a body that throws
@@ -792,14 +883,17 @@ database" or a disk I/O error of the code 522, as it runs or as it opens the dat
 wrote over the file or the log of a database in use, though no program said a word. `L`, `F` and the three rules are those
 of "A log without its database" below.
 
-**Where the program has ended by itself in the way above**, its messages and the file `do-not-open` name what it gave, in each
-of its folders. Leave that file where it is until a step has you open the database again, and move it away then, out of each
-folder: the program opens nothing before. Where a message says that the file could not be written into a folder, see first
-that it is in another one, or make it by hand where the program looks for it, with anything in it. Take step 1 here first, which finds the other programs that have the
-database open and keeps the rest out. Then go by the files whose names begin so:
+**Where a program has ended by itself in the way above**, its messages and each file whose name begins with `do-not-open` name
+what it gave, in each of its folders. Several programs of the database can have ended so, each with a file of its own: what
+stands in such a file, and in its name after `do-not-open-`, is what the names of that program's files begin with. Leave each
+such file where it is until a step has you open the database again, and move them all away then, out of each folder: the
+program opens nothing before. Where a message says that the file could not be written into a folder, see first that it is in
+another one. Where it is in none, make one by hand in a folder where the program looks, under a name that begins with
+`do-not-open`: it can hold anything, or nothing, as a program goes by the name alone. Take step 1 here first, which finds the
+other programs that have the database open and keeps the rest out. Then go by the files of each program that has ended so:
 
-- *There is a `.db` file that the program told of, and no `.sql` file.* It is the copy of a program whose file was gone from its
-  path. Take step 2 for the other programs, with the ended one as one whose copy is there and that cannot be told anything,
+- *There is a `.db` file that the program told of, and no `.sql` file.* It is the copy of a program at whose path no file was as
+  it ended. Take step 2 for the other programs, with the ended one as one whose copy is there and that cannot be told anything,
   and go on as it says. In step 4 no program is left to end, and the owner and the permissions are those of a program's file or
   of the log, as the third rule says. Where all of these are gone too, nothing shows them any more: take the user that the
   program runs as, and `600` until the owner of the data says otherwise.
@@ -853,7 +947,7 @@ database open and keeps the rest out. Then go by the files whose names begin so:
      database" below says before its steps how to tell. What a program with another `-shm` file wrote into the log is not
      meant, but the case of two such files below. Its numbers are those at the path, and yet it alone has the rows. End
      nothing.
-     - Where it told of a whole copy, nothing was written after it, and `F` is still empty, go on with the next case, and ask
+     - Where it told of a copy, nothing was written after it, and `F` is still empty, go on with the next case, and ask
        for no other copy there: that one will do.
      - Otherwise, and where the log that it has open is at `L`, copy what is at `F` and at `L` together to a new folder too,
        as the end of a program writes into the file, and write down its owner and its permissions. Then take "Have a running
@@ -866,7 +960,11 @@ database open and keeps the rest out. Then go by the files whose names begin so:
      - nothing is at `F`, or an empty file, or the program's own file where its `-shm` file alone is lost;
      - nothing is at `L`, or the program's own log. Any other, an empty one too, is that of another program;
      - nothing is at `F` with `-shm` after it, or the program's own. By any other, a program that may have ended since wrote
-       into the log, and the copy lacks that.
+       into the log, and the copy lacks that;
+     - no other file was at `F` since the file was lost, not for a moment either: no message of a program says "another file
+       is at", and whoever runs the programs, the backups and the deploys knows of none. A program that opened such a file can
+       have written the log into it, and the copy then lacks those rows with no error. Where one was there, or nobody can say,
+       this case is not so: keep that other file, as it can have them, and take the case *Anything else*.
 
      The copy that the program told of lacks what the others wrote after it. So end the others first, each by its own way or
      by `sudo kill <pid>`, and through the supervisor where it has one. **After the last of them has ended, have the program
@@ -1426,9 +1524,9 @@ An open throws `SQLiteError.cannotOpen` with the words "while this open was unde
 its `-shm` file was not the same for all of its connections. A program tells it by `failure.filesChangedDuringTheOpen`, which is
 true also where another reason refused the open and its words name that alone: these steps are for that open too. `L`, `F` and
 the three rules are those of "A log without its database" above. Find first what put, moved or deleted the file, or changed the
-link, and see that it does not do so again. The disk of the database can have gone away, or another one been mounted over it, and nothing took the files then. Take step
-1 of "See that the disk of a database is there" below. Where it finds that this is so, take that section to its end, in place
-of the steps here. Otherwise look with `ls -l 'F'` what is there now:
+link, and see that it does not do so again. The disk of the database can have gone away, or another one been mounted over it,
+and nothing took the files then. Take step 1 of "See that the disk of a database is there" below. Where it finds that this is
+so, take that section to its end, in place of the steps here. Otherwise look with `ls -l 'F'` what is there now:
 
 - *No file is at `F`.* Take the steps of "An empty file without a log" above from its step 2 on: they hold here too. A file
   that was moved away goes back only where they say so, when every program is ended. Under a program that runs on, its return
@@ -1681,14 +1779,16 @@ the two points of its step 2 that begin with "Look what happened". That says whe
 of this package is asked for a copy. It may have written one by itself, as "Watch the files of an open database" above says,
 and then it told where.
 
-- *Neither was emptied, cut or written over, and no program with another `-shm` file wrote into the log.* The copy gives all
-  rows, in one new file, and stands in the place of all the steps below. What the program wrote after its own copy is not in
-  that: have it write another, to a new path, where it has.
+- *Neither was emptied, cut or written over, no program with another `-shm` file wrote into the log, and no other file was at
+  the path while the log was beside it.* The copy gives all rows, in one new file, and stands in the place of all the steps
+  below. What the program wrote after its own copy is not in that: have it write another, to a new path, where it has.
 - *One of these is so, or nobody can say.* **Ask for no copy before step 8 has you do so, not to see whether one can be made
   either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. It keeps
   them only where it finds that the file is too short for a copy, and one that was written over or filled again can have its
-  length. Take all the steps below. A copy that the program wrote by itself before is one answer more. It is enough alone only
-  where it is whole, was made while the file was empty still, and nothing was written after it.
+  length. Take all the steps below. What they say of a file that was written over holds also where another file was at the
+  path while the log was beside it: a program that opened that one can have marked the log as written, and what this program
+  reads since can be an older row of its own file, with no error. A copy that the program wrote by itself before is one answer
+  more. It is enough alone only where it is whole, was made while the file was empty still, and nothing was written after it.
 
 This holds for each copy:
 
@@ -1717,8 +1817,8 @@ without one. Then ask it for its rows as any other.
    `PRAGMA cache_size = 1000000`, so that a read that fails takes the place of no page that is still there, and then
    `BEGIN IMMEDIATE`. It holds off what other connections would write, also a program that writes by itself. Change nothing
    in it before step 7.
-2. **Copy out the definitions**: the answers of `SELECT "sql" FROM sqlite_schema`, `PRAGMA user_version` and
-   `PRAGMA encoding`.
+2. **Copy out the definitions**: the answers of `SELECT "sql" FROM sqlite_schema`, `PRAGMA user_version`, `PRAGMA encoding`
+   and `PRAGMA page_size`.
 3. **Read the rows, each as a statement that writes it again.** This reads the row 1000 of a table `"t"` with the key `"id"`
    and one more column:
 
@@ -1733,8 +1833,8 @@ without one. Then ask it for its rows as any other.
    Write every column so, the key among them: `quote` alone changes a text with a line's end or a control character in it.
    The interactive `sqlite3` of SQLite 3.55.0 cuts each value at 300 characters and prints boxes, into an `.output` file too:
    give it `.mode batch` first, or `.mode list` in an older one.
-   - Where the file was deleted or renamed, the program has all of it: leave the `WHERE` out, read each table whole, and go
-     on to step 8.
+   - Where the file was deleted or renamed, and no other file was at the path since, the program has all of it: leave the
+     `WHERE` out, read each table whole, and go on to step 8.
    - Where programs with different `-shm` files wrote into one log, read one key at a time as well.
    - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
      read of a whole table fails at the first that is missing, or gives there what was written over it, or zeros in a long
@@ -1762,13 +1862,15 @@ without one. Then ask it for its rows as any other.
      can give no row and no error.
 5. **Note the keys that gave no row, and those that gave zeros in the place of a part of a long value.** The program can have
    that part in its memory, and SQLite reads it from the file all the same: step 7 has it read from the memory.
-   `grep '0\{200\}'` prints these statements out of the answers. A blob can have such zeros by right, and is asked for again
-   too. **Of a file that was written over, note also each key whose row has more than 4061 bytes, or 1002 in a table WITHOUT
-   ROWID, whatever it gave** (with the usual pages of 4096): what was written over a part of it stands in the answer in place of
-   that part, with no error and no zeros. A read that failed says nothing of its row. `.recover`, which the error can name, reads the files and not the memory
-   of this program: it is for the time after its end. Where a read by the table's own key gave no row and no error, the row
-   was deleted, or the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the
-   data which.
+   `grep '0\{200\}'` prints these statements out of the answers. A blob can have such zeros by right, and is asked for again too.
+   **Of a file that was written over, note also each key whose row has more bytes than one page holds of it, whatever it
+   gave**: what was written over a part of it stands in the answer in place of that part, with no error and no zeros. By the
+   `PRAGMA page_size` of step 2 that is 35 bytes less than a page, and in a table WITHOUT ROWID `(page - 12) * 64 / 255 - 23`
+   without what comes after the point: 4061 and 1002 for the usual pages of 4096, and 477 and 102 for the smallest, of 512. A
+   read that failed says nothing of its row. `.recover`, which the error can name, reads the files and not the memory of this
+   program: it is for the time after its end. Where a read by the table's own key gave no row and no error, the row was
+   deleted, or the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the data
+   which.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that
    mostly reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log
    that was emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
@@ -1806,7 +1908,8 @@ without one. Then ask it for its rows as any other.
      was copied over yours. Keep these answers in a file of their own, as a statement replaces the row that has its key:
      step 8 says what becomes of them.
 7. **Read each key of step 5 that is still missing, has such zeros still, or was noted for its length, once more, when all else of
-   this program is read.** A long value that is in its memory alone is read from there only once the transaction has changed something.
+   this program is read.** A long value that is in its memory alone is read from there only once the transaction has changed
+   something.
    - Before it, tell the owner of the data the highest and the lowest key that you asked for in each table, and which keys
      gave no row, and ask whether there can be others. Wait for the answer, with the program running, and take the steps 3
      to 6 for each key that they name: it can be that the program answers no read at all after this step.
@@ -1828,12 +1931,13 @@ without one. Then ask it for its rows as any other.
 
    **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the
    rows alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row
-   that the backup has needs no question. Ask them now too what step 2 there begins with, which programs wrote. Leave the program running until they have answered, however long that is, as what
-   it still has can be asked for only while it runs. Ask it for each row that they name and that you have not asked for yet,
-   as in the steps 3 to 6 and then 7. Where it answers "file is not a database" to each by now, it gives nothing more. Where
-   you were to ask for no copy before this step, have it write one after that, and not earlier, to a new path. Such a copy
-   takes the place of no row that you read: where it has another value for one, show the owner both. Where it has no way to,
-   or that fails, or gives without an error no more than the backup has, the rows that you read are all that it gives.
+   that the backup has needs no question. Ask them now too what step 2 there begins with, which programs wrote. Leave the
+   program running until they have answered, however long that is, as what it still has can be asked for only while it runs.
+   Ask it for each row that they name and that you have not asked for yet, as in the steps 3 to 6 and then 7. Where it answers
+   "file is not a database" to each by now, it gives nothing more. Where you were to ask for no copy before this step, have it
+   write one after that, and not earlier, to a new path. Such a copy takes the place of no row that you read: where it has
+   another value for one, show the owner both. Where it has no way to, or that fails, or gives without an error no more than
+   the backup has, the rows that you read are all that it gives.
 
    **Then end the program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not
    end it yet: take that log out once more, in the same way and to another new folder, as the program may have written since,

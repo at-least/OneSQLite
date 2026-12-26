@@ -287,9 +287,10 @@ public final class SQLiteDatabase: Sendable {
     try await writer.perform { connection in try connection.vacuum() }
   }
 
-  /// Writes a whole copy of the database into a new file at `path`, by a connection that is open already. So it can also be
+  /// Writes a copy of the whole database into a new file at `path`, by a connection that is open already. So it can also be
   /// called where the database's own file was deleted, moved, replaced by another or emptied, and no other program can open it
-  /// any more: the copy has every row, those written after the loss too.
+  /// any more: the copy has the rows written after the loss too. The copy of a file that was deleted or moved has every row, but
+  /// where one of the five things is so that are listed below.
   ///
   /// The copy is one file with no log beside it, and opens as `.mustExist`, with the `PRAGMA user_version` and the full-text
   /// indexes of the database. It has every write that returned before this call, and none that begins once the copy is under
@@ -319,7 +320,7 @@ public final class SQLiteDatabase: Sendable {
   /// It throws too where SQLite cannot make a table or an index again by its definition, as of one that another program made with
   /// less strict settings: `db.read` still gives the rows.
   ///
-  /// Four things it does not know, and the
+  /// Five things it does not know, and the
   /// copy can then lack rows, or hold wrong ones, or zeros in the place of a part of a long value, with no error and with an
   /// `ok` of `PRAGMA integrity_check`. README says how these are found, in step 2 of "Write copied rows into a backup":
   /// - the file, or the log, was written over in its place by something else than SQLite, or the log was cut: `cp` over a file
@@ -327,6 +328,9 @@ public final class SQLiteDatabase: Sendable {
   /// - the file was emptied or cut short, and since then a write, `vacuum()`, `emptyWriteAheadLog()` or another program has
   ///   copied the log into it, so that it has its length again;
   /// - the open met the log or the `-shm` file of another database beside the file;
+  /// - another file was put at the path while the log was beside it, which `lostFiles()` tells for as long as that file is there,
+  ///   and another program opened that one: it can have written the log into it and have marked the log as written, so that the
+  ///   rows which were in the log alone are read here from a file that never got them;
   /// - the log or the `-shm` file was deleted while the database was open here, which `lostFiles()` tells, and another program
   ///   has opened the path since: what it wrote may be missing, and each of the two may have written over the other's.
   ///   A row of its own that a copy then lacks can still be read inside a `write`, whose connection has it in its memory.
