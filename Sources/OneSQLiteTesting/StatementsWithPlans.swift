@@ -49,6 +49,11 @@ public struct StatementWithPlan: Sendable {
 ///   work on its own tables is one line, `SCAN … VIRTUAL TABLE …`, where it is read, and none where it is written;
 /// - what runs on another `SQLiteDatabase`, one at the same path too.
 ///
+/// A test's own statements on `db` count as the program's do, so none belongs in the body: rows that the program is to find are
+/// written before the call, and what it left is read after it. One that has to run in the middle of the program's work, as a look
+/// at a row between two of its calls, runs on a second `SQLiteDatabase` that the test opens at the same path: its statements are
+/// left out, and it reads what `db` has committed.
+///
 /// The plans are made after the body, by the schema that `db` has then, each on the connection that ran the statement first. SQLite
 /// chooses by the statistics (`ANALYZE`) of that database, as each connection read them last: a second ANALYZE does not reach the
 /// connections that are open, but the one that ran it, so a test that makes them opens the database after it. It may choose by a
@@ -59,8 +64,11 @@ public struct StatementWithPlan: Sendable {
 /// It keeps 1,000 texts, with the values of the first run of each, and throws `SQLiteTestingError` where more ran: a program that
 /// writes values into its SQL (`\(sql:)`, `\(literal:)`, `SQL(trusted:)`) makes a new text of each.
 ///
+/// Throws `SQLiteTestingError` where no statement ran on `db` in the body, also where the program rightly had nothing to do: a test
+/// that was given another database than its program's sees none either, and would pass for good by having looked at nothing.
+///
 /// Throws what `body` does, and gives no statement then: a call that is to fail is caught inside it. Throws `SQLiteTestingError`
-/// also where no statement ran on `db` in the body, where the body closed `db`, and, before the body runs, where another call of
+/// also where the body closed `db`, and, before the body runs, where another call of
 /// this for `db` is under way, as each would be given the statements of both.
 ///
 /// It has each connection of `db` by itself before the body and after it, so it waits for the calls of `db` under way, whether or

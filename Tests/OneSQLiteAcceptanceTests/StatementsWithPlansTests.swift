@@ -561,6 +561,29 @@ func wholeReads(in plan: [String]) -> [String] {
     }
   }
 
+  /// Where the documentation sends a test's own statements that have to run in the middle of the program's.
+  @Test func aTestsOwnStatementsOnASecondDatabaseAtThePathAreLeftOutAndReadWhatWasCommitted()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let second = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .mustExist)
+      var counts: [Int64] = []
+      let texts = try await texts(ofWhatRunsOn: db) {
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+        counts.append(try await rowCountOfT(in: second))
+        try await second.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+        try await db.write { tx in try tx.execute("DELETE FROM \"t\"") }
+        counts.append(try await rowCountOfT(in: second))
+      }
+      #expect(texts == ["INSERT INTO \"t\" (\"x\") VALUES (1)", "DELETE FROM \"t\""])
+      #expect(counts == [1, 0])
+      await second.close()
+      await db.close()
+    }
+  }
+
   @Test func aBodyThatRanNothingOnTheDatabaseIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
