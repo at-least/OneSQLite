@@ -91,13 +91,13 @@ package enum FileLayer {
   /// may not be written, a pipe at `-wal` for an empty log, which its last close then deletes, and of a folder at `-journal` it says
   /// "disk I/O error" alone. Its open of a pipe at `-journal` waits until another program writes to it.
   ///
-  /// With it, of a database that is not in WAL, the rights to all three, and to the folder: SQLite puts the database into WAL and opens
+  /// With it, of a database that is not in WAL, the rights to all three: SQLite puts the database into WAL and opens
   /// the log and the `-shm` file after that, so it was refused once its file was changed, and the program that had it open could write
   /// nothing more. Of a journal that may only be read SQLite said "disk I/O error" there, and deleted one that held nothing. Where no
   /// database is yet the `-shm` file alone is as it was by the time that SQLite opens it.
   static func whatHindersTheFirstStatement(beside resolved: [CChar], holding: Holding) -> String? {
     let isInWAL = holding == .databaseInWAL
-    var hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
+    let hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
       let file = path(suffix, beside: resolved)
       var found = stat()
       guard unsafe lstat(file, &found) == 0 else { return nil }
@@ -106,13 +106,17 @@ package enum FileLayer {
         found.st_mode & S_IFMT == S_IFLNK ? !isInWAL : isRightNeeded || whatIsNoFile(found) != nil
       return isAsked ? hindrance(at: file, found) : nil
     }
-    let folder = folder(of: resolved)
-    if !isInWAL, let reason = refusal(of: W_OK | X_OK, at: folder) {
-      hindered.append(
-        "this process may not make and delete files in the folder `\(text(of: folder))` (\(unsafe String(cString: strerror(reason)))), as SQLite does with a journal to put a database into WAL: \(wayToWrite(inAFolderRefusedFor: reason))"
-      )
-    }
     return hindered.isEmpty ? nil : hindered.joined(separator: "; ")
+  }
+
+  /// Why SQLite cannot put the database at `resolved` into WAL in its folder, and what to do about it, by the right that this process
+  /// has there. Nil where nothing is seen to hinder it. SQLite wrote into a journal that was there, changed the file, and could not delete
+  /// the journal after that.
+  static func whatHindersAChangeIntoWAL(inTheFolderOf resolved: [CChar]) -> String? {
+    let folder = folder(of: resolved)
+    return refusal(of: W_OK | X_OK, at: folder).map {
+      "this process may not make and delete files in the folder `\(text(of: folder))` (\(unsafe String(cString: strerror($0)))), as SQLite does with a journal to put a database into WAL: \(wayToWrite(inAFolderRefusedFor: $0))"
+    }
   }
 
   /// The path of the folder that the file at `resolved` is in: its bytes and the 0 that ends them.

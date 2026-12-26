@@ -198,6 +198,72 @@ func ownUser() -> String {
     }
   }
 
+  /// The open that makes the file asks what is beside the path before that: it made an empty file and was refused after that, and the
+  /// next open as `.mustExist` said of the file that it can be what is left of a database.
+  @Test(
+    .timeLimit(.minutes(testLimitInMinutes)), arguments: NoFile.allCases,
+    ["-wal", "-shm", "-journal"])
+  func whatIsNoFileBesideAPathWhereNothingIsRefusesTheOpenAndNoFileIsMade(
+    _ what: NoFile, _ end: String
+  ) async throws {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/app.db"
+      try what.befall(path + end)
+      for file in [SQLiteFile.mustBeNew, .madeIfMissing] {
+        let (refused, failure) = try refusal(ofTheOpenOf: path, file)
+        #expect(
+          refused.description
+            == "SQLite cannot open `\(path)` (14): unable to open database file: no file is at the path, and none was made, as SQLite could then not open or make a file beside it. Put no file at the path, and delete none beside it: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again. What hinders it: a \(what) is at `\(path)\(end)`, where SQLite has a file: move the \(what) to another place"
+        )
+        #expect(failure.code == 14)
+        #expect(
+          try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["app.db" + end])
+      }
+      #expect(throws: SQLiteError.noFile(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      try FileManager.default.removeItem(atPath: path + end)
+      await (try SQLiteDatabase(path: path, file: .mustBeNew)).close()
+    }
+  }
+
+  /// SQLite deletes a log and a journal beside a file that it makes a database in, and opens the `-shm` file that is there. A link leads
+  /// to the path here, beside whose target the files are.
+  @Test(arguments: [false, true])
+  func aSharedMemoryThatMayOnlyBeReadBesideAPathWhereNothingIsRefusesTheOpenAndNoFileIsMade(
+    _ isALink: Bool
+  ) async throws {
+    if geteuid() == 0 { return }
+    try await withScratch { folder in
+      let target = try realPath(folder) + "/app.db"
+      let path = isALink ? try realPath(folder) + "/link.db" : target
+      if isALink {
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: "app.db")
+      }
+      try Self.sharedMemory.write(to: URL(filePath: target + "-shm"))
+      try mayOnlyRead(target + "-shm")
+      let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+      #expect(
+        refused?.description.contains(
+          "What hinders it: this process may read `\(target)-shm` and not write it") == true,
+        "it says: \(String(describing: refused))")
+      let newOne = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      if isALink {
+        #expect(
+          newOne == .fileExists(path: path), "a link is something, whatever is beside its target")
+      } else {
+        #expect(newOne == refused)
+      }
+      #expect(
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+  }
+
   /// With both files there none has to be made. The superuser may write in the folder all the same.
   @Test func aFolderThatMayNotBeWrittenIsNoHindranceWhereAllThreeFilesAreThere() async throws {
     try await withScratch { folder in

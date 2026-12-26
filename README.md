@@ -81,7 +81,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   not in WAL with a journal there that this process may not read and write: that can be what brings the database back whose
   program was killed in a write, and is to be kept. The words name the file, whose it is and its permissions, or what stands
   there. The open changes no row and deletes nothing, and changes no byte of a database that is not in WAL: it asks all this
-  before it puts the database into WAL. The documentation of `SQLiteError.cannotOpen` says what can still refuse an open after
+  before it puts the database into WAL. Where nothing is at the path, an open that would make the file looks before that at
+  what is beside the path, and makes none where SQLite could not use it. The documentation of `SQLiteError.cannotOpen` says what can still refuse an open after
   that. A folder that this process may not write is no hindrance to a database in WAL while all three files are there. It is one
   where the log or the `-shm` file has to be made, and to each database that is not in WAL. That another program is writing at that
   moment is none either, and the open does not wait for it.
@@ -92,8 +93,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   back. So a program that deletes a database closes it first, and deletes the file before the log, where the close
   left one: stopped between the two, it leaves what every open refuses until the log is deleted too. In the other
   order it leaves a file without its last writes, or a damaged one, which can open as if it were whole.
-- The package deletes no database file. One that `.mustBeNew` made is left where the open then fails, empty or as a
-  database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
+- The package deletes no database file. One that `.mustBeNew` or `.madeIfMissing` made is left where the open then
+  fails, empty or as a database with no table. Where the caller's first write into it fails, the caller calls `close()` and removes the
   file, and then the log (`-wal`), where one is left: a close that could not copy the log into the file, as on a full
   disk, leaves it.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order

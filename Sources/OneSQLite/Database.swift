@@ -13,7 +13,8 @@ public enum SQLiteFile: Hashable, Sendable {
   /// `SQLiteError.logWithoutDatabase`, as above. Of two processes making one, the second is refused. By a path that ends in `/`
   /// what is there is not touched either, and the error is what the system answers to such a path, which can be another: Linux
   /// says of each that it is a directory, and that is `SQLiteError.cannotOpen` with the code 14, also where nothing is there.
-  /// Where the file is made, a journal (`-journal`) left at the path is deleted.
+  /// Where the file is made, a journal (`-journal`) left at the path is deleted. None is made where SQLite could not use what is beside
+  /// the path, as a folder at its path with `-wal` after it: `SQLiteError.cannotOpen`, whose words name that.
   case mustBeNew
   /// A database there is opened. Where no file is, or an empty one, a new database is made, and a journal (`-journal`) left
   /// beside it is deleted. An empty file may be a database's that was emptied: see `SQLiteError.emptyFile`.
@@ -55,8 +56,8 @@ public final class SQLiteDatabase: Sendable {
   /// of them.
   public var readerCount: Int { readers.threadCount }
 
-  /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
-  /// leaves it there, empty or as a database with no table.
+  /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` or `.madeIfMissing` made the file
+  /// leaves it there, empty or as a database with no table. What stands beside the path is looked at before the file is made.
   ///
   /// The database has a thread for each of its five connections, each with a stack of 8 MB of address space, until it is
   /// closed. Where the system gives one of them no thread, the open throws `SQLiteError.cannotOpen` with its reason.
