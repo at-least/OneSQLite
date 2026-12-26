@@ -1458,12 +1458,13 @@ without one. Then ask it for its rows as any other.
    of this program: it is for the time after its end. Where a read by the table's own key gave no row and no error, the row
    was deleted, or the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the
    data which.
-6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that mostly
-   reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log that was
-   emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
+6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that
+   mostly reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log
+   that was emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
    - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of each
      key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other. The last
-     point of this step says when every other key is asked for too, after these.
+     point of this step says when every other key is asked for too, after these. Write the key as a line of its own before
+     each answer, after `--`, as a line that begins with `-- a reader failed` or `-- not all readers` names none.
    - Where the answer has a line that begins with `-- not all readers`, the row can be missing in it, or an answer that
      differs. Once for each key is enough only where it has none, as all four were asked then. There are two such lines:
      - `-- not all readers were asked at once` tells of a reader whose read did not begin within a second, as another read
@@ -1472,26 +1473,32 @@ without one. Then ask it for its rows as any other.
        the database was closed, a lock was met, or the reader lacks the first page of the file. A reader that lacks that
        page gives no row at all, whatever it has in its memory, and no call says which one it met.
 
-     With either line do the same. End the other reads, and ask for this key again until an answer has neither line, or
-     until you have asked ten times in all, the first call among them. Do not stop because a row came: another reader can have
-     another one. Keep each different answer, and go on to the next key. The line can stay however often you ask, as where two
-     of them lack the first page, or where one is held for good. That a reader which can give the row was met by none of ten
-     calls is unlikely, and not proven: tell the owner so where a row is missing still after step 7.
+     With either line do the same. End the other reads, where any is still under way, and ask for this key again until an
+     answer has neither line, or until you have asked ten times in all, the first call among them. Do not stop because a row
+     came: another reader can have another one. Keep each different answer, and go on to the next key. The line can stay
+     however often you ask, as where two of them lack the first page, or where one is held for good. That a reader which can
+     give the row was met by none of ten calls is unlikely, and not proven: tell the owner so where a row is missing still
+     after step 7. Tell them too which keys gave a row and had such a line in each answer, as a newer one can be in the
+     reader that was not asked.
    - A line that begins with `--` is no row, and `sqlite3` takes it for a comment. A row counts also beside a line
      `-- a reader failed`, as another reader gave it. A key with such a line and no row is one whose read failed, also
      where its `write` gave no row and no error.
    - A program without `askEachReader` is given each of these keys in a `read` of its own, round after round, each round
-     those that are still missing and in another order. Reads that come one after another can all meet the same reader: once ten rounds
-     gave nothing, while other readers had 1299 of the rows. So have it begin many `read`s at once where it can, and go on
-     until none is missing or fifty rounds in a row gave no new answer. Even that does not prove that all four were asked:
-     tell the owner so where a row is missing still.
-   - Where the program also changes rows, or you do not know that it only adds them, read every key so, **but those of step 5
-     before all others**: what a reader reads takes the place of other rows in its memory. Where ten calls for each of these
-     take too long, ask for each once, and tell the owner for which keys that was so. Keep each different answer: a row
-     that the `write` gave can be the older one of the file that was copied over yours. Keep these answers in a file of their
-     own, as a statement replaces the row that has its key.
+     those that are still missing and in another order. Reads that come one after another can all meet the same reader: once
+     ten rounds gave nothing, while other readers had 1299 of the rows. So have it begin many `read`s at once where it can,
+     and go on until none is missing or fifty rounds in a row gave no new answer. Even that does not prove that all four
+     were asked: tell the owner so where a row is missing still.
+   - Where the program also changes rows, or you do not know that it only adds them, read every key of step 4 so, those past
+     the last one too, **but those of step 5 before all others**: what a reader reads takes the place of other rows in its
+     memory. Where ten calls for each of these take more than an hour in all, ask for each once, and tell the owner for
+     which keys that was so. Keep each different answer: a row that the `write` gave can be the older one of the file that
+     was copied over yours. Keep these answers in a file of their own, as a statement replaces the row that has its key:
+     step 8 says what becomes of them.
 7. **Read each key of step 5 that is still missing, or has such zeros still, once more, when all else of this program is
    read.** A long value that is in its memory alone is read from there only once the transaction has changed something.
+   - Before it, tell the owner of the data the highest and the lowest key that you asked for in each table, and which keys
+     gave no row, and ask whether there can be others. Wait for the answer, with the program running, and take the steps 3
+     to 6 for each key that they name: it can be that the program answers no read at all after this step.
    - Give `BEGIN IMMEDIATE`, which is refused where a transaction is still open, and that does no harm, then
      `PRAGMA user_version = 0`, and then the reads. Give no `ROLLBACK`: after it the program can answer "file is not a
      database" to everything.
@@ -1499,18 +1506,27 @@ without one. Then ask it for its rows as any other.
      each read, keeps each row outside of itself as it comes, and throws at its end, so that the change is not committed.
      Where the program has no way to do all of this in one `write`, leave this step out and tell the owner so. Never give it
      the `PRAGMA` alone: that would be committed.
-8. **Put the answers together, those of step 7 last.** The last statement for a key is the one whose row stays: run before
-   the others, a good answer of step 7 is replaced by the one with zeros, without a word. Take each line out that neither
-   begins with `--` nor is one that begins with `INSERT` and ends in `);`, as an error that the program printed: `sqlite3`
-   takes such a line and the next one for one statement, and writes neither. **Then ask the owner of the data which rows are
-   missing in all that the program gave, or have zeros still**, by a database of the rows alone as step 1 of "Write copied
-   rows into a backup" below makes it, and wait for their answer before you go on. Do not ask for those that the backup has.
-   What the program still has can be asked for now alone. Where you were to ask for no copy before this step, have it write
-   one now, to a new path. Where it has no way to, or that fails, or gives without an error no more than the backup has, the
-   rows that you read are all that it gives.
+8. **Put the answers together, those of step 7 last.** First list each key that you asked for and that has no `INSERT` in
+   any answer, as an error does not always name its key: these are missing. The last statement for a key is the one whose
+   row stays: run before the others, a good answer of step 7 is replaced by the one with zeros, without a word. Take each
+   line out that neither begins with `--` nor is one that begins with `INSERT` and ends in `);`, as an error that the
+   program printed: `sqlite3` takes such a line and the next one for one statement, and writes neither. Compare the answers
+   for each key: **where two differ by more than such zeros, those in the file of step 6 too, run none of them, and show the
+   owner of the data each**, who says which row stays. Where only step 6 gave a row, run that one.
+
+   **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the
+   rows alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row
+   that the backup has needs no question. Ask them now too what step 2 there begins with, which programs wrote. Leave the program running until they have answered, however long that is, as what
+   it still has can be asked for only while it runs. Ask it for each row that they name and that you have not asked for yet,
+   as in the steps 3 to 6 and then 7. Where it answers "file is not a database" to each by now, it gives nothing more. Where
+   you were to ask for no copy before this step, have it write one after that, and not earlier, to a new path. Such a copy
+   takes the place of no row that you read: where it has another value for one, show the owner both. Where it has no way to,
+   or that fails, or gives without an error no more than the backup has, the rows that you read are all that it gives.
+
    **Then end the program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not
    end it yet: take that log out once more, in the same way and to another new folder, as the program may have written since,
-   and then run `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`.
+   and then run `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`. Then write the rows that the
+   owner chose into the database of the rows alone, and go on after step 1 of "Write copied rows into a backup" with it.
 
 ## See whose a log is
 
@@ -1754,35 +1770,41 @@ row after the last one that you have can be missing.
    such a page, or was deleted since the backup: name these too. Look for gaps in the keys of each table, also between two
    rows: a gap is a page that is lost, or rows that were deleted, and the owner says which. The last keys show no gap: say
    which they are. Name each row that is in `rows.sql` alone, by the lines of step 2, too. `PRAGMA foreign_key_check` in
-   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well. `.recover`
-   ends a text at its first NUL, the character 0, and says nothing, so tell the owner too that such a text can be cut, as is
-   one of which a page is missing. Where an open gives the tables, that of step 1, or that of a new copy of the file that you
-   made out of a log with the first page, this names them for a table `"t"` with the key `"id"`, or `"rowid"` where it has none,
-   and the column `"x"`, each with the whole text in `hex`:
-   `SELECT "id", hex("x") FROM "t" WHERE typeof("x") = 'text' AND instr("x", char(0));`. On a damaged table it ends with an
-   error at the first damaged page, and what it gave before that is not all: ask for a range of keys at a time then, by
-   `AND "id" BETWEEN 1 AND 1000`, and around that page for each key alone, by `AND "id" = 90`, as a range can fail for a key
-   that is whole. Write it back in the database that you end with, never in the damaged one:
-   `UPDATE "t" SET "x" = CAST(x'0A6C007A' AS TEXT) WHERE "id" = 17;`, with that hex and that key, but where it has hundreds of
-   `00` on end: these are a missing page, and the owner says what becomes of that text. The hex is in the encoding of the
-   database, which `rows.db` has too.
+   what you end with names the rows that refer to one that is lost: delete none of them, and name them as well.
+   Name each value too that has zeros in place of a page, by the statement with `zeroblob(500)` of "Write copied rows into a
+   backup" below, given to what you end with. Then look for texts that `.recover` cut or changed, as the points below say,
+   tell the owner all of it at once, and go on as is said above these steps.
+   - `.recover` says no word of it. It ends a text at its first NUL, the character 0. In a database of UTF-16 it makes one
+     other character of a half of a surrogate pair without its other half and of what follows it, a NUL too. An older
+     `sqlite3`, as 3.46.1, changes a U+FFFE and a U+FFFF there too, and takes away a U+FEFF that a text begins with.
+   - Where an open gives the tables, that of step 1, or that of a new copy of the file that you made out of a log with the
+     first page, a comparison names each such text. Start `sqlite3 copy/app.db` in the folder that has `rows.db`, and give it
+     this for each table `"t"` and each column `"x"` that can hold a text. `"id"` is the key of the table: `"rowid"` where it
+     has none, and each column of it, joined by `AND`, where it has several:
 
-   In a database of UTF-16, where `PRAGMA encoding;` answers `UTF-16le` or `UTF-16be`, `.recover` changes texts that this
-   statement does not name, and says no word of it: one that has a half of a surrogate pair without its other half gets
-   another character there. An older `sqlite3`, as 3.46.1, changes a U+FFFE and a U+FFFF too, and takes away a U+FEFF that a
-   text begins with. In the same open of the damaged file, with `rows.db` beside it, this names each text that `.recover` cut
-   or changed, with its whole text in `hex`, by a comparison of the two. It ends at a damaged page as the other does, and is
-   then asked in the same ranges, by `AND "t"."id" = 90`:
+     ```sql
+     ATTACH 'rows.db' AS "read";
+     SELECT "t"."id", hex("t"."x"), hex("r"."x") FROM "main"."t" AS "t" LEFT JOIN "read"."t" AS "r" ON "r"."id" = "t"."id"
+       WHERE typeof("t"."x") = 'text' AND CAST("t"."x" AS BLOB) IS NOT CAST("r"."x" AS BLOB);
+     ```
 
-   ```sql
-   ATTACH 'rows.db' AS "read";
-   SELECT "t"."id", hex("t"."x") FROM "main"."t" AS "t" JOIN "read"."t" AS "r" ON "r"."id" = "t"."id"
-     WHERE typeof("t"."x") = 'text' AND CAST("t"."x" AS BLOB) IS NOT CAST("r"."x" AS BLOB);
-   ```
-
-   Show the owner each that it names beside what `rows.db` has, and write back those that they want as they were. Where no open
-   gives the tables, nothing names these texts: tell the owner that a text can be cut or changed so. Then go on as is said
-   above these steps.
+     Each row has the key, the whole text as the damaged file has it, and what `.recover` made of it, both in `hex`, as the two
+     can look the same otherwise. The last is empty where `rows.db` has no row with that key: the key itself was cut then.
+   - Where a page is damaged, it ends with an error, which can be printed above the rows, and what it gave is not all. Ask for
+     a range of keys at a time then, by `AND "t"."id" BETWEEN 1 AND 50` before its `;`. The gaps in the keys of `rows.db` show
+     where the damaged pages are: leave the keys of a gap out, and halve a range beside one that gives an error. Ask for a key
+     alone by `AND "t"."id" = 90`, and never by `BETWEEN`, which reads on to the next key and can fail for one that is whole.
+     You are at the end once each key that `rows.db` has was in a range without an error, or was asked for alone. Where one
+     gives an error alone too, nobody has compared its text: tell the owner which key that is.
+   - Show the owner each text that it names, both ways, and ask which they want as it was. In the `hex` an `a` is `61` in
+     UTF-8, `6100` in UTF-16le and `0061` in UTF-16be, and a NUL is `00` or `0000`. Of one that has hundreds of `00` on
+     end a page is missing: the owner says what becomes of it.
+   - Write back those that they want, in the database that you end with, never in the damaged one:
+     `UPDATE "t" SET "x" = CAST(x'0A6C007A' AS TEXT) WHERE "id" = 17;`, with the first `hex` of its row in place of `0A6C007A`,
+     which is in the encoding of the database, and in place of `17` its key as that database has it. Then give the comparison
+     again in the same ranges, with the database that you end with in place of `rows.db`. A damaged page gives its error again.
+     The rows are the texts that the owner did not want back and those that the owner or a backup has otherwise, and no other.
+   - Where no open gives the tables, nothing names these texts: tell the owner that a text can be cut or changed so.
 
 ## Write copied rows into a backup
 

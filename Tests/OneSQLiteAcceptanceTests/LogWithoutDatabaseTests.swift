@@ -848,20 +848,20 @@ private let refusedForTheLog = everyKind.flatMap { file in
     ]
   }
 
+  /// A text is looked for in a table with an INTEGER PRIMARY KEY, in one that has only a rowid, and in a key itself.
   @Test(arguments: Encoded.all)
-  func aTextWithANULIsCutByRecoverAndTheStatementOfREADMENamesItWhole(_ encoded: Encoded)
+  func aTextThatRecoverCutsOrChangesIsNamedWholeByTheComparisonOfREADMEAndNoMoreOnceItIsWrittenBack(
+    _ encoded: Encoded
+  )
     async throws
   {
     let recover = try commandOfREADME(Self.takeTheRowsOut)
     let write = try commandOfREADME(Self.writeTheRows)
-    let name = try commandOfREADME(
-      "SELECT \"id\", hex(\"x\") FROM \"t\" WHERE typeof(\"x\") = 'text' AND instr(\"x\", char(0));"
-    )
     let compare = try commandOfREADME(
       """
       ATTACH 'rows.db' AS "read";
-         SELECT "t"."id", hex("t"."x") FROM "main"."t" AS "t" JOIN "read"."t" AS "r" ON "r"."id" = "t"."id"
-           WHERE typeof("t"."x") = 'text' AND CAST("t"."x" AS BLOB) IS NOT CAST("r"."x" AS BLOB);
+           SELECT "t"."id", hex("t"."x"), hex("r"."x") FROM "main"."t" AS "t" LEFT JOIN "read"."t" AS "r" ON "r"."id" = "t"."id"
+             WHERE typeof("t"."x") = 'text' AND CAST("t"."x" AS BLOB) IS NOT CAST("r"."x" AS BLOB);
       """)
     // README's form of a text by its bytes, with those of this encoding
     let form = try commandOfREADME("CAST(x'0A6C007A' AS TEXT)")
@@ -882,10 +882,12 @@ private let refusedForTheLog = everyKind.flatMap { file in
         PRAGMA encoding = '\(encoded.name)';
         CREATE TABLE "t" ("id" INTEGER PRIMARY KEY, "x" ANY) STRICT;
         INSERT INTO "t" VALUES \(rows.joined(separator: ", ")), (100, 'a'), (101, 'é漢'), (102, x'00'), (103, 7), (104, NULL);
+        CREATE TABLE "of rowid" ("x" TEXT);
+        INSERT INTO "of rowid" (rowid, "x") VALUES (7, \(text(encoded.whole))), (9, 'a');
+        CREATE TABLE "of keys" ("x" TEXT PRIMARY KEY) WITHOUT ROWID;
+        INSERT INTO "of keys" VALUES (\(text(encoded.whole))), ('a');
         """)
       #expect(made == "")
-      let want = named.enumerated().map { "\($0 + 1)|\($1)\n" }.joined()
-      #expect(try await ask("copy/app.db", name) == want)
       _ = try await shell(recover, in: folder)
       _ = try await shell(write, in: folder)
       // each named is shorter by its NUL at least, and one whose NUL SQLite took for half of a character is as long as before
@@ -900,17 +902,32 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let changed = zip(before, after).map { $0 != $1 }
       #expect(changed.prefix(named.count).allSatisfy { $0 }, "\(before) \(after)")
       #expect(changed.suffix(encoded.invalidMerged.count).allSatisfy { !$0 }, "\(before) \(after)")
-      // against what `.recover` gave, each that it cut or changed is named, and no text that it left as it was
-      let compared = try await ask("copy/app.db", compare)
-      let wantCompared = (encoded.name == "UTF-8" ? named : named + notNamed).enumerated()
-        .map { "\($0 + 1)|\($1)\n" }.joined()
-      #expect(compared == wantCompared)
-      let hex = "SELECT hex(\"x\") FROM \"t\" WHERE \"id\" = 1;"
-      #expect(try await ask("rows.db", hex) == "\(encoded.cut)\n")
+      // each that `.recover` cut or changed is named, and no text that it left as it was
+      let texts = named + notNamed
+      let compared = try await ask("copy/app.db", compare).split(separator: "\n")
+        .map { $0.split(separator: "|", omittingEmptySubsequences: false).map(String.init) }
+      let wantCompared = (encoded.name == "UTF-8" ? named : texts).enumerated()
+        .map { ["\($0 + 1)", $1] }
+      #expect(compared.map { Array($0.prefix(2)) } == wantCompared)
+      #expect(compared.first?.last == encoded.cut)
+      func comparison(of table: String, by key: String) -> String {
+        compare.replacing("\"t\" AS", with: "\"\(table)\" AS").replacing(
+          "\"id\"", with: "\"\(key)\"")
+      }
       #expect(
-        try await ask(
-          "rows.db", "UPDATE \"t\" SET \"x\" = \(text(encoded.whole)) WHERE \"id\" = 1; \(hex)")
-          == "\(encoded.whole)\n")
+        try await ask("copy/app.db", comparison(of: "of rowid", by: "rowid"))
+          == "7|\(encoded.whole)|\(encoded.cut)\n")
+      // the key is cut too, so rows.db has no row with it
+      #expect(
+        try await ask("copy/app.db", comparison(of: "of keys", by: "x"))
+          .hasSuffix("|\(encoded.whole)|\n"))
+      let form = try commandOfREADME(
+        "UPDATE \"t\" SET \"x\" = CAST(x'0A6C007A' AS TEXT) WHERE \"id\" = 17;")
+      let writtenBack = wantCompared.map {
+        form.replacing("0A6C007A", with: $0[1]).replacing("17", with: $0[0])
+      }
+      #expect(try await ask("rows.db", writtenBack.joined(separator: "\n")) == "")
+      #expect(try await ask("copy/app.db", compare) == "")
     }
   }
 
