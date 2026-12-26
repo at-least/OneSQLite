@@ -967,7 +967,7 @@ struct ReadLimit: Sendable {
   /// which it is.
   enum LostBeside { case log, sharedMemory }
 
-  /// Asks the system alone, and takes no lock. The database's file first, then its log.
+  /// Asks the system alone, and takes no lock.
   func lostFiles() throws(SQLiteError) -> [SQLiteLostFile] {
     var lost: [SQLiteLostFile] = []
     let its = itsFile
