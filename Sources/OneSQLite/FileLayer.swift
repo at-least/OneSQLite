@@ -72,6 +72,7 @@ package enum FileLayer {
     case S_IFREG: nil
     case S_IFDIR: ("a folder", "the folder")
     case S_IFIFO: ("a pipe", "the pipe")
+    case S_IFSOCK: ("a socket", "the socket")
     case S_IFCHR, S_IFBLK: ("a device", "the device")
     default: ("something other than a file", "it")
     }

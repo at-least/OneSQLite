@@ -158,7 +158,7 @@ func ownUser() -> String {
   }
 
   enum NoFile: String, CaseIterable, CustomTestStringConvertible {
-    case folder, pipe
+    case folder, pipe, socket
     var testDescription: String { rawValue }
 
     func befall(_ path: String) throws {
@@ -166,7 +166,39 @@ func ownUser() -> String {
       case .folder:
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
       case .pipe: try #require(unsafe mkfifo(path, 0o600) == 0)
+      case .socket: try Self.makeSocket(at: path)
       }
+    }
+
+    /// By a short link to its folder: the system takes some 100 bytes of a socket's path, and a scratch folder's can be longer.
+    private static func makeSocket(at path: String) throws {
+      let file = URL(filePath: path)
+      let link = "/tmp/onesqlite-\(UUID().uuidString)"
+      try FileManager.default.createSymbolicLink(
+        atPath: link, withDestinationPath: file.deletingLastPathComponent().path)
+      defer { _ = unsafe unlink(link) }
+      var address = sockaddr_un()
+      address.sun_family = sa_family_t(AF_UNIX)
+      let name = Array((link + "/" + file.lastPathComponent).utf8CString)
+      let room = MemoryLayout.size(ofValue: address.sun_path)
+      try #require(name.count <= room)
+      withUnsafeMutableBytes(of: &address.sun_path) { sunPath in
+        name.withUnsafeBytes { unsafe sunPath.copyMemory(from: $0) }
+      }
+      #if os(Linux)
+        let stream = Int32(SOCK_STREAM.rawValue)
+      #else
+        let stream = SOCK_STREAM
+      #endif
+      let made = Foundation.socket(AF_UNIX, stream, 0)
+      try #require(made >= 0)
+      defer { close(made) }
+      let bound = withUnsafePointer(to: &address) {
+        unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          unsafe bind(made, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+      }
+      try #require(bound == 0, "bind gave the errno \(errno)")
     }
   }
 
