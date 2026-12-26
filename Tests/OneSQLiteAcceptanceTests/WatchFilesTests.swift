@@ -659,6 +659,45 @@ import Testing
 
   // iOS starts no other program, and so has no exit test.
   #if !os(iOS)
+    /// So README has the old log moved away before the file with the added rows is put at the path, also where the person had laid
+    /// that log there beside the very file. The log was moved away first, another program deleted the row 7 in the file, and the
+    /// program then wrote the row 8 into its log, on the page of the file that lacked the row 7 by then.
+    @Test func aFileToWhichRowsWereAddedLosesThemBesideItsOldLogAndKeepsThemAlone() async throws {
+      try await withScratch { folder in
+        let path = folder.appending(path: "test.db").path
+        let first = try await freshDatabase(folder)
+        try await first.write { tx in
+          for x in [1, 2, 3, 7] { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+        }
+        await first.close()
+        let db = try SQLiteDatabase(path: path, file: .mustExist)
+        for end in ["-wal", "-shm"] {
+          try FileManager.default.moveItem(atPath: path + end, toPath: path + ".lost" + end)
+        }
+        let deleted = try await shell(
+          "sqlite3 test.db 'DELETE FROM \"t\" WHERE \"x\" = 7' 'PRAGMA wal_checkpoint(TRUNCATE)' && mkdir last && cp test.db last",
+          in: folder)
+        #expect(deleted == "0|0|0\n")
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (8)") }
+        let rows = "'SELECT group_concat(\"x\" ORDER BY \"x\") FROM \"t\"'"
+        let added = try await shell(
+          "cp test.db.lost-wal log && cp log last/test.db-wal && sqlite3 last/test.db \(rows) 'PRAGMA journal_mode = DELETE' 'INSERT INTO \"t\" (\"x\") VALUES (7)' \(rows)",
+          in: folder)
+        #expect(
+          added == "1,2,3,8\ndelete\n1,2,3,7,8\n",
+          "the very file with its log, and then with the row 7 added")
+        for (new, log, wanted) in [
+          ("beside", "cp log beside/test.db-wal &&", "1,2,3,8"), ("alone", "", "1,2,3,7,8"),
+        ] {
+          let read = try await shell(
+            "mkdir \(new) && cp last/test.db \(new) && \(log) sqlite3 \(new)/test.db \(rows) 'PRAGMA integrity_check'",
+            in: folder)
+          #expect(read == "\(wanted)\nok\n", "the file with the row 7 added, \(new)")
+        }
+        await db.close()
+      }
+    }
+
     /// What befell the files of a program that is then told to end.
     enum BeforeTheEnd: String, CaseIterable, Codable, CustomTestStringConvertible {
       case emptied = "the file was emptied"

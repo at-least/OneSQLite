@@ -1070,13 +1070,30 @@ other programs that have the database open and keeps the rest out. Then go by th
      **Where the log or the `-shm` file was lost while the file was at `F`, or where nobody can say, have each program that has
      the database open give both before you end it, also where a step there would end it without**: every key by the steps 1
      to 7 of "Have a running program give its rows" below, and only then a copy to a new path. Its file, though it was
-     renamed or deleted since, can lack rows that its memory still has. Then go on with the step there. Before you open the
-     database again, compare what you have by then with these answers too. Where it lacks one of their rows, or has another
-     value for one, copy it with its own log to a new folder, open the copy with `sqlite3`, and give it
+     renamed or deleted since, can lack rows that its memory still has. Then go on with the step there.
+
+     **Before you open the database again, compare what you are about to open with these answers too**, also where you have
+     put it at the path already. Copy the file, with the log and the journal that go with it, to a new folder, and look at it
+     there. Where `sqlite3` says "malformed" of the two, or its `PRAGMA integrity_check` says anything but `ok` and the lines
+     that step 5 of "A file that was replaced during the open" excuses, the log fits the file no longer, as a program changed
+     the file without it. Take the second point of step 4 of "A log without its database" with the two first, and compare the
+     file with which that ends.
+
+     Where it lacks one of their rows, or has another value for one, open that copy with `sqlite3`, and give it
      `PRAGMA journal_mode = DELETE`, which writes the log into it. Then take "Write copied rows into a backup" below, with that
      copy as the backup.
 
-     One thing comes before the step there that opens the database again. Two programs that had different files can each
+     **The file that you end with has its log in it already. An old log or a journal beside it takes the added rows out again,
+     or damages it, without a word.** So put it at the path in this one way, whichever step you came from, and in place of what
+     that step says of a file and a log at the path:
+     - Move what is at `F`, at `L`, and at `F` with `-journal` after it to a new folder, also what you have put there yourself,
+       as by step 4 of "A log without its database". Put none of them back.
+     - Copy the file to `F`, with nothing beside it.
+     - Open the database again, once the last paragraph of this case was done and the owner of the data was told, as is said
+       above the steps of "A log without its database". Then you are done, and take no further step of the section that you
+       came from.
+
+     One thing comes before the database is opened again, by that step or by another. Two programs that had different files can each
      have rows that the other lacks, also under the same keys, and a backup lacks what came after it. So compare what you
      are about to open with each copy and with what the owner of the data knows of, and tell them which rows it lacks. Tell
      them too that a log which you keep, or a file which the end of a program left, may still hold some. Have them say
@@ -1305,8 +1322,13 @@ Two things hold for every step of this section, and for those of the other secti
   does that, and sends here. A program that has another file open than the wrong one has the lost database, and its file was
   deleted or renamed.
 
-**Where a step says to open the database again, tell the owner of the data first**, as new rows take the keys of those that are
-missing from the moment on that it is open:
+**Where a step says to open the database again, and a program gave rows or a copy because its log or its `-shm` file was lost
+while the file was at `F`, compare first** what is to be opened with what it gave. The case *Anything else* in step 2 of "Watch
+the files of an open database" above says how. It also says how the file goes to `F` to which you add rows then: never beside
+the log that a step here has had you put at `L`.
+
+**Then tell the owner of the data, before you open it**, as new rows take the keys of those that are missing from the moment on
+that it is open:
 
 - what took the file or the log, or that nobody found it, as it can come back then;
 - which rows are missing in what is at `F` now. To see where its rows end, copy it with the log and the
@@ -1432,15 +1454,18 @@ mounted, the database is whole on it, and these steps would make another one in 
      renamed, where it was moved within its volume, and where it was moved anywhere while no program had it open. It is not a
      file that was put at `F` later.
    - It is no longer the very file where it was emptied, also where the end of a program wrote the log into it, or where a
-     program opened it under another name and wrote to it. **Of the latter the log that was left behind can have rows that the
-     file lacks.** Count a file as such a one also where two logs have bytes: one beside it, with its new name and `-wal`
-     after that, and one at `L`. Once no program has the database open, do these in turn:
-     - *Write the log that stands beside the file into it*, where one with bytes does. Copy the two to a new folder, under the
-       names that they have, open the copy with `sqlite3`, give it `PRAGMA journal_mode = DELETE`, which answers `delete`, and
-       end `sqlite3`. That copy is the file in the next two.
-     - *Take "See whose a log is" below with that file and the log at `L`*, or the copy of that log which you made in step 1,
-       where it is gone from there. The log that you wrote into the file is none of those for which step 4 there has you look.
-       Where no log with bytes was at `L`, leave this out.
+     program wrote to it without its log: one that opened it under another name, or one that opened it at `F` after the log
+     was lost from `L`. **Of a file that was written to without its log, that log can have rows that the file lacks**, and the
+     two together can be damaged. The log is the one that was left behind at `L`, or the lost one, which you took out of a
+     program or found under another name. Count a file as such a one also where two logs have bytes: one beside it, with its
+     new name and `-wal` after that, and one at `L`. Once no program has the database open, do these in turn:
+     - *Write the log of the program that wrote to it so into it*, where one with bytes is there: beside the file, with its
+       name, or at `L` where the file was at `F` as that program wrote. Copy the two to a new folder, the log under the name of
+       that copy with `-wal` after it, open the copy with `sqlite3`, give it `PRAGMA journal_mode = DELETE`, which answers
+       `delete`, and end `sqlite3`. That copy is the file in the next two.
+     - *Take "See whose a log is" below with that file and its former log*: the one at `L`, or the copy of that log which you
+       made in step 1, where it is gone from there, or the lost one. The log that you wrote into the file is none of those for
+       which step 4 there has you look. Where no such log with bytes is anywhere, leave this out.
      - *Take step 5 with the file that you have by then.* Where the log is the file's own by "See whose a log is", that is the
        file of step 1 there into which `sqlite3` wrote the log. Where it is not, it is the file with which that section ends.
    - A copy counts as the very file only where it was made byte for byte, as by `cp` or by a move to another volume, and no
@@ -1484,8 +1509,8 @@ mounted, the database is whole on it, and these steps would make another one in 
    2. Copy the file to `F`. Where one is there by now, such as an empty one, move that to a new folder first. But where the
       very file itself is at `F` already, as somebody put it back, or mounted its disk again, copy nothing, and move nothing
       away from there.
-   3. Open the database again, once the owner of the data was told, as is said above these steps. The open reads the file and
-      the log. You are done, and do not take step 5.
+   3. Open the database again, once it was compared with what the programs gave and the owner of the data was told, both as is
+      said above these steps. The open reads the file and the log. You are done, and do not take step 5.
 
 5. **With any other file, or with none, move the log away first.** Such a file is a backup, any copy that does not count in
    step 4, or the very file where its own log is gone. The log would damage it.
@@ -1683,7 +1708,8 @@ so, take that section to its end, in place of the steps here. Otherwise look wit
      with a log or a journal, lay that there first, and otherwise none. Where a program alone gave the right rows, take the
      file that "Write copied rows into a backup" below makes of them, or its copy by `db.writeCopy(to:)` as it is. Where
      step 5 had you make a file, take that. Where the disk is at fault, put it on another, or have the disk looked at
-     before. Open the database again, once the owner was told, as is said above the steps of "A log without its database".
+     before. Open the database again, once it was compared with what the programs gave and the owner was told, both as is said
+     above the steps of "A log without its database".
    - Keep every folder and answer, and tell the owner which have rows of the other database.
 
 On macOS, and where `/proc/<pid>/fd` is refused to you, a program's file cannot be copied, and no step can save more than the
