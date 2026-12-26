@@ -13,9 +13,18 @@ import Testing
 
   private struct Program {
     let seen = Seen()
+    /// Where given, each message is a line of this file too, for a test of a program that ends.
+    var told: URL?
 
     func stopWork() async { await seen.add("stopped the work") }
-    func tellAPerson(_ message: String) async { await seen.add("told: \(message)") }
+    func tellAPerson(_ message: String) async {
+      await seen.add("told: \(message)")
+      guard let told else { return }
+      let before = (try? Data(contentsOf: told)) ?? Data()
+      do { try (before + Data("\(message)\n".utf8)).write(to: told) } catch {
+        Issue.record("the message \(message) was not written: \(error)")
+      }
+    }
 
     /// Called until it returns true, each time a second after the last call has returned, and never twice at once: a file is
     /// lost then, and a person was told.
@@ -111,27 +120,40 @@ import Testing
 
     /// The one way out of a program that lost a file, or met a damaged one, and that has to end all the same: in place of
     /// `db.close()`, and of letting go of `db`, which closes it too. `rows`: statements that give one row each as a statement that
-    /// writes it again, the keys that no backup has first. `folder`: on another disk than the database's.
+    /// writes it again, the keys that no backup has first. `time`: what the reads may take before the copy has its turn. `folders`:
+    /// of this database alone, on other disks than the database's, the next for where one cannot be written.
     func end(
-      _ db: SQLiteDatabase, whoseFileIsGoneFromItsPath fileIsGone: Bool, rows: [String],
-      into folder: String
+      _ db: SQLiteDatabase, whoseFileMayBeDamaged mayBeDamaged: Bool, rows: [String],
+      within time: Duration, into folders: [String]
     ) async -> Never {
-      let name = "\(folder)/ended-\(UUID().uuidString)"
+      let name = "ended-\(UUID().uuidString)"
+      let left = Mutex(folders)
+      struct NoFolderIsLeft: Error {}
       @Sendable func inOneLine(_ words: String) -> String {
         words.split(whereSeparator: \.isNewline).joined(separator: " ")
       }
-      @Sendable func add(_ lines: some Sequence<String>, of statement: String, to end: String)
-        throws
-      {
-        let path = name + end
-        if !FileManager.default.fileExists(atPath: path) {
-          try Data().write(to: URL(filePath: path), options: .withoutOverwriting)
+      @Sendable func add(_ lines: [String], of statement: String, to end: String) throws {
+        let text = (["-- \(inOneLine(statement))"] + lines).joined(separator: "\n") + "\n"
+        while let folder = left.withLock({ $0.first }) {
+          do {
+            let path = "\(folder)/\(name)\(end)"
+            if !FileManager.default.fileExists(atPath: path) {
+              try Data().write(to: URL(filePath: path), options: .withoutOverwriting)
+            }
+            let file = try FileHandle(forWritingTo: URL(filePath: path))
+            defer { try? file.close() }
+            try file.seekToEnd()
+            return try file.write(contentsOf: Data(text.utf8))
+          } catch {
+            // a folder that is gone or a disk that is full: this answer and all after it go into the next
+            let isLast = left.withLock {
+              $0.removeFirst()
+              return $0.isEmpty
+            }
+            if isLast { throw error }
+          }
         }
-        let file = try FileHandle(forWritingTo: URL(filePath: path))
-        defer { try? file.close() }
-        try file.seekToEnd()
-        let text = (["-- \(inOneLine(statement))"] + lines).joined(separator: "\n")
-        try file.write(contentsOf: Data((text + "\n").utf8))
+        throw NoFolderIsLeft()
       }
       /// By the connection that writes. A read that failed is a line that begins with `--`.
       @Sendable func givenByTheWriter(_ statement: String) async -> [String] {
@@ -139,34 +161,46 @@ import Testing
           return try await db.write { tx in try tx.values(SQL(trusted: statement)) as [String] }
         } catch { return ["-- the writer failed: \(inOneLine("\(error)"))"] }
       }
-      @Sendable func isWhole(_ answer: some Sequence<String>) -> Bool {
-        // zeros: a part of a long value that SQLite read in the file, where it is gone
-        answer.contains {
-          $0.hasPrefix("INSERT") && !$0.contains(String(repeating: "0", count: 200))
-        }
+      @Sendable func isSurelyWhole(_ answer: [String]) -> Bool {
+        // a part of a longer row stands in pages of its own, which SQLite can have read in the file, where they are gone or another's
+        answer.contains { $0.hasPrefix("INSERT") && $0.utf8.count < 2000 }
+      }
+      @Sendable func notAsked(_ count: Int) -> [String] {
+        ["-- the time was over: the last \(count) statements were not asked here"]
       }
       @Sendable func giveRows() async throws {
+        let start = ContinuousClock.now
         for statement in [
+          "SELECT 'PRAGMA encoding = ''' || \"encoding\" || ''';' FROM pragma_encoding",
           "SELECT \"sql\" || ';' FROM sqlite_schema WHERE \"sql\" IS NOT NULL",
           "SELECT 'PRAGMA user_version = ' || \"user_version\" || ';' FROM pragma_user_version",
-          "SELECT 'PRAGMA encoding = ''' || \"encoding\" || ''';' FROM pragma_encoding",
         ] {
           try add(await givenByTheWriter(statement), of: statement, to: "-definitions.sql")
         }
         var (missing, given): ([String], [String]) = ([], [])
-        for row in rows {
+        for (asked, row) in rows.enumerated() {
+          // a quarter is then left for the readers, and one for the last reads
+          if .now >= start + time / 2 {
+            try add(notAsked(rows.count - asked), of: row, to: "-writer.sql")
+            missing += rows[asked...]
+            break
+          }
           let answer = await givenByTheWriter(row)
           try add(answer, of: row, to: "-writer.sql")
-          if isWhole(answer) { given.append(row) } else { missing.append(row) }
+          if isSurelyWhole(answer) { given.append(row) } else { missing.append(row) }
         }
         // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
         var (toAsk, stillMissing) = (missing + given, Set(missing))
-        for _ in 1...10 where !toAsk.isEmpty {
+        rounds: for _ in 1...10 where !toAsk.isEmpty {
           var again: [String] = []
-          for row in toAsk {
-            let answer = await askEachReader(of: db, row)
-            try add(answer.sorted(), of: row, to: "-readers.sql")
-            if isWhole(answer) { stillMissing.remove(row) }
+          for (asked, row) in toAsk.enumerated() {
+            if .now >= start + time * 3 / 4 {
+              try add(notAsked(toAsk.count - asked), of: row, to: "-readers.sql")
+              break rounds
+            }
+            let answer = await askEachReader(of: db, row).sorted()
+            try add(answer, of: row, to: "-readers.sql")
+            if isSurelyWhole(answer) { stillMissing.remove(row) }
             if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
           }
           toAsk = again
@@ -178,7 +212,11 @@ import Testing
         do {
           try await db.write { tx in
             try tx.execute("PRAGMA user_version = 0")
-            for row in last {
+            for (asked, row) in last.enumerated() {
+              if .now >= start + time {
+                try add(notAsked(last.count - asked), of: row, to: "-last.sql")
+                break
+              }
               let answer: [String]
               do { answer = try tx.values(SQL(trusted: row)) } catch {
                 answer = ["-- the writer failed: \(inOneLine("\(error)"))"]
@@ -190,31 +228,42 @@ import Testing
         } catch is NothingIsCommitted {}
       }
       @Sendable func writeACopy() async -> Bool {
-        do {
-          try await db.writeCopy(to: name + ".db")
-          await tellAPerson("A copy is at \(name).db.")
-          return true
-        } catch {
-          await tellAPerson("No copy was written: \(error)")
-          return false
+        for folder in folders {
+          let copy = "\(folder)/\(name).db"
+          do {
+            try await db.writeCopy(to: copy)
+            await tellAPerson("A copy is at \(copy).")
+            return true
+          } catch { await tellAPerson("No copy was written: \(error)") }
         }
+        return false
       }
 
       // before all else, as the end can come at any moment: the program looks for it before each open
-      let isMarked = FileManager.default.createFile(
-        atPath: "\(folder)/do-not-open", contents: Data("\(name)\n".utf8))
+      let unmarked = folders.filter {
+        !FileManager.default.createFile(
+          atPath: "\($0)/do-not-open", contents: Data("\(name)\n".utf8))
+      }
       await tellAPerson(
-        "This program was told to end after its database's files were lost or damaged. What it still has goes to files that begin with \(name). Let nothing open the database: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
-          + (isMarked
+        "This program was told to end after its database's files were lost or damaged. What it still has goes to files that begin with \(name) in \(folders). Let nothing open the database: take the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database"
+          + (unmarked.isEmpty
             ? ""
-            : ". \(folder)/do-not-open could not be written: see that nothing starts this program")
+            : ". The file do-not-open could not be written into \(unmarked): see that nothing starts this program")
       )
-      if fileIsGone, await writeACopy() { exit(75) }
+      let lost = (try? await db.lostFiles()) ?? []
+      let isTheLogLost = lost.contains { $0.path.hasSuffix("-wal") }
+      let isTheIndexLost = lost.contains { $0.path.hasSuffix("-shm") }
+      let isTheFileGone = lost.contains {
+        !$0.path.hasSuffix("-wal") && !$0.path.hasSuffix("-shm") && $0.loss != .emptied
+      }
+      // with the log at the path and another -shm file beside it, another program can have written over rows in it
+      let hasTheCopyAll = !mayBeDamaged && isTheFileGone && (isTheLogLost || !isTheIndexLost)
+      if hasTheCopyAll, await writeACopy() { exit(75) }
       do {
         try await giveRows()
         await tellAPerson("The rows that it still gave are in the files that begin with \(name).")
       } catch { await tellAPerson("Not all rows were given: \(error)") }
-      if !fileIsGone { _ = await writeACopy() }
+      if !hasTheCopyAll { _ = await writeACopy() }
       exit(75)
     }
   }
@@ -526,6 +575,8 @@ import Testing
     enum BeforeTheEnd: String, CaseIterable, Codable, CustomTestStringConvertible {
       case emptied = "the file was emptied"
       case writtenOver = "an older copy was written over the file"
+      case writtenOverWithNoTime =
+        "an older copy was written over the file, and no time is left for the reads"
       case deleted = "the file, the log and the -shm file were deleted"
       var testDescription: String { rawValue }
     }
@@ -534,7 +585,7 @@ import Testing
       ["", "-wal"].map { FileManager.default.contents(atPath: path + $0) }
     }
 
-    /// By README's `end(_:whoseFileIsGoneFromItsPath:rows:into:)`, in a process of its own. The rows 1 to 3 are in a backup, the row
+    /// By README's `end(_:whoseFileMayBeDamaged:rows:within:into:)`, in a process of its own. The rows 1 to 3 are in a backup, the row
     /// 7 in the memory of the program alone where the file was emptied or written over, and the row 8 in the log. No close comes: the
     /// file and the log at the path are byte for byte what they were as the program was told to end.
     @Test(arguments: BeforeTheEnd.allCases)
@@ -553,9 +604,19 @@ import Testing
           try await db.write { tx in
             for x in 1...3 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
           }
+          try await db.write { tx in
+            try tx.execute(
+              "CREATE TABLE \"long\" (\"id\" INTEGER PRIMARY KEY, \"note\" TEXT NOT NULL) STRICT")
+            try tx.execute(
+              "INSERT INTO \"long\" VALUES (1, \(String(repeating: "a", count: 20000)))")
+          }
           let backup = folder.appending(path: "backup.db").path
           try await db.writeCopy(to: backup)
           try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+          try await db.write { tx in
+            try tx.execute(
+              "UPDATE \"long\" SET \"note\" = \(String(repeating: "b", count: 20000))")
+          }
           try await db.emptyWriteAheadLog()
           try await db.write { tx in
             _ = try tx.rows("SELECT \"x\" FROM \"t\"")
@@ -564,7 +625,7 @@ import Testing
           }
           switch befell {
           case .emptied: try #require(unsafe truncate(path, 0) == 0)
-          case .writtenOver:
+          case .writtenOver, .writtenOverWithNoTime:
             let file = try FileHandle(forWritingTo: URL(filePath: path))
             try file.write(contentsOf: Data(contentsOf: URL(filePath: backup)))
             try file.close()
@@ -584,9 +645,13 @@ import Testing
             + [7, 6, 5, 4, 3, 2, 1].map {
               "SELECT 'INSERT INTO \"t\" (\"x\") VALUES (' || \"x\" || ');' FROM \"t\" WHERE \"x\" = \($0)"
             }
-          await Program().end(
-            db, whoseFileIsGoneFromItsPath: befell == .deleted, rows: rows,
-            into: folder.appending(path: "saved").path)
+            + [
+              "SELECT 'INSERT INTO \"long\" VALUES (1, CAST(X''' || hex(\"note\") || ''' AS TEXT));' FROM \"long\" WHERE \"id\" = 1"
+            ]
+          await Program(told: folder.appending(path: "told")).end(
+            db, whoseFileMayBeDamaged: befell != .deleted, rows: rows,
+            within: befell == .writtenOverWithNoTime ? .zero : .seconds(patienceInSeconds),
+            into: ["missing", "saved"].map { folder.appending(path: $0).path })
         }
         #expect(Self.contents(at: path) == Self.contents(at: folder.appending(path: "then").path))
         let files = FileManager.default
@@ -599,18 +664,48 @@ import Testing
         let want =
           switch befell {
           case .emptied: ofTheRows
-          case .writtenOver: ofTheRows + [copy]
+          case .writtenOver, .writtenOverWithNoTime: ofTheRows + [copy]
           case .deleted: [copy]
           }
         try #require(names == ["do-not-open"] + want)
         if befell != .deleted {
           let given = try String(
             contentsOf: saved.appending(path: "\(begin)-writer.sql"), encoding: .utf8)
-          #expect(
-            given.split(separator: "\n").filter { $0.hasPrefix("INSERT") }
-              == ["INSERT INTO \"later\" (\"y\") VALUES (8);"]
-              + [7, 3, 2, 1].map { "INSERT INTO \"t\" (\"x\") VALUES (\($0));" })
+          let inserts = given.split(separator: "\n").filter {
+            $0.hasPrefix("INSERT") && !$0.hasPrefix("INSERT INTO \"long\"")
+          }
+          if befell == .writtenOverWithNoTime {
+            #expect(inserts == [])
+            #expect(
+              given.contains("-- the time was over: the last 9 statements were not asked here"))
+          } else {
+            #expect(
+              inserts
+                == ["INSERT INTO \"later\" (\"y\") VALUES (8);"]
+                + [7, 3, 2, 1].map { "INSERT INTO \"t\" (\"x\") VALUES (\($0));" })
+            let last = try String(
+              contentsOf: saved.appending(path: "\(begin)-last.sql"), encoding: .utf8)
+            #expect(
+              last.contains("X'\(String(repeating: "62", count: 20000))'"),
+              "the long text as the program wrote it last, of which other reads give what was written over it"
+            )
+          }
         }
+        let told = try String(contentsOf: folder.appending(path: "told"), encoding: .utf8)
+          .split(separator: "\n")
+        #expect(told.first?.hasPrefix("This program was told to end") == true, "it told: \(told)")
+        #expect(
+          told.first?.contains("could not be written into [\"\(folder.path)/missing\"]") == true)
+        let next = told.dropFirst().map {
+          $0.split(separator: " ").prefix(3).joined(separator: " ")
+        }
+        // the copy after the last read, as it can cost rows that one reader alone has in its memory
+        #expect(
+          next
+            == (befell == .deleted
+              ? ["No copy was", "A copy is"]
+              : ["The rows that", "No copy was", befell == .emptied ? "No copy was" : "A copy is"]),
+          "it told: \(told)")
         if befell == .emptied { return }
         let copied = try SQLiteDatabase(path: saved.appending(path: copy).path, file: .mustExist)
         let (early, late): ([Int], [Int]) = try await copied.read { tx in
@@ -622,35 +717,23 @@ import Testing
           "a copy of a file that was written over lacks the row that the program read before it, with no error"
         )
         #expect(late == [8])
-        if befell == .deleted { return }
-        func written(_ name: String) throws -> Date {
-          try #require(
-            files.attributesOfItem(atPath: saved.appending(path: name).path)[.modificationDate]
-              as? Date)
-        }
-        #expect(
-          try written("\(begin)-last.sql") <= written(copy),
-          "the copy comes after the last read, as it can cost rows that one reader alone has in its memory"
-        )
       }
     }
 
-    /// So README has the program end by `exit` while it holds its database: a return lets go of it.
-    @Test
-    func aProgramThatLetsGoOfADatabaseWhoseFileWasEmptiedHasItsLogWrittenIntoTheFileAndDeleted()
+    /// So README has the program end by `exit` while it holds its database, and calls no `close()`. One that is let go closes itself
+    /// too, by connections that close in no set order, so that its log can stay: no test can hold which comes last.
+    @Test func aCloseOfADatabaseWhoseFileWasEmptiedWritesItsLogIntoTheFileAndDeletesIt()
       async throws
     {
       try await withScratch { folder in
         let path = folder.appending(path: "test.db").path
-        var db: SQLiteDatabase? = try await freshDatabase(folder)
-        try await db?.emptyWriteAheadLog()
-        try await db?.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+        let db = try await freshDatabase(folder)
+        try await db.emptyWriteAheadLog()
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         try #require(unsafe truncate(path, 0) == 0)
         try #require((Self.contents(at: path)[1]?.count ?? 0) > 0)
-        db = nil
-        try await until(
-          { Self.contents(at: path)[1] == nil }, awaiting: "the close of a database that was let go"
-        )
+        await db.close()
+        #expect(Self.contents(at: path)[1] == nil)
         #expect((Self.contents(at: path)[0]?.count ?? 0) > 0)
       }
     }
