@@ -445,6 +445,12 @@ extension SQLTests {
         "DELETE FROM \"t\" WHERE \"x\" LIKE (\(["2", "3"]))",
         "DELETE FROM \"t\" WHERE \"x\" BETWEEN (\([2, 3])) AND 3",
         "DELETE FROM \"t\" WHERE \"x\" BETWEEN 1 AND (\([2, 3]))",
+        "DELETE FROM \"t\" WHERE (\([2, 3])) = \"x\"",
+        "DELETE FROM \"t\" WHERE (\(none)) = \"x\"",
+        "DELETE FROM \"t\" WHERE (\([2, 3])) IS NOT DISTINCT FROM \"x\"",
+        "DELETE FROM \"t\" WHERE (\(["2", "3"])) LIKE \"x\"",
+        "DELETE FROM \"t\" WHERE (\([2, 3])) BETWEEN \"x\" AND 3",
+        "DELETE FROM \"t\" WHERE (\([2, 3])) IN (\"x\")",
       ]
       try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")

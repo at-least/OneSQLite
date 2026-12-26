@@ -380,6 +380,40 @@ import Testing
       // not of the list alone: the sum, and whether the comparison is NULL
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) + 1",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids)) IS NULL",
+      // on the left
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) = \"x\"", "SELECT 1 FROM \"t\" WHERE (\(ids))==\"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) <> \"x\"", "SELECT 1 FROM \"t\" WHERE (\(ids)) != \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) < \"x\"", "SELECT 1 FROM \"t\" WHERE (\(ids)) > \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) <= \"x\"", "SELECT 1 FROM \"t\" WHERE (\(ids)) >= \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) is not \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS DISTINCT FROM \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IS NOT DISTINCT FROM \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) LIKE \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) not like '2'",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) GLOB (\"x\")",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) NOT GLOB x",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) MATCH \(1)", "SELECT 1 FROM \"t\" WHERE (\(ids)) LIKE -1",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) BETWEEN 1 AND \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) NOT BETWEEN 1 AND 2",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) IN (\"x\", 9)",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) NOT IN (\(ids))",
+      "SELECT 1 FROM \"t\" WHERE ((\(ids))) /* any */ = \"x\"",
+      "SELECT 1 FROM \"t\" WHERE (\(ids)) COLLATE NOCASE = \"x\"",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = ((\(ids)) COLLATE NOCASE)",
+      "SELECT 1 FROM \"t\" WHERE ((\(ids)) = \"x\")",
+      "SELECT 1 FROM \"t\" WHERE NOT (\(ids)) = \"x\"",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 OR (\(ids)) = \"x\"",
+      "SELECT 1 FROM \"t\" WHERE \"x\" = 1 AND (\(ids)) = \"x\"",
+      "SELECT 1 FROM \"t\" JOIN \"t\" AS \"u\" ON (\(ids)) = \"x\"",
+      "SELECT (\(ids)) = \"x\" FROM \"t\"", "SELECT DISTINCT (\(ids)) = \"x\" FROM \"t\"",
+      "SELECT 1, (\(ids)) LIKE \"x\" FROM \"t\"", "SELECT coalesce((\(ids)) = \"x\", 0) FROM \"t\"",
+      "SELECT 1 FROM \"t\" GROUP BY \"x\" HAVING (\(ids)) = \"x\"",
+      "SELECT 1 FROM \"t\" ORDER BY (\(ids)) = \"x\"",
+      "SELECT CASE WHEN (\(ids)) = \"x\" THEN 1 ELSE 0 END FROM \"t\"",
+      "UPDATE \"t\" SET \"x\" = 1 WHERE (\(ids)) = \"x\"",
+      // the sum is what is compared, and it is of the first element alone
+      "SELECT 1 FROM \"t\" WHERE 1 + (\(ids)) = \"x\"",
       "DELETE FROM \"t\" WHERE \"x\" = (\([String]()))", "UPDATE \"t\" SET \"x\" = (\(ids))",
     ] as [SQL])
   func aListThatSQLiteWouldTakeForOneValueIsNamed(_ sql: SQL) {
@@ -406,17 +440,38 @@ import Testing
       "SELECT 1 WHERE 1 AND (\(ids)) NOTNULL", "SELECT 1 WHERE 1 AND (\(ids)) NOT NULL",
       "SELECT 1 WHERE 1 AND (\(ids)) IS NOT DISTINCT FROM NULL",
       "SELECT 1 WHERE 1 AND (\(ids)) IS DISTINCT FROM NULL AND 1",
+      "SELECT 1 WHERE NOT (\(ids)) IS NULL", "SELECT 1 WHERE (\(ids)) IS NOT NULL",
+      "SELECT 1 WHERE 0 OR (\(ids)) ISNULL", "SELECT 1 WHERE (\(ids)) NOTNULL",
+      "SELECT 1 WHERE (\(ids)) NOT NULL", "SELECT 1 WHERE ((\(ids))) IS NOT DISTINCT FROM NULL",
+      "SELECT 1 WHERE (\(ids)) IS DISTINCT FROM NULL", "SELECT (\(ids)) IS (NULL)",
+      "SELECT 1 WHERE (\(ids)) COLLATE NOCASE IS NULL",
+      // what stands before the list takes it whole, whatever follows
+      "SELECT 1 FROM \"t\" WHERE \"x\" IN (\(ids)) = 1",
+      "SELECT 1 FROM \"t\" WHERE \"x\" IN ((\(ids))) = 1",
+      "SELECT 1 FROM \"t\" WHERE \"x\" NOT IN (\(ids)) IS TRUE",
+      "SELECT 1 FROM \"t\" WHERE \"x\" IN (\(ids)) IN (1)", "SELECT 1 WHERE EXISTS (\(ids)) = 0",
+      "SELECT 1 WHERE NOT EXISTS (\(ids)) IS 1", "SELECT abs((\(ids))) = 1",
+      "SELECT \"abs\"((\(ids))) = 1", "SELECT max((\(ids)), 1) = 1",
+      "WITH \"ids\" AS (\(ids)), \"more\" AS NOT MATERIALIZED (\(ids)) SELECT 1 FROM \"ids\"",
+      "SELECT 1 FROM (\(ids)) WHERE 1", "SELECT 1 FROM \"t\" JOIN (\(ids)) ON \"x\" = 1",
+      // and there LIKE, GLOB and MATCH are names that the list is given
+      "SELECT 1 FROM (\(ids)) like", "SELECT 1 FROM \"t\", (\(ids)) glob WHERE 1",
+      "SELECT 1 FROM \"t\", (\(ids)) match, (\(ids)) like ORDER BY 1",
+      "SELECT 1 FROM ((\(ids)) match JOIN \"t\")", "SELECT 1 FROM ((\(ids)) match)",
+      "SELECT 1 FROM \"t\", (\(ids)) glob LEFT JOIN \"t\" AS \"u\" ON 1",
       // the caller's own subquery, of the largest
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\(ids) ORDER BY 1 DESC LIMIT 1)",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (SELECT max(\"value\") FROM (\(ids)))",
       "SELECT 1 FROM \"t\" WHERE \"x\" = (\"x\" IN (\(ids)))",
       // no comparison
       "SELECT 1 << (\(ids))", "SELECT 1 >> (\(ids))", "SELECT '[1]' -> (\(ids))",
-      "SELECT '[1]' ->> (\(ids))",
+      "SELECT '[1]' ->> (\(ids))", "SELECT (\(ids)) << 1", "SELECT (\(ids)) >> 1",
+      "SELECT (\(ids)) -> 1", "SELECT (\(ids)) ->> 1",
     ] as [SQL])
-  func aListThatIsTakenWholeOrStandsElsewhereIsNotNamed(_ sql: SQL) {
+  func aListThatIsTakenWholeOrStandsElsewhereIsNotNamed(_ sql: SQL) async throws {
     let got = SQL.numberOfAListTakenForOneValue(in: SQL.tokens(of: sql.pieces))
     #expect(got == nil, "the list in \(sql.text) taken for one value")
+    #expect(try await refusalBySQLite(of: sql) == nil, "\(sql.text)")
   }
 
   /// The tokens of a statement, and how many times one was read.
@@ -447,6 +502,22 @@ import Testing
       { n in
         ["SELECT 1 IN (\(SQL.listOpening)"]
           + Array(repeating: ")), 1 IN (\(SQL.listOpening)", count: n - 1) + ["))"]
+      }
+    ),
+    (
+      "lists asked whether they are empty",
+      { n in
+        ["SELECT ((\(SQL.listOpening)"]
+          + Array(
+            repeating: "))) IS NOT DISTINCT FROM (NULL) OR ((\(SQL.listOpening)", count: n - 1)
+          + [")) COLLATE NOCASE) IS NULL"]
+      }
+    ),
+    (
+      "lists beside a name that is a word of SQLite's too",
+      { n in
+        ["SELECT 1 FROM (\(SQL.listOpening)"]
+          + Array(repeating: ")) like, (\(SQL.listOpening)", count: n - 1) + [")) match WHERE 1"]
       }
     ),
     (
