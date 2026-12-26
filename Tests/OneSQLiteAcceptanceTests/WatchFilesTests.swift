@@ -153,6 +153,22 @@ import Testing
       return canOneBeWritten
     }
 
+    /// Whether a copy can lack rows for good, with no error, once `db.lostFiles()` or `tx.lostFiles()` gave this answer: the program
+    /// remembers that one did, as a later answer may not show it any more.
+    func aCopyCanLackRows(after lost: [SQLiteLostFile]) -> Bool {
+      if lost.isEmpty { return false }
+      let log = lost.first { $0.path.hasSuffix("-wal") }
+      let index = lost.first { $0.path.hasSuffix("-shm") }
+      let file = lost.first { !$0.path.hasSuffix("-wal") && !$0.path.hasSuffix("-shm") }
+      // not named: it is at its path, where a program that opens it without its log or by another -shm file can write over its rows.
+      // Replaced: a program that looked at the other one can have marked the log as written into the file, which was that one
+      if file?.loss != .missing { return true }
+      // a program made these as it opened the path, and there was a file then
+      if log?.loss == .replaced || index?.loss == .replaced { return true }
+      // by another -shm file a program can have written over rows in the log, while there was a file
+      return index != nil && log == nil
+    }
+
     /// The one way out of a program that lost a file, or met a damaged one, and that has to end all the same: in place of
     /// `db.close()`, and of letting go of `db`, which closes it too. `rows`: statements that give one row each as a statement that
     /// writes it again, the keys that no backup has first. `time`: what the reads may take before the copy has its turn, but for one
@@ -320,14 +336,8 @@ import Testing
       var hasTheCopyAll = false
       do {
         let lost = try await db.lostFiles()
-        let isTheLogLost = lost.contains { $0.path.hasSuffix("-wal") }
-        let isTheIndexLost = lost.contains { $0.path.hasSuffix("-shm") }
-        // not where another is there: a program that looked at it can have marked the log as written into the file, which was that one
-        let isNoFileThere = lost.contains {
-          !$0.path.hasSuffix("-wal") && !$0.path.hasSuffix("-shm") && $0.loss == .missing
-        }
-        // by another -shm file a program can have written over rows in the log, while there was a file
-        hasTheCopyAll = !canLackRows && isNoFileThere && (isTheLogLost || !isTheIndexLost)
+        // with none lost it was a read, a write or a copy that failed
+        hasTheCopyAll = !canLackRows && !lost.isEmpty && !aCopyCanLackRows(after: lost)
       } catch {
         await tellAPerson(
           "Which files are lost could not be asked, so the rows are read before a copy is written: \(error)"
@@ -662,17 +672,23 @@ import Testing
         "the -shm file was deleted, and another program opened the path and wrote into the log"
       case indexThenFileLost =
         "the -shm file was deleted, another program wrote into the log, and the file was moved away"
+      case logLostThenFileMoved =
+        "the log and the -shm file were deleted, another program deleted a row in the file, and all was moved away"
+      case logReplacedThenFileMoved =
+        "between two looks the log and the -shm file were deleted, another program deleted a row in the file, and the file was moved away"
       case deleted = "the file, the log and the -shm file were deleted"
       case closed = "the program's database was closed, and no more can be asked"
       var testDescription: String { rawValue }
 
-      /// Which a program knows by a call that failed, or by an earlier look.
+      /// Which a program knows by a call that failed.
       var isKnownToCostRows: Bool {
         switch self {
         case .emptied, .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages,
           .writtenOverByAShorterText:
           true
-        case .replaced, .indexLost, .indexThenFileLost, .deleted, .closed: false
+        case .replaced, .indexLost, .indexThenFileLost, .logLostThenFileMoved,
+          .logReplacedThenFileMoved, .deleted, .closed:
+          false
         }
       }
       var isACopyWritten: Bool {
@@ -752,6 +768,8 @@ import Testing
             try tx.execute("CREATE TABLE \"later\" (\"y\" INTEGER PRIMARY KEY) STRICT")
             try tx.execute("INSERT INTO \"later\" (\"y\") VALUES (8)")
           }
+          let program = Program(told: folder.appending(path: "told"))
+          var canTheCopyLackRows = befell.isKnownToCostRows
           switch befell {
           case .emptied: try #require(unsafe truncate(path, 0) == 0)
           case .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages,
@@ -777,6 +795,25 @@ import Testing
             if befell == .indexThenFileLost {
               try FileManager.default.moveItem(atPath: path, toPath: path + ".moved")
             }
+          case .logLostThenFileMoved, .logReplacedThenFileMoved:
+            for end in ["-wal", "-shm"] {
+              try FileManager.default.removeItem(atPath: path + end)
+            }
+            if befell == .logLostThenFileMoved {
+              // the look of each second
+              canTheCopyLackRows = program.aCopyCanLackRows(after: try await db.lostFiles())
+            }
+            let wrote = try await shell(
+              "sqlite3 test.db 'DELETE FROM \"t\" WHERE \"x\" = 7; PRAGMA wal_checkpoint(TRUNCATE)'",
+              in: folder)
+            #expect(!wrote.contains("rror"), "sqlite3 printed \(wrote)")
+            // where all three are away no later look shows that another program made two of them
+            for end in befell == .logLostThenFileMoved ? ["", "-wal", "-shm"] : [""] {
+              let file = path + end
+              if FileManager.default.fileExists(atPath: file) {
+                try FileManager.default.moveItem(atPath: file, toPath: file + ".moved")
+              }
+            }
           case .deleted:
             for end in ["", "-wal", "-shm"] {
               try FileManager.default.removeItem(atPath: path + end)
@@ -794,8 +831,8 @@ import Testing
             ]
             + [7, 6, 5, 4, 3, 2, 1].map(Self.rowOfT)
             + (befell == .writtenOverByAShorterText ? [1, 2] : [1]).map(Self.longRow)
-          await Program(told: folder.appending(path: "told")).end(
-            db, whoseCopyCanLackRows: befell.isKnownToCostRows, rows: rows,
+          await program.end(
+            db, whoseCopyCanLackRows: canTheCopyLackRows, rows: rows,
             within: befell == .writtenOverWithNoTime ? .zero : .seconds(patienceInSeconds),
             into: ["missing", "saved"].map { folder.appending(path: $0).path })
         }
@@ -882,7 +919,8 @@ import Testing
         // with no error, and though the program's own reads gave each of these rows
         #expect(
           early == ([.deleted, .replaced].contains(befell) ? [1, 2, 3, 7] : [1, 2, 3]),
-          "a copy of a file that was written over lacks the row that the program read before it")
+          "a copy of a file that was written over, or that another program wrote into, lacks the row that the program read before it"
+        )
         #expect(
           tables == (befell == .replaced ? [] : ["later"]),
           "a copy lacks the table that was in the log, where another program looked at another file beside it"
@@ -967,7 +1005,8 @@ import Testing
 
   @Test(arguments: [
     "/// Called until it returns true", "/// What the readers of `db` give",
-    "/// Asked before each open of the database", "/// The one way out of a program",
+    "/// Asked before each open of the database", "/// Whether a copy can lack rows for good",
+    "/// The one way out of a program",
   ])
   func theProgramOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
