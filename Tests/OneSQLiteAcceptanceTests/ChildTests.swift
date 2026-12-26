@@ -80,16 +80,15 @@ import Testing
       }
     }
 
-    /// With the core limit raised for this process: many a shell has 0, by which nothing would be seen here. A core file has the
-    /// name and the place that the machine's `core_pattern` gives it, so the limit that the program has is what is asked first.
+    /// With the core limit raised right before: many a shell has 0, by which nothing would be seen here. Not in a process of its own,
+    /// to which Swift Testing gives a limit of 1 byte on Linux that nothing raises again. A core file has the name and the place that the machine's `core_pattern` gives it, so the limit that the program has is what is asked first.
     @Test func aProgramThatATrapEndsHasACoreLimitOfZeroAndLeavesNoCoreFile() async throws {
       try await withScratch { folder in
-        try raiseTheCoreLimit()
         let said = try await onAThreadOfItsOwn {
           try Child(
             "/bin/sh",
             arguments: ["-c", "cd \"$1\" && ulimit -S -c; kill -ILL $$", "sh", folder.path],
-            joiningErrors: true
+            joiningErrors: true, raisingTheCoreLimitBefore: true
           ).toItsEnd(within: patience, awaiting: "the end of sh")
         }
         #expect(said.printed == "0\n")
@@ -175,20 +174,6 @@ import Testing
           .toItsEnd(within: patience, awaiting: "the end of sh")
       }
     }
-  }
-
-  #if canImport(Glibc)
-    private let coreLimit = __rlimit_resource_t(RLIMIT_CORE.rawValue)
-  #else
-    private let coreLimit = RLIMIT_CORE
-  #endif
-
-  /// As far as the machine lets it. The next start of a `Child`, by whichever test, lowers it again.
-  private func raiseTheCoreLimit() throws {
-    var limit = rlimit()
-    try #require(unsafe getrlimit(coreLimit, &limit) == 0)
-    limit.rlim_cur = limit.rlim_max
-    try #require(unsafe setrlimit(coreLimit, &limit) == 0)
   }
 
   /// Shows whether a program that a test has killed still runs: it opens the pipe for writing, and its end closes it.

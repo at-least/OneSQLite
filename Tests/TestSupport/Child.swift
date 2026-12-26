@@ -29,18 +29,24 @@ public final class Child: Sendable {
   private static let starting = Mutex(())
 
   /// `joiningErrors`: what the program writes to its standard error comes in its output, in the order written; else it
-  /// goes where this process's own goes.
-  public init(_ executable: String, arguments: [String], joiningErrors: Bool = false) throws {
+  /// goes where this process's own goes. `raisingTheCoreLimitBefore`: for the test that the program has a core limit of 0 whatever
+  /// this process had. The limit is one for all tests of the process, so it is raised here, while no other `Child` starts, and
+  /// never by a test itself: another's program could be given it, or another's start lower it before it was seen.
+  public init(
+    _ executable: String, arguments: [String], joiningErrors: Bool = false,
+    raisingTheCoreLimitBefore: Bool = false
+  ) throws {
     self.executable = executable
     (pid, output) = try Self.starting.withLock { _ in
-      try Self.start(executable, arguments: arguments, joiningErrors: joiningErrors)
+      if raisingTheCoreLimitBefore { try Self.setTheCoreLimit(asFarAsTheMachineLetsIt: true) }
+      return try Self.start(executable, arguments: arguments, joiningErrors: joiningErrors)
     }
   }
 
   private static func start(_ executable: String, arguments: [String], joiningErrors: Bool) throws
     -> (Int32, Int32)
   {
-    try lowerTheCoreLimit()
+    try setTheCoreLimit(asFarAsTheMachineLetsIt: false)
     var pipe: [Int32] = [0, 0]
     guard unsafe Foundation.pipe(&pipe) == 0 else {
       let code = errno
@@ -88,8 +94,8 @@ public final class Child: Sendable {
     return (pid, pipe[0])
   }
 
-  /// posix_spawn takes no limit for the program, which has the ones of this process as it starts.
-  private static func lowerTheCoreLimit() throws {
+  /// To 0, or as far up as it goes. posix_spawn takes no limit for the program, which has the ones of this process as it starts.
+  private static func setTheCoreLimit(asFarAsTheMachineLetsIt isRaised: Bool) throws {
     #if canImport(Glibc)
       let coreLimit = __rlimit_resource_t(RLIMIT_CORE.rawValue)
     #else
@@ -97,11 +103,11 @@ public final class Child: Sendable {
     #endif
     var limit = rlimit()
     let isRead = unsafe getrlimit(coreLimit, &limit) == 0
-    limit.rlim_cur = 0
+    limit.rlim_cur = isRaised ? limit.rlim_max : 0
     guard isRead, unsafe setrlimit(coreLimit, &limit) == 0 else {
       let code = errno
       throw TestSupportFailure(
-        "Child(_:arguments:joiningErrors:) could not lower the core limit to 0: \(isRead ? "setrlimit" : "getrlimit") failed with errno \(code), \(unsafe String(cString: strerror(code))), wanted 0: "
+        "Child(_:arguments:joiningErrors:) could not set the core limit to \(limit.rlim_cur): \(isRead ? "setrlimit" : "getrlimit") failed with errno \(code), \(unsafe String(cString: strerror(code))), wanted 0: "
           + "the fix cannot be known from here; look at that error"
       )
     }
