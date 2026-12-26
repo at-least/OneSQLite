@@ -430,7 +430,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// also with a journal there that this process may not read and write, as that can be the journal of a write that did not end, without
   /// which the database is not whole, and in a folder in which this process may make no file, whichever files are there. The words name
   /// which file it is, whose it is and its permissions, or what stands there. Where another connection holds the write lock at that
-  /// moment, the open does not wait for it and goes on. The failure has no value for this: a program can do nothing else about it than
+  /// moment, the open does not wait for it and goes on. Otherwise the open itself holds that lock for a moment, as it asks: a
+  /// connection of another program that waits for no lock can meet "database is locked" then. The failure has no value for this: a program can do nothing else about it than
   /// about every open that the system refuses.
   ///
   /// No row is changed by such an open and nothing is deleted, and of a database that is not in WAL no byte of the file is changed: all of

@@ -86,6 +86,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   that. A folder that this process may not write is no hindrance to a database in WAL while all three files are there. It is one
   where the log or the `-shm` file has to be made, and to each database that is not in WAL. That another program is writing at that
   moment is none either, and the open does not wait for it.
+- **An open holds the write lock for a moment**, by which it asks whether it can write, though it writes nothing. A connection that
+  waits for no lock can meet "database is locked" then, as the `sqlite3` program does unless it is told to wait. Give each other
+  program that writes to the database a wait: `.timeout 10000` in `sqlite3`, and `PRAGMA busy_timeout = 10000` or
+  `sqlite3_busy_timeout` in a program that has SQLite of its own. The databases of this package wait already.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's
