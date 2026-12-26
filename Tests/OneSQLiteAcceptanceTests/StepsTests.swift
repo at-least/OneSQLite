@@ -161,38 +161,96 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       ])
   }
 
-  /// Fifteen writes leave a piece of the index each, and the sixteenth makes one of them all: as it commits.
+  /// Fifteen writes leave a piece of the index each, and the sixteenth, by `transactions`, makes one of them all.
+  private static func theSixteenthWrite(wordsBefore words: Int, _ transactions: [Body]) async throws
+    -> [StatementThatRan]
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(Self.texts)
+        try tx.execute("INSERT INTO \"f\" (\"f\", \"rank\") VALUES ('automerge', 0)")
+        try tx.execute("INSERT INTO \"t\" VALUES (1), (2)")
+      }
+      for piece in 1...15 {
+        let text = (1...words).map { "p\(piece)w\($0)" }.joined(separator: " ")
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"f\" (\"words\") VALUES (\(text))")
+        }
+      }
+      let statements = try await statementsThatRan(on: db) {
+        for transaction in transactions { try await db.write(transaction) }
+      }
+      await db.close()
+      return statements
+    }
+  }
+
   @Test func whatAFullTextIndexWritesAtTheCommitIsInTheStepsOfTheStatementThatWroteIntoIt()
     async throws
   {
-    func write(wordsBefore words: Int) async throws -> [StatementThatRan] {
-      try await withScratch { folder in
-        let db = try await freshDatabase(folder)
-        try await db.write { tx in
-          try tx.execute(Self.texts)
-          try tx.execute("INSERT INTO \"f\" (\"f\", \"rank\") VALUES ('automerge', 0)")
-        }
-        for piece in 1...15 {
-          let text = (1...words).map { "p\(piece)w\($0)" }.joined(separator: " ")
-          try await db.write { tx in
-            try tx.execute("INSERT INTO \"f\" (\"words\") VALUES (\(text))")
-          }
-        }
-        let statements = try await statementsThatRan(on: db) {
-          try await db.write { tx in try tx.execute(Self.writeIntoF) }
-        }
-        await db.close()
-        return statements
-      }
-    }
-    let small = try await write(wordsBefore: 20)
-    let large = try await write(wordsBefore: 5_000)
+    let write: Body = { tx in try tx.execute(Self.writeIntoF) }
+    let small = try await Self.theSixteenthWrite(wordsBefore: 20, [write])
+    let large = try await Self.theSixteenthWrite(wordsBefore: 5_000, [write])
     try #require(small.map(\.sql) == [Self.writeIntoF.text])
     #expect(large.map(\.runs) == [1])
     #expect(grown(from: small, to: large).count == 1, "\(small[0].steps), \(large[0].steps)")
   }
 
-  /// Else a write to another table would be told as what cost the index's work.
+  /// A statement that runs in the same transaction after a write into an index, by what the documentation of `steps` says of it.
+  enum AfterAWriteIntoAnIndex: String, CaseIterable, CustomTestStringConvertible {
+    case updateOfSeveralRows = "an UPDATE of several rows"
+    case insertCall = "tx.insert"
+    case insertOfSeveralRows = "an INSERT of several rows"
+    case changeOfTheSchema = "a CREATE TABLE"
+    case insertOfOneRow = "an INSERT of one row by execute"
+    case search = "a search of the index"
+    var testDescription: String { rawValue }
+
+    var takesWhatTheIndexWrites: Bool { ![.insertOfOneRow, .search].contains(self) }
+
+    func run(_ tx: SQLiteWriteTx) throws {
+      switch self {
+      case .updateOfSeveralRows: try tx.execute("UPDATE \"t\" SET \"x\" = 1")
+      case .insertCall: try tx.insert("INSERT INTO \"t\" VALUES (3)")
+      case .insertOfSeveralRows: try tx.execute("INSERT INTO \"t\" VALUES (3), (4)")
+      case .changeOfTheSchema: try tx.execute("CREATE TABLE \"u\" (\"x\" INTEGER) STRICT")
+      case .insertOfOneRow: try tx.execute("INSERT INTO \"t\" VALUES (3)")
+      case .search: _ = try tx.rows("SELECT \"rowid\" FROM \"f\" WHERE \"f\" MATCH 'new'")
+      }
+    }
+  }
+
+  /// And a transaction of its own for the index's write, or the sum over the statements, tells what grew where the statement does not.
+  @Test(arguments: AfterAWriteIntoAnIndex.allCases)
+  func whatAnIndexKeptInMemoryCountsForALaterStatementThatHasSQLiteWriteItBeforeTheCommit(
+    _ later: AfterAWriteIntoAnIndex
+  ) async throws {
+    let write: Body = { tx in try tx.execute(Self.writeIntoF) }
+    func whetherEachGrew(_ transactions: [Body]) async throws -> (grew: [Bool], sums: [Int]) {
+      let small = try await Self.theSixteenthWrite(wordsBefore: 20, transactions)
+      let large = try await Self.theSixteenthWrite(wordsBefore: 5_000, transactions)
+      return (
+        large.map { !grown(from: small, to: [$0]).isEmpty },
+        [small, large].map { $0.reduce(0) { $0 + $1.steps } }
+      )
+    }
+    let together = try await whetherEachGrew([
+      { tx in
+        try write(tx)
+        try later.run(tx)
+      }
+    ])
+    #expect(
+      together.grew == (later.takesWhatTheIndexWrites ? [false, true] : [true, false]),
+      "whether the write into the index and \(later.rawValue) grew")
+    #expect(together.sums[1] > together.sums[0] * 3 / 2, "the sums \(together.sums)")
+    let apart = try await whetherEachGrew([write, { tx in try later.run(tx) }])
+    #expect(apart.grew == [true, false], "each in a transaction of its own")
+  }
+
+  /// Else such a write to another table would be told as what cost the index's work. This is of an INSERT of one row by `execute`,
+  /// and not of each statement: the test above has those that take what the index writes before the commit.
   @Test func whatAnIndexWritesAtTheCommitCountsForTheLastStatementThatWroteIntoOne() async throws {
     let makeF: Body = { tx in try tx.execute(Self.texts) }
     let alone = try await ran(after: makeF) { tx in try tx.execute(Self.writeIntoF) }

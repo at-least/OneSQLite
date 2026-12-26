@@ -14,10 +14,16 @@ public struct StatementThatRan: Sendable {
   /// number. The sum over all statements is what the body cost.
   ///
   /// They hold what SQLite ran inside the statement too: its triggers, the actions and the looks of foreign keys, and the statements
-  /// that a full-text index (FTS5) runs on its own tables. Such an index keeps the words of new rows in memory, and writes them at
-  /// the latest as the transaction commits. What it writes then counts for the last statement of that transaction inside which an
-  /// index ran a statement that writes, and with none for the last that wrote at all; what it writes before that, as where a later
-  /// statement searches it or changes the schema, for the statement that runs then.
+  /// that a full-text index (FTS5) runs on its own tables.
+  ///
+  /// **What such an index writes can count for another statement than the one that wrote into it.** It keeps the words of new rows
+  /// in memory, and writes them at the latest as the transaction commits. What it writes then counts for the last statement of that
+  /// transaction inside which an index ran a statement that writes, and with none for the last that wrote at all. But SQLite has it
+  /// write them before that, as soon as a later statement of the same transaction begins that SQLite may have to take back by
+  /// itself, and they count for that one, also where it is of another table: each `insert`, an UPDATE or an INSERT of several rows,
+  /// and a change of the schema. An INSERT of one row by `execute` is none of these, nor is a search of the index, which reads
+  /// the words out of the memory. So a test that compares the steps of each statement at two sizes gives the write into the index a
+  /// transaction of its own, or else compares the sum over all statements of the transaction, which holds it wherever it counts.
   ///
   /// A run that failed, was stopped or whose reader left off counts as far as it came, and what a kept statement ran before the body
   /// does not count.

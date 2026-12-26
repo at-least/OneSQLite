@@ -2697,8 +2697,13 @@ let lines = grown(from: small, to: large)
 
 - The room of one half is for what grows a little with no fault. A read or a write of a row by its key takes the same steps in a
   table of any size, as SQLite goes down the tree in one step, however deep it is. A full-text index takes some more: it writes more
-  pages as it makes one piece out of several, and so now and then a small write costs much, which the statement that wrote shows.
-  Compare such a part over many writes, and not over one.
+  pages as it makes one piece out of several, and so now and then a small write costs much. Compare such a part over many writes,
+  and not over one.
+- **What a full-text index writes can show in another statement of the same transaction.** The index keeps the words in memory, and
+  the statement that wrote into it shows what it writes at the commit. But a later `tx.insert`, an UPDATE or an INSERT of several
+  rows, or a change of the schema has SQLite write them before that, and then shows the index's work as its own, also where it is of
+  another table: `grown` names it, and not the write into the index. So give the write into the index a transaction of its own in
+  such a test, or compare the sum of the steps of all statements at the two sizes, `statements.reduce(0) { $0 + $1.steps }`.
 - A number of steps is not written into a test: another release of SQLite can take others for the same work.
 - Use both. The steps show no `SELECT count(*)` of a whole table, which is one step and has a `SCAN` in its plan. What neither shows,
   as a DELETE of all rows of a table and what a full-text index reads, stands in the documentation of `steps`. The pages that a
