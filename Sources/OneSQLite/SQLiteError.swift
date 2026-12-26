@@ -412,7 +412,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   ///
   /// A database that this process may read and can write nothing to is refused too, as each write of it would fail: where its own
   /// file may not be written, and where the log or the `-shm` file beside it may only be read, or what is at the path of one is no
-  /// file. The words name which it is, whose it is and its permissions, or what stands there. No row is changed by such an open, and
+  /// file. So is one with a journal (`-journal`) beside it that SQLite cannot open, or with something there that is no file: it can
+  /// be the journal of a write that did not end, in another journal mode than WAL, without which the database is not whole. The
+  /// words name which it is, whose it is and its permissions, or what stands there. No row is changed by such an open, and
   /// nothing deleted. Where another connection holds the write lock at that moment, the open does not wait for it and goes on. The
   /// failure has no value for this: a program can do nothing else about it than about every open that the system refuses.
   ///
@@ -738,7 +740,7 @@ extension SQLiteFailure {
     case SQLITE_IOERR where extendedCode == SQLITE_IOERR | (2 << 8):
       "if a running program has the database open, its file or its log (-wal) was deleted, moved, cut or written over, and it may have the rows still: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database in their order, which say too what is done with a log of no bytes and a new file without a table, which this open can have left there\(pathsOfTheSteps); if none has it open, look at the disk the file is on"
     case SQLITE_IOERR:
-      "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+      "look at the disk the file is on, and at what stands at its path with -wal, with -shm and with -journal after it: SQLite has a file at each, so no folder may be there, and this process must be allowed to read and write them. Delete none of them: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again"
     default:
       "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
     }

@@ -79,9 +79,10 @@ package enum FileLayer {
 
   /// What is no file at a path where SQLite has one beside the database's own at `resolved`, and what to do about it. Nil where each
   /// is a file, a link or not there. Asked before SQLite opens any of them, as it does not refuse each of these: a folder at `-shm` it
-  /// takes for a file that may not be written, and a pipe at `-wal` for an empty log, which its last close then deletes.
+  /// takes for a file that may not be written, a pipe at `-wal` for an empty log, which its last close then deletes, and of a folder at
+  /// `-journal` it says "disk I/O error" alone. Its open of a pipe at `-journal` waits until another program writes to it.
   static func whatIsNoFile(beside resolved: [CChar]) -> String? {
-    let hindered = ["-wal", "-shm"].compactMap { suffix -> String? in
+    let hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
       let file = path(suffix, beside: resolved)
       var found = stat()
       guard unsafe lstat(file, &found) == 0, found.st_mode & S_IFMT != S_IFLNK,

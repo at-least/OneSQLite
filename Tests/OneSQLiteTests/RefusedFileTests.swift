@@ -440,7 +440,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (266): disk I/O error; look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+          == "SQLite cannot open `\(path)` (266): disk I/O error; look at the disk the file is on, and at what stands at its path with -wal, with -shm and with -journal after it: SQLite has a file at each, so no folder may be there, and this process must be allowed to read and write them. Delete none of them: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == bytes)
     }

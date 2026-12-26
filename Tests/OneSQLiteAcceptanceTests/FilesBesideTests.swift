@@ -151,9 +151,10 @@ import Testing
   }
 
   /// SQLite takes a folder at `-shm` for a file that may only be read, and a pipe at `-wal` for an empty log, which the last close
-  /// deleted.
+  /// deleted. Of a folder at `-journal` it says "disk I/O error" alone, and its open of a pipe there waits for another program.
   @Test(
-    .timeLimit(.minutes(testLimitInMinutes)), arguments: NoFile.allCases, ["-wal", "-shm"])
+    .timeLimit(.minutes(testLimitInMinutes)), arguments: NoFile.allCases,
+    ["-wal", "-shm", "-journal"])
   func whatIsNoFileBesideTheDatabaseIsNamedAndNothingIsWrittenOrMade(
     _ what: NoFile, _ end: String
   ) async throws {
@@ -165,7 +166,7 @@ import Testing
         let (refused, failure) = try refusal(ofTheOpenOf: made.path, file)
         #expect(
           refused.description
-            == "SQLite cannot open `\(made.path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file. What hinders it: a \(what) is at `\(made.path)\(end)`, where SQLite has a file: move the \(what) to another place"
+            == "SQLite cannot open `\(made.path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again. What hinders it: a \(what) is at `\(made.path)\(end)`, where SQLite has a file: move the \(what) to another place"
         )
         #expect(failure.code == 14)
         #expect(trouble(of: refused) == .notOpened)

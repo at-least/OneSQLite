@@ -1437,7 +1437,7 @@ struct ReadLimit: Sendable {
     return .cannotOpen(
       path: path, log: ownLog,
       cause.adding(
-        ": SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file. What hinders it: \(why)"
+        ": SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it: the -wal can have rows that are in no other file, and the -journal what a database that is not in WAL needs to be whole again. What hinders it: \(why)"
       ).withWordsThatSayWhatToDo())
   }
 
