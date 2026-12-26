@@ -240,7 +240,7 @@ public final class SQLiteDatabase: Sendable {
 
   /// One that fails (a deferred foreign key) leaves the transaction open, which the frame then rolls back.
   private static let committing: @Sendable (Connection) throws -> Void = {
-    try $0.control("COMMIT", during: .commit)
+    try $0.commit()
   }
 
   @available(
@@ -518,7 +518,7 @@ extension SQLiteDatabase {
     return given
   }
 
-  /// OneSQLiteTesting's `statementsWithPlans(runOn:_:)`, called by nothing else, with one `endNotingStatements()` after each that
+  /// OneSQLiteTesting's `statementsThatRan(on:_:)`, called by nothing else, with one `endNotingStatements()` after each that
   /// returned true. False, and nothing is begun, where another has begun and not ended.
   ///
   /// In a task of its own, as the other too: a cancelled one would leave some connections noting, for good.
@@ -538,9 +538,17 @@ extension SQLiteDatabase {
       let ofReaders = try await onEachConnection(of: readers, Self.statementsNoted)
       return try await ofReaders + onEachConnection(of: writer, Self.statementsNoted)
     }.value
-    var texts: Set<ExactText> = []
-    let statements = noted.joined().sorted { $0.began < $1.began }
-      .filter { texts.insert(ExactText($0.sql)).inserted }
+    var places: [ExactText: Int] = [:]
+    var statements: [NotedStatement] = []
+    for statement in noted.joined().sorted(by: { $0.began < $1.began }) {
+      if let place = places[ExactText(statement.sql)] {
+        statements[place].runs += statement.runs
+        statements[place].steps += statement.steps
+      } else {
+        places[ExactText(statement.sql)] = statements.count
+        statements.append(statement)
+      }
+    }
     let limit = StatementNotes.limit
     guard statements.count <= limit else {
       return .tooMany(limit: limit, onePastIt: statements[limit].sql)
@@ -561,7 +569,7 @@ extension SQLiteDatabase {
         sql: run.sql,
         plan: began.flatMap { _ in
           Result { () throws(SQLiteError) in try connection.plan(of: run.statement) }
-        }, began: run.began)
+        }, runs: run.count, steps: run.steps, began: run.began)
     }
   }
 }

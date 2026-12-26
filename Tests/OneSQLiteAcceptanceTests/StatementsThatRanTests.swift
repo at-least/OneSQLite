@@ -17,11 +17,11 @@ func wholeReads(in plan: [String]) -> [String] {
   }
 }
 
-@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct StatementsWithPlansTests {
+@Suite(.timeLimit(.minutes(testLimitInMinutes))) struct StatementsThatRanTests {
   private func texts(
     ofWhatRunsOn db: SQLiteDatabase, _ body: () async throws -> Void
   ) async throws -> [String] {
-    try await statementsWithPlans(runOn: db, body).map(\.sql)
+    try await statementsThatRan(on: db, body).map(\.sql)
   }
 
   @Test func aStatementOfEachCallOfAWriteIsGivenOnceInTheOrderInWhichEachFirstRan() async throws {
@@ -175,7 +175,7 @@ func wholeReads(in plan: [String]) -> [String] {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       func plans() async throws -> [[String]] {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await db.write { tx in
             try tx.execute("DELETE FROM \"t\" WHERE \"x\" < \(3)")
             try tx.insert("INSERT INTO \"t\" (\"x\") VALUES (\(3))")
@@ -185,7 +185,7 @@ func wholeReads(in plan: [String]) -> [String] {
       }
       let before = try await plans()
       #expect(before == [["SCAN t"], [], ["SCAN t"]])
-      let made = try await statementsWithPlans(runOn: db) {
+      let made = try await statementsThatRan(on: db) {
         try await db.read { tx in _ = try tx.rows("SELECT \"x\" FROM \"t\" WHERE \"x\" = \(3)") }
         try await db.write { tx in try tx.execute("CREATE INDEX \"byX\" ON \"t\" (\"x\")") }
       }
@@ -209,7 +209,7 @@ func wholeReads(in plan: [String]) -> [String] {
         try tx.execute("CREATE INDEX \"byName\" ON \"n\" (\"name\")")
       }
       func plan(ofPatterns patterns: [String]) async throws -> [String] {
-        let statements = try await statementsWithPlans(runOn: db) {
+        let statements = try await statementsThatRan(on: db) {
           try await db.read { tx in
             for pattern in patterns {
               _ = try tx.rows("SELECT \"name\" FROM \"n\" WHERE \"name\" GLOB \(pattern)")
@@ -233,7 +233,7 @@ func wholeReads(in plan: [String]) -> [String] {
   @Test func aStatementThatTheSchemaAfterTheBodyTakesNoMoreThrowsWhyAsItsPlanIsRead() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in
           try tx.execute("CREATE TABLE \"u\" (\"x\" INTEGER) STRICT")
           _ = try tx.rows("SELECT \"x\" FROM \"t\"")
@@ -257,7 +257,7 @@ func wholeReads(in plan: [String]) -> [String] {
       let db = try await freshDatabase(folder)
       _ = try await onEveryReader(of: db) { tx, _ in try tx.rows("SELECT \"x\" FROM \"t\"").count }
       try await db.write { tx in try tx.execute("DROP TABLE \"t\"") }
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         await #expect(throws: SQLiteError.self) {
           try await db.read { tx in _ = try tx.rows("SELECT \"x\" FROM \"t\"") }
         }
@@ -283,7 +283,7 @@ func wholeReads(in plan: [String]) -> [String] {
   private func wholeReads(
     ofWhatRunsOn db: SQLiteDatabase, _ body: @escaping @Sendable (SQLiteWriteTx) throws -> Void
   ) async throws -> [String: [String]] {
-    let statements = try await statementsWithPlans(runOn: db) { try await db.write(body) }
+    let statements = try await statementsThatRan(on: db) { try await db.write(body) }
     return try Dictionary(
       uniqueKeysWithValues: statements.map {
         ($0.sql, OneSQLiteAcceptanceTests.wholeReads(in: try $0.plan))
@@ -357,7 +357,7 @@ func wholeReads(in plan: [String]) -> [String] {
   @Test func aForeignKeyHasLinesInEachStatementThatCanLeaveARowWithoutItsParent() async throws {
     try await withScratch { folder in
       let db = try await databaseWithKeys(folder)
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in
           try tx.execute("DELETE FROM \"p\" WHERE \"id\" = 9")
           try tx.execute("UPDATE \"p\" SET \"id\" = 8 WHERE \"id\" = 9")
@@ -416,7 +416,7 @@ func wholeReads(in plan: [String]) -> [String] {
           "CREATE TRIGGER \"gone\" AFTER DELETE ON \"fired\" BEGIN DELETE FROM \"plain\" WHERE \"p\" = OLD.\"p\"; END"
         )
       }
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in
           try tx.execute("DELETE FROM \"plain\"")
           try tx.execute("DELETE FROM \"fired\"")
@@ -446,7 +446,7 @@ func wholeReads(in plan: [String]) -> [String] {
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"u\" (\"x\" INTEGER NOT NULL) STRICT")
       }
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in
           _ = try tx.rows("SELECT max(\"x\") FROM \"t\"")
           _ = try tx.rows("SELECT 1 FROM \"t\" JOIN \"u\" ON \"t\".\"x\" = \"u\".\"x\"")
@@ -476,7 +476,7 @@ func wholeReads(in plan: [String]) -> [String] {
           "CREATE TRIGGER \"gone\" AFTER DELETE ON \"t\" BEGIN DELETE FROM \"log\" WHERE \"x\" = OLD.\"x\"; END"
         )
       }
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           try tx.execute("DELETE FROM \"t\" WHERE \"rowid\" = 1")
@@ -514,9 +514,9 @@ func wholeReads(in plan: [String]) -> [String] {
       }
       #expect(texts == (1...1_000).map { "SELECT \($0)" })
       let words =
-        "more than 1000 statements with different texts ran in the body of statementsWithPlans(runOn:_:), which keeps no more; the next was `SELECT 1001`. Where the texts differ by their values alone, write each value as \\(value), and not by \\(sql:), \\(literal:) or SQL(trusted:); else call it for each part of the program by itself"
+        "more than 1000 statements with different texts ran in the body of statementsThatRan(on:_:), which keeps no more; the next was `SELECT 1001`. Where the texts differ by their values alone, write each value as \\(value), and not by \\(sql:), \\(literal:) or SQL(trusted:); else call it for each part of the program by itself"
       let onOne = await #expect(throws: SQLiteTestingError.self) {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await db.write { tx in try run(1...1_100, tx) }
         }
       }
@@ -524,7 +524,7 @@ func wholeReads(in plan: [String]) -> [String] {
       // no connection past the bound by itself, and then the reader too
       for last in [1_100, 1_700] {
         let onTwo = await #expect(throws: SQLiteTestingError.self) {
-          try await statementsWithPlans(runOn: db) {
+          try await statementsThatRan(on: db) {
             try await db.write { tx in try run(1...600, tx) }
             try await db.read { tx in try run(601...last, tx) }
           }
@@ -543,11 +543,11 @@ func wholeReads(in plan: [String]) -> [String] {
       let texts = try await texts(ofWhatRunsOn: db) {
         try await db.read { tx in _ = try tx.rows("SELECT 'before'") }
         let refused = await #expect(throws: SQLiteTestingError.self) {
-          try await statementsWithPlans(runOn: db) { Issue.record("the refused call ran its body") }
+          try await statementsThatRan(on: db) { Issue.record("the refused call ran its body") }
         }
         #expect(
           refused?.description
-            == "statementsWithPlans(runOn:_:) was called for a database while another call of it for that one was under way, and each would be given the statements of both: give each test a database of its own, and call it once around all that the program does"
+            == "statementsThatRan(on:_:) was called for a database while another call of it for that one was under way, and each would be given the statements of both: give each test a database of its own, and call it once around all that the program does"
         )
         let ofTheOther = try await self.texts(ofWhatRunsOn: other) {
           try await other.read { tx in _ = try tx.rows("SELECT 'other'") }
@@ -590,13 +590,13 @@ func wholeReads(in plan: [String]) -> [String] {
       let other = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .mustExist)
       let refused = await #expect(throws: SQLiteTestingError.self) {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await other.read { tx in _ = try tx.rows("SELECT 1") }
         }
       }
       #expect(
         refused?.description
-          == "statementsWithPlans(runOn:_:) saw no statement run on the database in its body: give it the very SQLiteDatabase that the program uses, not another one at the same path, and await the program's calls inside the body"
+          == "statementsThatRan(on:_:) saw no statement run on the database in its body: give it the very SQLiteDatabase that the program uses, not another one at the same path, and await the program's calls inside the body"
       )
       await other.close()
       await db.close()
@@ -607,16 +607,16 @@ func wholeReads(in plan: [String]) -> [String] {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let refused = await #expect(throws: SQLiteTestingError.self) {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await db.read { tx in _ = try tx.rows("SELECT 1") }
           await db.close()
         }
       }
       #expect(
         refused?.description
-          == "statementsWithPlans(runOn:_:) found the database closed after its body, and a closed one gives no plan: close it after the call has returned"
+          == "statementsThatRan(on:_:) found the database closed after its body, and a closed one gives no plan: close it after the call has returned"
       )
-      await #expect(throws: SQLiteError.closed) { try await statementsWithPlans(runOn: db) {} }
+      await #expect(throws: SQLiteError.closed) { try await statementsThatRan(on: db) {} }
     }
   }
 
@@ -625,14 +625,14 @@ func wholeReads(in plan: [String]) -> [String] {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       await #expect(throws: NeverHappened.self) {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           _ = try await onEveryReader(of: db) { tx, _ in try tx.rows("SELECT 'thrown'").count }
           throw NeverHappened("a body's own error")
         }
       }
       let inside = Latch()
       let test = Task {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await db.read { tx in
             _ = try tx.rows("SELECT 'cancelled'")
             try inside.hold()
@@ -664,7 +664,7 @@ func wholeReads(in plan: [String]) -> [String] {
       let calls = (0..<2).map { _ in
         Task {
           do {
-            _ = try await statementsWithPlans(runOn: db) { try Task.checkCancellation() }
+            _ = try await statementsThatRan(on: db) { try Task.checkCancellation() }
           } catch is SQLiteTestingError {
             refused.add()
           }
@@ -695,7 +695,7 @@ func wholeReads(in plan: [String]) -> [String] {
         try tx.execute("ANALYZE")
       }
       func plans(_ db: SQLiteDatabase) async throws -> [String] {
-        try await statementsWithPlans(runOn: db) {
+        try await statementsThatRan(on: db) {
           try await db.read { tx in
             _ = try tx.rows("SELECT 'read' FROM \"e\" WHERE \"a\" = 1 AND \"b\" = 1")
           }

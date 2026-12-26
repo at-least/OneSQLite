@@ -188,7 +188,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   table is broken; neither does inside `writeWithoutForeignKeys`. And a full-text index writes rows into its own tables as
   it is made. Rows put into it wait in memory at first: most changes of the schema, of whichever table, a REINDEX,
   with a name or without, and an ANALYZE of a table or an index may make the index write its waiting rows, which are
-  counted then. `execute` returns 0 for each of these.
+  counted then. `execute` returns 0 for each of these. These two tell what was written. That the work, a read's too, follows
+  what it changes or gives, and not what is there, a test holds by the steps of OneSQLiteTesting's `statementsThatRan(on:_:)`:
+  see "Ask a statement's plan" below.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes. It is awaited, so a
   `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A
@@ -264,8 +266,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   gives back the part's own text, with no error.
 - `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
   too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest. A test has
-  the plan of every statement that a part of the program ran, with no list of them, by OneSQLiteTesting's
-  `statementsWithPlans(runOn:_:)`: see "Ask a statement's plan" below.
+  the plan of every statement that a part of the program ran, and the steps it took, with no list of them, by OneSQLiteTesting's
+  `statementsThatRan(on:_:)`: see "Ask a statement's plan" below.
 - A column is read by its name, compared by its bytes: `n` is not `N`, and two spellings of one accent (`é` as U+00E9, or as
   `e` and U+0301) are two names.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
@@ -2615,7 +2617,7 @@ built when first asked for, and is no part of a program that uses the package. R
 beside a file nobody has open it leaves a `-shm` and an empty `-wal`, which the next open must be allowed to write.
 
 A test holds the plan of one statement through `rows`, by `EXPLAIN QUERY PLAN \(sql: statement)`. Of a list of statements so
-held, a new one is missing until somebody adds it. OneSQLiteTesting's `statementsWithPlans(runOn:_:)` gives each statement that
+held, a new one is missing until somebody adds it. OneSQLiteTesting's `statementsThatRan(on:_:)` gives each statement that
 ran on a database while its closure did, with the lines of its plan, so a test refuses each line of a table read whole that it
 does not excuse, in a statement that nobody told it of too:
 
@@ -2637,7 +2639,7 @@ func wholeReads(in plan: [String]) -> [String] {
   }
 }
 
-let statements = try await statementsWithPlans(runOn: db) { try await deleteOldNotes(in: db) }
+let statements = try await statementsThatRan(on: db) { try await deleteOldNotes(in: db) }
 for statement in statements {
   let found = wholeReads(in: try statement.plan)
   #expect(found.isEmpty, "`\(statement.sql)` can read all of a table: give it an index, or excuse the line")
@@ -2669,12 +2671,64 @@ for statement in statements {
   An INSERT into the table that refers has none, as it finds the row referred to by that one's own key. Of `ON DELETE CASCADE`,
   `SET NULL` and each other action the plan shows the same look and no more: the statement by which SQLite then deletes or
   changes the rows found has no line, and neither has the look for rows that refer to those. So a key without an index that is
-  met only through another key's action is refused once a statement on the table that it refers to itself runs in the closure.
+  met only through another key's action is refused once a statement on the table that it refers to itself runs in the closure;
+  the steps below show it without that.
 - SQLite chooses a plan by the schema and the statistics (`ANALYZE`) of that very database: where the program's own has other
   statistics than the test's, or an older schema, it may choose another there. A second `ANALYZE` reaches the connections of an
   open database only once it is opened again.
-- The documentation of `statementsWithPlans(runOn:_:)` says what counts as run, what is left out, and how many statements it
+- The documentation of `statementsThatRan(on:_:)` says what counts as run, what is left out, and how many statements it
   keeps.
+
+The plan tells whether one statement has its index. It does not tell of a `SEARCH` that visits more rows as the database grows, as
+one by an index of a column that most rows have the same value in, of a statement that the program runs once for each row, or of
+what a trigger, a foreign key's action or a full-text index does. For these the same call gives each statement's `steps`: the
+instructions that SQLite ran for it, which follow the rows visited and are the same on each machine and under any load, and its
+`runs`. A test does the same work on a small and on a larger database, with as much to change or to give in both, and refuses each
+statement that took more steps on the larger one:
+
+```swift
+import Foundation
+import OneSQLite
+import OneSQLiteTesting
+import Testing
+
+/// A line for each statement that took more than half as many steps again on the larger database.
+func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [String] {
+  let before = Dictionary(small.map { ($0.sql, $0) }, uniquingKeysWith: { first, _ in first })
+  return large.compactMap { statement in
+    let (runs, steps) = before[statement.sql].map { ($0.runs, $0.steps) } ?? (0, 0)
+    guard statement.steps > steps * 3 / 2 else { return nil }
+    return
+      "`\(statement.sql)` ran \(runs) times in \(steps) steps on the small database, and \(statement.runs) times in \(statement.steps) on the larger one"
+  }
+}
+
+/// What the program runs to delete ten old notes, beside so many that stay.
+func whatDeletingTenRuns(besideNotes count: Int) async throws -> [StatementThatRan] {
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .mustBeNew)
+  try await makeNotes(old: 10, new: count, in: db)
+  let statements = try await statementsThatRan(on: db) { try await deleteOldNotes(in: db) }
+  await db.close()
+  return statements
+}
+
+let small = try await whatDeletingTenRuns(besideNotes: 100)
+let large = try await whatDeletingTenRuns(besideNotes: 10_000)
+let lines = grown(from: small, to: large)
+#expect(lines.isEmpty, "\(lines.joined(separator: "\n"))")
+```
+
+- The room of one half is for what grows a little with no fault. A read or a write of a row by its key takes the same steps in a
+  table of any size, as SQLite goes down the tree in one step, however deep it is. A full-text index takes some more: it writes more
+  pages as it makes one piece out of several, and so now and then a small write costs much, which the statement that wrote shows.
+  Compare such a part over many writes, and not over one.
+- A number of steps is not written into a test: another release of SQLite can take others for the same work.
+- Use both. The steps show no `SELECT count(*)` of a whole table, which is one step and has a `SCAN` in its plan. What neither shows,
+  as a DELETE of all rows of a table and what a full-text index reads, stands in the documentation of `steps`. The pages that a
+  commit writes are in no steps: `db.pagesWritten()` counts them.
 
 ## What it refuses, and when
 

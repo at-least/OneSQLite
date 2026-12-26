@@ -674,6 +674,18 @@ private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> 
   } ? 1 : 0
 }
 
+/// SQLite calls it as a run of a statement ends, or is set back before its end, on the thread that has the connection: also for
+/// each statement that a full-text index runs inside another. It must not run one itself.
+private func noteSteps(
+  _ event: UInt32, _ context: UnsafeMutableRawPointer?, _ statement: UnsafeMutableRawPointer?,
+  _ nanoseconds: UnsafeMutableRawPointer?
+) -> Int32 {
+  guard let context = unsafe context, let statement = unsafe statement else { return 0 }
+  unsafe Unmanaged<StatementNotes>.fromOpaque(context).takeUnretainedValue()
+    .count(Statement(OpaquePointer(statement)))
+  return 0
+}
+
 func pause(_ pause: Duration) {
   let parts = pause.components
   // rounded up: a part of a millisecond left would pause none and try again at once
@@ -725,6 +737,7 @@ struct ReadLimit: Sendable {
   var ownKeptCount: Int { ownKept.count }
   var busyTimeout: Duration { busyWait.timeout }
   func keeps(_ sql: String) -> Bool { kept[ExactText(sql)] != nil }
+  func takeSteps(ofKept sql: String) -> Int? { kept[ExactText(sql)]?.parsed.statement.takeSteps() }
 
   private var limit: ReadLimit?
   private var timedOutError: SQLiteError?
@@ -1552,14 +1565,58 @@ struct ReadLimit: Sendable {
   /// False where they are noted already.
   func beginNotingStatements() -> Bool {
     guard statementNotes == nil else { return false }
-    statementNotes = StatementNotes()
+    // what each statement that is kept ran before, those that a full-text index keeps for itself too
+    var next = unsafe sqlite3_next_stmt(handle, nil)
+    while let statement = unsafe next {
+      _ = unsafe Statement(statement).takeSteps()
+      unsafe next = sqlite3_next_stmt(handle, statement)
+    }
+    let notes = StatementNotes()
+    statementNotes = notes
+    unsafe trace(
+      UInt32(SQLITE_TRACE_PROFILE), noteSteps, Unmanaged.passUnretained(notes).toOpaque())
     return true
   }
 
   /// What was noted, and no more is from here on. Nil where nothing is noted.
   func endNotingStatements() -> StatementNotes? {
-    defer { statementNotes = nil }
-    return statementNotes
+    guard let notes = statementNotes else { return nil }
+    unsafe trace(0, nil, nil)
+    statementNotes = nil
+    return notes
+  }
+
+  private func trace(
+    _ events: UInt32,
+    _ callback: (
+      @convention(c) (
+        UInt32, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+      ) -> Int32
+    )?, _ context: UnsafeMutableRawPointer?
+  ) {
+    let code = unsafe sqlite3_trace_v2(handle, events, callback, context)
+    guard code == SQLITE_OK else {
+      fatalError(
+        "a fault of OneSQLite: SQLite answered sqlite3_trace_v2 with code \(code), wanted SQLITE_OK (0); look at whether the SQLite carried is built with SQLITE_OMIT_TRACE"
+      )
+    }
+  }
+
+  /// A step or the reset of a caller's statement, whose steps count for `run`. Nil in every program, and for an EXPLAIN.
+  private func noting<T>(_ run: StatementNotes.Run?, of statement: Statement, _ work: () -> T) -> T
+  {
+    guard let run, let statementNotes else { return work() }
+    return statementNotes.counting(for: run, by: statement, work)
+  }
+
+  /// Of the transaction that a call began. A full-text index writes what it kept in memory only now.
+  func commit() throws(SQLiteError) {
+    guard let statementNotes else { return try control("COMMIT", during: .commit) }
+    let statement = try ownStatement(for: "COMMIT")
+    let ended = statementNotes.countingTheCommit(by: statement) {
+      Result { () throws(SQLiteError) in try control("COMMIT", during: .commit) }
+    }
+    try ended.get()
   }
 
   func plan(of statement: SQL) throws(SQLiteError) -> [String] {
@@ -2222,6 +2279,7 @@ struct ReadLimit: Sendable {
     // also where SQLite has rolled back by itself: the schema's version went back too, and the next change of the schema
     // gives the same number to another one
     insertions = [:]
+    statementNotes?.transactionEnded()
     guard isInTransaction else { return }
     // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
     var refusal = ""
@@ -2292,13 +2350,14 @@ struct ReadLimit: Sendable {
     let before = unsafe sqlite3_total_changes64(handle)
     let parsed = try keptStatement(for: sql, pieces: pieces)
     let statement = parsed.statement
-    defer { statement.resetAndClearBindings() }
+    var noted: StatementNotes.Run?
+    defer { noting(noted, of: statement) { statement.resetAndClearBindings() } }
     guard !parsed.returnsRows else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
     try refuseAWriteOfWhatIsRead(by: parsed, of: sql, named: sql)
-    try bind(binds, of: pieces, to: statement, sql: sql)
-    let code = statement.step()
+    noted = try bind(binds, of: pieces, to: statement, sql: sql)
+    let code = noting(noted, of: statement) { statement.step() }
     guard code == SQLITE_DONE else { throw failureReadingForeignKeys(code, for: sql) }
     // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
     // of an ordinary one: what the statement left in the temporary schema shows it
@@ -2323,10 +2382,11 @@ struct ReadLimit: Sendable {
     var parsed = try statementOfRows(sql, pieces: pieces, named: named ?? sql, readOnly: readOnly)
     if oneColumn { parsed = try ofOneColumn(parsed, sql: sql, pieces: pieces) }
     let statement = parsed.statement
-    defer { statement.resetAndClearBindings() }
-    try bind(binds, of: pieces, to: statement, sql: named ?? sql)
+    var noted: StatementNotes.Run?
+    defer { noting(noted, of: statement) { statement.resetAndClearBindings() } }
+    noted = try bind(binds, of: pieces, to: statement, sql: named ?? sql)
     return try rowsLeft(
-      in: statement, sql: named ?? sql, atMostOne: atMostOne, oneColumn: oneColumn)
+      in: statement, sql: named ?? sql, noted: noted, atMostOne: atMostOne, oneColumn: oneColumn)
   }
 
   /// Gives `body` one row after the other and keeps none. `body` may run other statements on this connection meanwhile.
@@ -2340,16 +2400,18 @@ struct ReadLimit: Sendable {
     // that `body` runs drops this one as the one used longest ago
     let exact = ExactText(sql)
     kept[exact] = nil
+    var noted: StatementNotes.Run?
     defer {
-      statement.resetAndClearBindings()
+      noting(noted, of: statement) { statement.resetAndClearBindings() }
       if kept[exact] == nil { keep(parsed, for: exact) } else { unsafe statement.finalize() }
     }
-    try bind(binds, of: pieces, to: statement, sql: sql)
+    noted = try bind(binds, of: pieces, to: statement, sql: sql)
     // SQLite has made every change of a statement that writes before it gives the first row, and keeps the rows apart
     let readsAsItGoes = !statement.writes
     if readsAsItGoes { readsUnderWay.append(ReadUnderWay(sql: sql)) }
     defer { if readsAsItGoes { readsUnderWay.removeLast() } }
-    var giving = GivingRows(statement: statement, sql: sql, atMostOne: false, oneColumn: false)
+    var giving = GivingRows(
+      statement: statement, sql: sql, noted: noted, atMostOne: false, oneColumn: false)
     while let row = try nextRow(&giving) {
       try body(row)
       try refuseAfterTheLimitOrARollback(sql)
@@ -2433,10 +2495,11 @@ struct ReadLimit: Sendable {
   }
 
   private func rowsLeft(
-    in statement: Statement, sql: String, atMostOne: Bool, oneColumn: Bool = false
+    in statement: Statement, sql: String, noted: StatementNotes.Run? = nil, atMostOne: Bool,
+    oneColumn: Bool = false
   ) throws(SQLiteError) -> [SQLiteRow] {
     var giving = GivingRows(
-      statement: statement, sql: sql, atMostOne: atMostOne, oneColumn: oneColumn)
+      statement: statement, sql: sql, noted: noted, atMostOne: atMostOne, oneColumn: oneColumn)
     var rows: [SQLiteRow] = []
     while let row = try nextRow(&giving) { rows.append(row) }
     return rows
@@ -2446,6 +2509,8 @@ struct ReadLimit: Sendable {
   private struct GivingRows {
     let statement: Statement
     let sql: String
+    /// Where its steps count, for a test that asks: nil of a statement of the package's own.
+    let noted: StatementNotes.Run?
     let atMostOne: Bool
     let oneColumn: Bool
     /// Nil until the first row came.
@@ -2455,7 +2520,7 @@ struct ReadLimit: Sendable {
   /// The next row, or nil after the last: every call that reads rows takes them here.
   private func nextRow(_ giving: inout GivingRows) throws(SQLiteError) -> SQLiteRow? {
     let (statement, sql) = (giving.statement, giving.sql)
-    let code = statement.step()
+    let code = noting(giving.noted, of: statement) { statement.step() }
     // with no row too: the step has prepared a kept statement again where the schema changed since
     if giving.oneColumn, giving.columns == nil, code == SQLITE_DONE || code == SQLITE_ROW,
       statement.columnCount != 1
@@ -2557,11 +2622,11 @@ struct ReadLimit: Sendable {
   }
 
   /// The last thing before the first step of each statement of a caller's, and of none of the package's own: so it is noted
-  /// here for a test that asks. An EXPLAIN runs nothing of its statement.
+  /// here for a test that asks, and what it was noted as is returned. An EXPLAIN runs nothing of its statement.
   private func bind(
     _ binds: [(any SQLiteConvertible)?], of pieces: [String], to statement: Statement, sql: String
   )
-    throws(SQLiteError)
+    throws(SQLiteError) -> StatementNotes.Run?
   {
     try checkParameters(of: statement, sql: sql, valueCount: binds.count)
     for (i, bind) in binds.enumerated() {
@@ -2577,9 +2642,8 @@ struct ReadLimit: Sendable {
       let code = statement.bind(value, at: Int32(i + 1))
       guard code == SQLITE_OK else { throw failure(code, for: sql) }
     }
-    if let statementNotes, !statement.isExplain {
-      statementNotes.note(sql, pieces: pieces, binds: binds)
-    }
+    guard let statementNotes, !statement.isExplain else { return nil }
+    return statementNotes.note(sql, pieces: pieces, binds: binds)
   }
 
   /// The failure of a caller's statement as it ran. One of a foreign key, which SQLite names no further, is given the keys

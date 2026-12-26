@@ -19,6 +19,11 @@ import Foundation
 
   var writes: Bool { unsafe sqlite3_stmt_readonly(pointer) == 0 }
   var runs: Int { unsafe Int(sqlite3_stmt_status(pointer, SQLITE_STMTSTATUS_RUN, 0)) }
+  /// What SQLite's virtual machine ran of it since this was last asked, and from now on none of that. SQLite counts in 32 bits.
+  func takeSteps() -> Int {
+    unsafe Int(UInt32(bitPattern: sqlite3_stmt_status(pointer, SQLITE_STMTSTATUS_VM_STEP, 1)))
+  }
+  func isSame(as other: Statement) -> Bool { unsafe pointer == other.pointer }
   var isExplain: Bool { unsafe sqlite3_stmt_isexplain(pointer) != 0 }
 
   var columnCount: Int32 { unsafe sqlite3_column_count(pointer) }

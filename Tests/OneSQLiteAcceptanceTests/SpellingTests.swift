@@ -58,7 +58,7 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let texts = Self.names.map { "SELECT '\($0)'" }
-      let statements = try await statementsWithPlans(runOn: db) {
+      let statements = try await statementsThatRan(on: db) {
         try await db.write { tx in for text in texts { _ = try tx.rows(SQL(trusted: text)) } }
         try await db.read { tx in for text in texts { _ = try tx.rows(SQL(trusted: text)) } }
       }
