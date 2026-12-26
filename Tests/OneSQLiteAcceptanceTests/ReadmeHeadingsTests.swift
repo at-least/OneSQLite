@@ -94,7 +94,12 @@ struct ReadmeHeading {
       at: sources, includingPropertiesForKeys: nil)
     where file.pathExtension == "swift" {
       let source = try String(contentsOf: file, encoding: .utf8)
-      for link in source.matches(of: /one-sqlite#([a-z0-9_-]+)/).map({ String($0.1) }) {
+      #expect(
+        source.firstMatch(of: /one-sqlite#[a-z0-9_-]+/) == nil,
+        "\(file.lastPathComponent) has a link to README written out, which SQLiteError.addressOfTheSteps does not have: write \\(ReadmeSteps.…) in a literal of the type Words, of the case whose text is the heading's link"
+      )
+      guard file.lastPathComponent == "Words.swift" else { continue }
+      for link in source.matches(of: /case [a-zA-Z]+ = "([a-z0-9_-]+)"/).map({ String($0.1) }) {
         found.insert(link)
         #expect(
           kept.contains(link),
@@ -103,6 +108,7 @@ struct ReadmeHeading {
       }
     }
     #expect(
-      !found.isEmpty, "no link was found in Sources/OneSQLite: look at how the words link now")
+      !found.isEmpty,
+      "no link was found in Sources/OneSQLite/Words.swift: look at how the words link now")
   }
 }

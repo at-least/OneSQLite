@@ -364,6 +364,44 @@ func trouble(of error: SQLiteError) -> Trouble {
 - `.disk`: the disk is full, fails, or may not be written. It is told so, and tried again once that is mended.
 - `.other`: most are a mistake in the program, which nobody mends by trying again.
 
+A third reader stands between these two: **whoever runs a server or a command, and sees what it prints as it does not start.**
+They can take the steps, but they gave the path by an option or a setting, and the error's words speak of `.mustExist` and of a
+call in Swift. So such a program catches `noFile`, `emptyFile`, `fileExists` and `logWithoutDatabase`, and prints words of its own:
+
+```swift
+import OneSQLite
+
+/// What a command or a server prints where its database is not opened, for whoever started it. `setting` is what they gave the path
+/// by, and `newOne` the command that makes a database. Nil: the error's own words are printed.
+func words(of error: SQLiteError, setting: String, newOne: String) -> String? {
+  let found: String
+  var ifNoneEverWas =
+    " Only if no database ever was at this path: correct \(setting), or make one with \(newOne)."
+  switch error {
+  case .fileExists(let path):
+    return "\(setting) names \(path), where something is already: name a path where nothing is."
+  case .noFile(let path, _): found = "\(setting) names \(path), where no file is."
+  case .emptyFile(let path, _): found = "\(setting) names \(path), where an empty file is."
+  case .logWithoutDatabase(let path, _):
+    found =
+      "\(setting) names \(path), where a log (-wal) may hold the last writes of a lost database."
+    ifNoneEverWas = ""
+  default: return nil
+  }
+  guard let steps = error.addressOfTheSteps else { return nil }
+  return
+    "\(found) Delete nothing, make no file there, start nothing that opens this path, end nothing that may have the database open, and look at it with no other tool, before you have taken these steps: \(steps) .\(ifNoneEverWas)"
+}
+```
+
+- They name the program's own option, setting or command in the place of the call in Swift.
+- They keep what is not to be done now, and give the address of the steps: `error.addressOfTheSteps` is the very one that the
+  error's words have, for a `cannotOpen` too, and nil where they lead to no steps.
+- **Of `noFile` and `emptyFile` they do not say that a new database is to be made**, but only where none ever was at that path:
+  the program cannot tell that, and who makes one over a lost database can lose the rows that could be saved.
+- The error's own words go whole into the log beside them, as they have the paths `F` and `L` of the steps. Every other refusal is
+  printed by its own words.
+
 ## Remove a text from the file and its log
 
 A write that deletes or replaces a text writes zeros where it stood, in its row, in every index and in the further pages

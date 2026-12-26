@@ -410,6 +410,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   ])
   func theWordsLinkToTheOneHeadingOfREADMEThatHasTheSteps(_ error: SQLiteError) throws {
     #expect(try faultsOfTheLinksToSteps(in: error.description) == [])
+    #expect(try faultsOfTheLinksToSteps(in: try #require(error.addressOfTheSteps)) == [])
   }
 
   @Test func theWordsForAFileThatIsNoDatabaseLinkToTheOneHeadingOfREADMEThatHasTheSteps()

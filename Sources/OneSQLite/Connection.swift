@@ -730,15 +730,15 @@ struct ReadLimit: Sendable {
   private var timedOutError: SQLiteError?
 
   private static func refusedToOpen(
-    _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: String,
+    _ path: String, log: String?, code: Int32 = SQLITE_MISUSE, saying words: Words,
     busyTimeout: Duration, lostLog: SQLiteLostLog? = nil, filesChangedDuringTheOpen: Bool = false
   ) -> SQLiteError {
     .cannotOpen(
       path: path, log: log,
       SQLiteFailure(
-        code: code, extendedCode: code, message: words, sql: "", step: .openCheck,
+        code: code, extendedCode: code, message: words.text, sql: "", step: .openCheck,
         busyTimeout: busyTimeout, log: log, lostLog: lostLog,
-        filesChangedDuringTheOpen: filesChangedDuringTheOpen))
+        filesChangedDuringTheOpen: filesChangedDuringTheOpen, stepsOfTheMessage: words.steps))
   }
 
   private static let whatLimitsThreads: String = {
@@ -791,7 +791,7 @@ struct ReadLimit: Sendable {
     throws(SQLiteError)
   {
     if let words = wordsOfNoFile(path) {
-      throw Self.refusedToOpen(path, log: nil, saying: words, busyTimeout: busyTimeout)
+      throw Self.refusedToOpen(path, log: nil, saying: Words(words), busyTimeout: busyTimeout)
     }
     if FileLayer.isRelativeToADeletedFolder(path) {
       throw Self.refusedToOpen(
@@ -825,7 +825,7 @@ struct ReadLimit: Sendable {
     throw Self.refusedToOpen(
       path, log: log,
       saying:
-        "an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log)). Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, \(FileLayer.shorterNameThatIsEnough): no database can be made at this one, as \(why)",
+        "an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of \(ReadmeSteps.anEmptyFileWithoutALog) in their order\(pathsOfTheSteps(log: log)). Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, \(FileLayer.shorterNameThatIsEnough): no database can be made at this one, as \(why)",
       busyTimeout: busyTimeout)
   }
 
@@ -835,7 +835,7 @@ struct ReadLimit: Sendable {
     refusedToOpen(
       path, log: log,
       saying:
-        "\(words). Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved",
+        "\(words). Where a database is there already, move or rename it by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved)",
       busyTimeout: busyTimeout)
   }
 
@@ -1225,7 +1225,7 @@ struct ReadLimit: Sendable {
     let notADatabase = Self.refusedToOpen(
       path, log: ownLog, code: SQLITE_NOTADB,
       saying:
-        "file is not a database: if one was ever at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of https://github.com/at-least/one-sqlite#a-file-that-is-no-database in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`. If no database was ever at this path, give the path the database is at, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there",
+        "file is not a database: if one was ever at this path, or if you do not know, a wrong step now can lose rows. Delete nothing, put nothing at the path, let no program start that opens it, end none that may still have that database open, and look at it with no other tool (sqlite3 can write a journal beside it into the file). Then go by the steps of \(ReadmeSteps.aFileThatIsNoDatabase) in their order\(pathsOfTheSteps(log: ownLog)), and the journal's is `\(unsafe String(cString: sqlite3_filename_journal(ownName)))`. If no database was ever at this path, give the path the database is at, by the steps of \(ReadmeSteps.beforeYouOpenADatabaseThatWasMoved) where it was moved or renamed, or open a path where nothing is as .madeIfMissing to make one there",
       busyTimeout: busyWait.timeout)
     // SQLite takes a file of any one byte for one with no pages
     if found.st_size == 1, !isEmpty { throw notADatabase }

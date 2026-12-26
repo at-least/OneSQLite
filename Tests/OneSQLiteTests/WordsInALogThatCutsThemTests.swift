@@ -123,12 +123,13 @@ import Testing
       path, for: .asItWasReplaced(orWhatIsBeside: lost), closing: writer, and: [reader])
   }
 
-  private func failure(_ code: Int32, _ message: String, _ step: SQLiteStep, at path: String)
-    -> SQLiteFailure
-  {
+  private func failure(
+    _ code: Int32, _ message: String, _ step: SQLiteStep, at path: String,
+    steps: ReadmeSteps? = nil
+  ) -> SQLiteFailure {
     SQLiteFailure(
       code: code & 0xff, extendedCode: code, message: message, sql: "", step: step,
-      busyTimeout: .seconds(10), log: path + "-wal")
+      busyTimeout: .seconds(10), log: path + "-wal", stepsOfTheMessage: steps)
   }
 
   /// SQLite's words can have the name of a table out of the file, which nothing bounds.
@@ -171,8 +172,8 @@ import Testing
       return (path, try self.refusal(ofTheOpenOf: path))
     case .deletedFolder:
       // that an open throws it a process of its own shows, in TroubleTests
-      return atTheOpen(
-        failure(SQLITE_MISUSE, FileLayer.wordsOfAnOpenInADeletedFolder, .openCheck, at: path))
+      let words = FileLayer.wordsOfAnOpenInADeletedFolder
+      return atTheOpen(failure(SQLITE_MISUSE, words.text, .openCheck, at: path, steps: words.steps))
     case .emptyFileWithATooLongName, .tooLongName:
       let long = try realPath(folder) + "/" + String(repeating: "n", count: 248)
       if refusal == .emptyFileWithATooLongName { try Data().write(to: URL(filePath: long)) }
@@ -265,6 +266,10 @@ import Testing
       let words = error.description
       let link = try #require(words.firstRange(of: Self.link), "no link is in: \(words)")
       let slug = words[link.upperBound...].prefix { $0.isLetter || $0 == "-" }
+      #expect(error.addressOfTheSteps == Self.link + slug)
+      #expect(
+        ReadmeSteps.allCases.contains { $0.address == error.addressOfTheSteps },
+        "ReadmeHeadingsTests holds the heading of each of these")
       let paths = words.firstRange(of: Self.paths)
       #expect((paths != nil) == refusal.namesThePaths, "\(words)")
       // both links of a damaged file, where one is for a program that has it open and one for none
@@ -290,21 +295,29 @@ import Testing
     }
   }
 
-  /// The literal parts of the string of `source` around `link`, from its opening quote to its end, without what is put in by `\(…)`.
+  /// The literal parts of the string of `source` around `link`, from its opening quote to its end, with the address of README's steps
+  /// where it has them, and without what else is put in by `\(…)`.
   private func literals(ofTheStringAround link: Range<String.Index>, in source: String) -> [String]
   {
     let line = source.lineRange(for: link)
     var parts = [""]
+    var putIn = ""
     var depth = 0
     var isInString = false
     var rest = source[line]
     while let next = rest.popFirst() {
       if depth > 0 {
         if next == "(" { depth += 1 } else if next == ")" { depth -= 1 }
+        if depth > 0 {
+          putIn.append(next)
+        } else if let steps = ReadmeSteps.allCases.first(where: { "ReadmeSteps.\($0)" == putIn }) {
+          parts[parts.count - 1] += steps.address
+        } else {
+          parts.append("")
+        }
       } else if next == "\\", let escaped = rest.popFirst() {
         if escaped == "(" {
-          depth = 1
-          parts.append("")
+          (depth, putIn) = (1, "")
         } else {
           parts[parts.count - 1].append(escaped)
         }
@@ -340,7 +353,7 @@ import Testing
       at: sources, includingPropertiesForKeys: nil)
     where file.pathExtension == "swift" {
       let source = try String(contentsOf: file, encoding: .utf8)
-      for link in source.ranges(of: Self.link) {
+      for link in source.ranges(of: "\\(ReadmeSteps.") {
         for part in literals(ofTheStringAround: link, in: source) {
           found += 1
           #expect(
@@ -351,5 +364,37 @@ import Testing
       }
     }
     #expect(found > 10, "look at how the words link now")
+  }
+
+  /// The first link that the words have, of an error outside of an open too; and none where a caller's text or SQLite's has one.
+  @Test func theAddressIsTheOneInTheWordsAndNeverOneOutOfATextFromOutside() throws {
+    var addresses: Set<String?> = []
+    for code: Int32 in [1, 5, 7, 8, 10, 11, 13, 14, 15, 17, 19, 21, 26, 267, 522, 1546] {
+      let failures: [(SQLiteStep, (SQLiteFailure) -> SQLiteError)] = [
+        (.statement, { .failed($0) }), (.vacuumCheckpoint, { .failed($0) }),
+        (.writeCopy, { .cannotWriteCopy(path: "/copy.db", $0) }),
+        (.open, { .cannotOpen(path: "/app.db", log: "/app.db-wal", $0) }),
+        (.statement, { .busy($0) }), (.statement, { .constraint($0) }),
+      ]
+      for (step, made) in failures {
+        let error = made(failure(code, "M", step, at: "/app.db"))
+        let words = error.description
+        let first = words.firstRange(of: Self.link).map { link in
+          String(words[link.lowerBound...].prefix { !" ;)".contains($0) })
+        }
+        #expect(error.addressOfTheSteps == first, "\(words)")
+        addresses.insert(error.addressOfTheSteps)
+      }
+    }
+    #expect(addresses.count > 2, "want errors with and without steps, found \(addresses)")
+    let text = Self.link + "a-log-without-its-database"
+    for error in [
+      SQLiteError.cannotOpen(path: text, log: nil, failure(14, text, .open, at: text)),
+      .fileExists(path: text), .failed(failure(1, text, .statement, at: text)),
+      .noStatement(sql: text),
+    ] {
+      #expect(error.description.contains(text))
+      #expect(error.addressOfTheSteps == nil)
+    }
   }
 }

@@ -53,7 +53,9 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
   /// be told of it. The refused open's own message has these words too. But where a link in the path was pointed elsewhere during
   /// the open as well, its message says that too, with the path of the file that had the log, and names as `F` the one to which the
   /// link leads now; these words call the one that had the log so.
-  public var description: String {
+  public var description: String { words.text }
+
+  var words: Words {
     Self.words(
       ofWhatWasMet: Self.met(beside: "the file"), log: path,
       then: [whatBecameOfTheWrites(of: "the file")])
@@ -62,7 +64,7 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
   /// Of every open that found not the same files for all its connections. `log` is where that of the file at the path is, or would
   /// be. `met` holds no path and no words of SQLite's or the system's, which can be long: those are for `then`, the sentences after
   /// the steps, as a log can cut the words.
-  static func words(ofWhatWasMet met: String, log: String, then: [String] = []) -> String {
-    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order\(pathsOfTheSteps(log: log))\(then.map { ". " + $0 }.joined())"
+  static func words(ofWhatWasMet met: String, log: String, then: [String] = []) -> Words {
+    "while this open was under way \(met). A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of \(ReadmeSteps.aFileThatWasReplacedDuringTheOpen) in their order\(pathsOfTheSteps(log: log))\(then.map { ". " + $0 }.joined())"
   }
 }
