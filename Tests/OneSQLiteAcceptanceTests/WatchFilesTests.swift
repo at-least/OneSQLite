@@ -657,6 +657,26 @@ import Testing
     }
   }
 
+  /// README's steps for a person read a program's messages by the same table, under "One copy has everything".
+  @Test func aCopyIsWholeOnlyWhereTheFileAloneTheFileAndItsLogOrAllThreeAreMissing() {
+    let wholeAfter: Set<[SQLiteLostFile.Loss?]> = [
+      [nil, nil, nil], [.missing, nil, nil], [.missing, .missing, nil],
+      [.missing, .missing, .missing],
+    ]
+    for file in [nil, .missing, .replaced, .emptied] as [SQLiteLostFile.Loss?] {
+      for log in [nil, .missing, .replaced] as [SQLiteLostFile.Loss?] {
+        for index in [nil, .missing, .replaced] as [SQLiteLostFile.Loss?] {
+          let losses = [file, log, index]
+          let lost = zip(["", "-wal", "-shm"], losses).compactMap { end, loss in
+            loss.map { SQLiteLostFile(path: "/data/test.db" + end, loss: $0) }
+          }
+          #expect(
+            Program().aCopyCanLackRows(after: lost) == !wholeAfter.contains(losses), "\(lost)")
+        }
+      }
+    }
+  }
+
   // iOS starts no other program, and so has no exit test.
   #if !os(iOS)
     /// So README has the old log moved away before the file with the added rows is put at the path, also where the person had laid
