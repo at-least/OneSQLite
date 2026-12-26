@@ -597,8 +597,8 @@ has begun. The time that it takes comes off `within`.
   still, of one that says of the log or of the `-shm` file that it is `.replaced`, and of one that names the database's own file
   and the `-shm` file and not the log. It stays true once it was: a file that was emptied can have bytes again, and a file that was at the path, another one
   or the database's own, can be gone from there later, while what a program did there with the rows and the log stays. So the
-  program remembers each such failure, and gives that function each answer and remembers each `true`: in `saveIfAFileIsLost`
-  too, where that asks `db.lostFiles()`, and where it catches the error of the copy. That one is not called any more once it
+  program remembers each such failure, and gives that function each answer, of `tx.lostFiles()` in a write as well, and
+  remembers each `true`: in `saveIfAFileIsLost` too, where that asks `db.lostFiles()`, and where it catches the error of the copy. That one is not called any more once it
   returned true, so from then on the program asks `db.lostFiles()` itself, each second still, and gives the function each
   answer. An answer that names the file alone, the file and its log, or all three, each as `.missing`, leaves it false: they went
   all together. Where another file came to the path and went again between two looks, or the log went first and the file
@@ -928,6 +928,10 @@ try await db.write { tx in
   if !lost.isEmpty { throw FilesAreLost(files: lost) }
 }
 ```
+
+**Where a body threw so, give this answer, the `files` of the error, to `aCopyCanLackRows(after:)` above too, and remember a
+`true`** as one of `db.lostFiles()`: a write can see that the log was lost while the file is there, and the file be gone by the
+next look, whose answer no longer shows it.
 
 It goes on asking `db.lostFiles()` each second beside that: a file can be lost right after the look, and while nothing is
 written.
