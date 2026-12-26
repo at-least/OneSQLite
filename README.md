@@ -619,7 +619,8 @@ has begun. The time that it takes comes off `within`.
   `within`. It also says the highest key that was noted of each table, as a key above that may never have been written, and
   which keys `rows` has, in their order, as "t 900 to 500, then notes 80 to 1": where the time is over first, `-writer.sql`
   has only the first statement that was not asked, and the number of all that were not. The readers are asked in another
-  order: the keys that are missing in the end are those of `rows` that no file has an `INSERT` for.
+  order: the keys that are missing in the end are those of `rows` that no file has an `INSERT` for. Those that `-readers.sql`
+  alone has an `INSERT` for are in doubt too: it can be an older row.
 - `within` is the time for the reads: that until the SIGKILL, less what a copy lasts, less twice the `busyTimeout` that the
   database was opened with, which `db.busyTimeout` reads, and less ten seconds more. Twice, as a write that `stopWork()`
   cancelled goes on waiting for its lock inside the database, and the first read here waits behind it. The time is looked at
@@ -1055,9 +1056,11 @@ other programs that have the database open and keeps the rest out. Then go by th
      - Copy what is at `F` and at `L` together into a new folder, and look at it in a second copy of that folder, as
        `sqlite3` can change it: where a program has ended, its rows are in no other place. It is one answer more, though it
        can be damaged.
-     - **Have each give both, before you end the first**: every key by the steps 1 to 7 of "Have a running program give its
-       rows" below, and only then a copy to a new path. Keep all the answers, the copy that a program told of too. Ask the
-       owner of the data now which rows are in none of them, as nobody can be asked for more once the programs are ended.
+     - **Have each give both, before you end the first**: every key and then a copy to a new path, by the steps 1 to 8 of "Have a
+       running program give its rows" below, up to where step 8 ends the program. The copy is asked for where step 8 says so,
+       after the owner of the data has named the rows that are missing, and not before. Keep all the answers, the copy that a
+       program told of too. Ask the owner now which rows are in none of them, as nobody can be asked for more once the programs
+       are ended.
      - Write down the owner and the permissions as step 4 says, and end them all.
      - Take the copy that lacks the fewest rows as the backup in "Write copied rows into a backup" below, and add to it from
        each other copy and from the rows that were read. Make its database of step 1 for each program apart, as the statements
@@ -1075,9 +1078,11 @@ other programs that have the database open and keeps the rest out. Then go by th
      - Neither is there: take "An empty file without a log" below, from its step 2.
 
      **Where the log or the `-shm` file was lost while the file was at `F`, or where nobody can say, have each program that has
-     the database open give both before you end it, also where a step there would end it without**: every key by the steps 1
-     to 7 of "Have a running program give its rows" below, and only then a copy to a new path. Its file, though it was
-     renamed or deleted since, can lack rows that its memory still has. Then go on with the step there.
+     the database open give both before you end it, also where a step there would end it without**: every key and then a copy to
+     a new path, by the steps 1 to 8 of "Have a running program give its rows" below, up to where step 8 ends the program. The
+     copy is asked for where step 8 says so, and not before. Write the rows that the owner of the data chose there into the
+     database of the rows alone, and keep that. Its file, though it was renamed or deleted since, can lack rows that its memory
+     still has. Then go on with the step there.
 
      **Before you open the database again, compare what you are about to open with these answers too**, also where you have
      put it at the path already. Copy the file, with the log and the journal that go with it, to a new folder, and look at it
@@ -2053,7 +2058,8 @@ without one. Then ask it for its rows as any other.
    for each key: **where two differ by more than such zeros, those in the file of step 6 too, run none of them, and show the
    owner of the data each**, who says which row stays. Of a key that step 5 has noted, show the answer of step 7
    first, and tell them that each can be the older row of the file that was copied over yours, and each but that of step 7 have
-   a part of another row in it. Where only step 6 gave a row, run that one.
+   a part of another row in it. Where only step 6 gave a row, run that one, and tell the owner that it can be an older one: the
+   connection that writes can have had a newer one, of which each read failed.
 
    **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the rows
    alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row that the
