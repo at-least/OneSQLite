@@ -51,7 +51,7 @@ import Testing
             SQLiteLostFile(path: own + "-wal", loss: .replaced),
             SQLiteLostFile(path: own + "-shm", loss: .missing),
           ])
-        await db.close()
+        await db.closeGivingUpLostFiles()
       }
       #expect(FileManager.default.contents(atPath: path + "-wal") == logOfTheNew)
       #expect(try await rows(ofDatabaseAt: path) == [2])

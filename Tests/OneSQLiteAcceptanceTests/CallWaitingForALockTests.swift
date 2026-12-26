@@ -21,7 +21,7 @@ import Testing
         return number
       }
     }
-    func close() async { await db.close() }
+    func close() async throws { try await db.closeWithEveryFileThere() }
   }
 
   /// A write whose body is held, and with it the lock on the file, until `end()`.
@@ -68,8 +68,8 @@ import Testing
         #expect(try await saving.value == number)
       }
       #expect(try await rowCountOfT(in: other) == 2)
-      await notebook.close()
-      await other.close()
+      try await notebook.close()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -106,8 +106,8 @@ import Testing
       }
       try await held.end()
       try await saving.value
-      await notebook.close()
-      await other.close()
+      try await notebook.close()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -126,7 +126,7 @@ import Testing
       try await holding.value
       try await emptying.value
       #expect(try Data(contentsOf: log).isEmpty)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -153,8 +153,8 @@ import Testing
       try await held.end()
       // it may have waited its second too by now
       _ = await behind.result
-      await db.close()
-      await other.close()
+      try await db.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -180,8 +180,8 @@ import Testing
         }) == words + "It threw: \(SQLiteError.closed)")
       try await held.end()
       try await waiting.value
-      await db.close()
-      await other.close()
+      try await db.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -207,7 +207,7 @@ import Testing
       let said = try await refusal.value
       #expect(said.contains("seen in it waited for a lock"), "it says: \(said)")
       #expect(said.hasSuffix("It returned"), "it says: \(said)")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -223,8 +223,8 @@ import Testing
       #expect(said.contains("It threw: "), "it says: \(said)")
       #expect(said.contains("for the whole wait of \(Duration.zero)"), "it says: \(said)")
       try await held.end()
-      await db.close()
-      await made.close()
+      try await db.closeWithEveryFileThere()
+      try await made.closeWithEveryFileThere()
     }
   }
 
@@ -280,8 +280,8 @@ import Testing
       order.finish()
       await queue.value
       try await held.end()
-      await db.close()
-      await other.close()
+      try await db.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -301,7 +301,7 @@ import Testing
       await #expect(throws: CancellationError.self) { try await test.value }
       began.release()
       try await until({ ended.list == ["cancelled"] }, awaiting: "the end of the cancelled call")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

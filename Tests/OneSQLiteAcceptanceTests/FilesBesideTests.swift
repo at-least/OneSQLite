@@ -37,7 +37,7 @@ func ownUser() -> String {
       try FileManager.default.copyItem(
         atPath: folder.appending(path: "test.db").path + end, toPath: made.path + end)
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return made
   }
 
@@ -255,7 +255,7 @@ func ownUser() -> String {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
       try FileManager.default.removeItem(atPath: path + end)
-      await (try SQLiteDatabase(path: path, file: .mustBeNew)).close()
+      try await SQLiteDatabase(path: path, file: .mustBeNew).closeWithEveryFileThere()
     }
   }
 
@@ -337,7 +337,7 @@ func ownUser() -> String {
       defer { #expect(unsafe chmod(made.home.path, 0o700) == 0) }
       let db = try SQLiteDatabase(path: made.path, file: .mustExist)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (8)") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(try await rows(ofDatabaseAt: made.path) == [7, 8])
     }
   }
@@ -369,7 +369,7 @@ func ownUser() -> String {
       #expect(try await db.pagesWritten() == 0)
       #expect(made.bytes("") == before.file)
       #expect(made.bytes("-wal") == before.log)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -399,8 +399,8 @@ func ownUser() -> String {
       let second = try await opening.value
       try came.get()
       try await second.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      await second.close()
-      await first.close()
+      try await second.closeWithEveryFileThere()
+      try await first.closeWithEveryFileThere()
     }
   }
 }

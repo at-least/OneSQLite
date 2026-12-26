@@ -500,6 +500,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// delete, or say that another file was put there meanwhile, which is left as it is.
   case cannotWriteCopy(path: String, SQLiteFailure)
 
+  /// `db.emptyWriteAheadLog()` copied nothing and cut nothing, as these files of the open database are lost, which is what `db.lostFiles()` says. The
+  /// database's own file can be another program's by now, or have been changed by one that did not know of this program. This program may be the last to have the rows, so it
+  /// does not end: README's "Watch the files of an open database" says what it does. `log` is what the steps there call `L`.
+  case filesAreLost([SQLiteLostFile], log: String)
+
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var description: String { words.text }
 
@@ -620,7 +625,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .dateOutOfRange(let date, let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
-      "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
+      "the database was closed before this call, or a close was under way: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
     case .timedOut(let sql, let limit):
       sql.map {
         "this read reached its limit of \(limit) and was stopped at \(quoted($0)): make it read less (a narrower WHERE, an index that serves it), or give db.read(within:) a longer limit"
@@ -678,6 +683,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "a whole copy of the database is at \(quoted(path)), and may be gone after a power cut (\(failure.extendedCode)): \(failure.message); look at the disk of that folder, and write another copy to another disk before you count on this one"
     case .cannotWriteCopy(let path, let failure):
       "no copy of the database was written to \(quoted(path)) (\(failure.extendedCode)): \(failure.message)\(failure.adviceOnCopying)"
+    case .filesAreLost(let lost, let log):
+      // what is safe comes before the paths, whose length nothing bounds: a log can cut the words
+      "the write-ahead log was not emptied, and nothing was copied, as a file of this open database is lost. This program may be the last to have the rows: do not end it, delete nothing, put nothing at the path, let no program start that opens it, and go by the steps of \(ReadmeSteps.watchTheFilesOfAnOpenDatabase) in their order\(pathsOfTheSteps(log: log)). What is lost: \(lost.map(\.description).joined(separator: "; "))"
     }
   }
 }
@@ -922,7 +930,7 @@ enum ForeignKeysUnread: Hashable {
       .noValue, .notOneColumn, .nothingInserted, .notAnInsert,
       .insertWithoutRowid, .notUTF8, .noSuchColumn, .ambiguousColumn, .dateOutOfRange,
       .transactionEnded, .closed, .timedOut, .rolledBack, .foreignKeyViolations, .noFile,
-      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen, .cannotWriteCopy:
+      .emptyFile, .logWithoutDatabase, .fileExists, .cannotOpen, .cannotWriteCopy, .filesAreLost:
       fatalError(
         "a fault of OneSQLite: its own read of the schema, for the foreign keys of a refused statement, threw what no read of SQLite's rows can: \(error); look at Connection.naming(foreignKeysBreakableBy:of:in:)"
       )

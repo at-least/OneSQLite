@@ -30,7 +30,7 @@ import Testing
         return try await group.reduce(into: []) { $0.append($1) }
       }
       #expect(counts == [1, 1, 1, 1])
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -40,83 +40,22 @@ import Testing
     return (db, try realPath(folder) + "/test.db")
   }
 
-  private enum Fate: String, CaseIterable, CustomTestStringConvertible {
-    case fileDeleted = "the file was deleted"
-    case logDeleted = "the log was deleted"
-    case allDeleted = "the file, the log and the -shm file were deleted"
-    case sharedMemoryDeleted = "the -shm file was deleted"
-    case sharedMemoryReplaced = "another file was put in the -shm file's place"
-    case renamed = "the file was renamed"
-    case fileReplaced = "another file was put in the file's place"
-    case logReplaced = "another file was put in the log's place"
-    case emptied = "the file was emptied"
-    case emptiedAndTheLogDeleted = "the file was emptied and the log deleted"
-    var testDescription: String { rawValue }
-
-    /// Returns what is lost by it.
-    func befall(_ path: String) throws -> [SQLiteLostFile] {
-      let (files, log) = (FileManager.default, path + "-wal")
-      func replace(_ path: String) throws {
-        try Data("another".utf8).write(to: URL(filePath: path + ".new"))
-        try #require(unsafe rename(path + ".new", path) == 0)
-      }
-      switch self {
-      case .fileDeleted:
-        try files.removeItem(atPath: path)
-        return [SQLiteLostFile(path: path, loss: .missing)]
-      case .logDeleted:
-        try files.removeItem(atPath: log)
-        return [SQLiteLostFile(path: log, loss: .missing)]
-      case .allDeleted:
-        for end in ["", "-wal", "-shm"] { try files.removeItem(atPath: path + end) }
-        return [
-          SQLiteLostFile(path: path, loss: .missing), SQLiteLostFile(path: log, loss: .missing),
-          SQLiteLostFile(path: path + "-shm", loss: .missing),
-        ]
-      case .sharedMemoryDeleted:
-        try files.removeItem(atPath: path + "-shm")
-        return [SQLiteLostFile(path: path + "-shm", loss: .missing)]
-      case .sharedMemoryReplaced:
-        try replace(path + "-shm")
-        return [SQLiteLostFile(path: path + "-shm", loss: .replaced)]
-      case .renamed:
-        try files.moveItem(atPath: path, toPath: path + ".renamed")
-        return [SQLiteLostFile(path: path, loss: .missing)]
-      case .fileReplaced:
-        try replace(path)
-        return [SQLiteLostFile(path: path, loss: .replaced)]
-      case .logReplaced:
-        try replace(log)
-        return [SQLiteLostFile(path: log, loss: .replaced)]
-      case .emptied:
-        try #require(unsafe truncate(path, 0) == 0)
-        return [SQLiteLostFile(path: path, loss: .emptied)]
-      case .emptiedAndTheLogDeleted:
-        try #require(unsafe truncate(path, 0) == 0)
-        try files.removeItem(atPath: log)
-        return [
-          SQLiteLostFile(path: path, loss: .emptied), SQLiteLostFile(path: log, loss: .missing),
-        ]
-      }
-    }
-  }
-
   /// Four calls side by side, so that each reader may be asked.
-  @Test(arguments: Fate.allCases)
-  private func eachFileThatIsLostIsToldWithItsPathAndHow(_ fate: Fate) async throws {
+  @Test(arguments: FateOfTheFiles.allCases)
+  func eachFileThatIsLostIsToldWithItsPathAndHow(_ fate: FateOfTheFiles) async throws {
     try await withScratch { folder in
       let (db, path) = try await database(folder)
       #expect(try await db.lostFiles() == [])
       let lost = try fate.befall(path)
       async let told = [db.lostFiles(), db.lostFiles(), db.lostFiles(), db.lostFiles()]
       #expect(try await told == [lost, lost, lost, lost])
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
   /// On the writer before the body has written and after it, and on a reader.
-  @Test(arguments: Fate.allCases)
-  private func aBodyIsToldTheSameOnItsOwnConnection(_ fate: Fate) async throws {
+  @Test(arguments: FateOfTheFiles.allCases)
+  func aBodyIsToldTheSameOnItsOwnConnection(_ fate: FateOfTheFiles) async throws {
     try await withScratch { folder in
       let (db, path) = try await database(folder)
       let whole = try await db.write { tx in
@@ -134,7 +73,7 @@ import Testing
       }
       #expect(told == [lost, lost])
       #expect(try await db.read { tx in try tx.lostFiles() } == lost)
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -165,7 +104,7 @@ import Testing
       for latch in latches { latch.release() }
       for read in reads { try await read.value }
       #expect(try await rowCountOfT(in: db) == 1)
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -185,13 +124,13 @@ import Testing
       #expect(try await db.lostFiles() == [], "after emptyWriteAheadLog()")
       let other = try SQLiteDatabase(path: path, file: .mustExist)
       try await other.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      await other.close()
+      try await other.closeWithEveryFileThere()
       #expect(try await db.lostFiles() == [], "after another connection wrote and closed")
       try FileManager.default.moveItem(atPath: path, toPath: path + ".moved")
       #expect(try await db.lostFiles() == [SQLiteLostFile(path: path, loss: .missing)])
       try FileManager.default.moveItem(atPath: path + ".moved", toPath: path)
       #expect(try await db.lostFiles() == [], "after the file was moved and put back")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -210,7 +149,7 @@ import Testing
         #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
         #expect(try await db.lostFiles() == [])
         #expect(try await rowCountOfT(in: db) == 2)
-        await db.close()
+        try await db.closeWithEveryFileThere()
       }
     }
   #endif
@@ -226,21 +165,21 @@ import Testing
       #expect(try await db.lostFiles() == [SQLiteLostFile(path: path, loss: .missing)])
       latch.release()
       try await write.value
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
   @Test func aLostFileIsToldByThePathThatALinkLeadsTo() async throws {
     try await withScratch { folder in
       let (db, path) = try await database(folder)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let link = folder.appending(path: "link.db").path
       try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "test.db")
       let linked = try SQLiteDatabase(path: link, file: .mustExist)
       #expect(try await linked.lostFiles() == [])
       try FileManager.default.removeItem(atPath: path)
       #expect(try await linked.lostFiles() == [SQLiteLostFile(path: path, loss: .missing)])
-      await linked.close()
+      await linked.closeGivingUpLostFiles()
     }
   }
 

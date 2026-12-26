@@ -129,7 +129,7 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\", \"data\") VALUES (\(x), randomblob(9000))")
         }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       try #require(unsafe rename(backup, path) == 0)
     }
   }

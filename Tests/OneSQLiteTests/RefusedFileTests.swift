@@ -78,7 +78,7 @@ struct WrongFileCase: CustomTestStringConvertible {
     try await withScratch { folder in
       let made = try await freshDatabase(folder, readers: 1)
       try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let own = folder.appending(path: "test.db")
       let db = try SQLiteDatabase(path: own.path, file: .mustExist)
       try await db.write { tx in
@@ -87,7 +87,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       let right = try Data(contentsOf: own)
       let written = try Data(contentsOf: URL(filePath: own.path + "-wal"))
-      await db.close()
+      try await db.closeWithEveryFileThere()
 
       let path = folder.appending(path: "replaced.db").path
       let bytes = given.wrong.bytes(inPlaceOf: right)
@@ -126,7 +126,7 @@ struct WrongFileCase: CustomTestStringConvertible {
         rows == (given.log == .none ? [1] : [1, 2]), "1 was in the file and 2 in the log alone")
       let version: Int64 = try await putBack.read { tx in try tx.oneValue("PRAGMA user_version") }
       #expect(version == (given.log == .withTheFirstPage ? 7 : 0))
-      await putBack.close()
+      try await putBack.closeWithEveryFileThere()
     }
   }
 
@@ -175,7 +175,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
       let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(rows == [41])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -186,13 +186,13 @@ struct WrongFileCase: CustomTestStringConvertible {
   ) {
     let made = try await freshDatabase(folder, readers: 1)
     try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-    await made.close()
+    try await made.closeWithEveryFileThere()
     let own = folder.appending(path: "test.db").path
     let db = try SQLiteDatabase(path: own, file: .mustExist)
     try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
     let file = try Data(contentsOf: URL(filePath: own))
     let log = try Data(contentsOf: URL(filePath: own + "-wal"))
-    await db.close()
+    try await db.closeWithEveryFileThere()
     let path = folder.appending(path: "lost.db").path
     try log.write(to: URL(filePath: path + "-wal"))
     try await firstStartCutShort(folder).journal.write(to: URL(filePath: path + "-journal"))
@@ -256,7 +256,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       try file.write(to: URL(filePath: path))
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       try #require((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
       try FileManager.default.removeItem(atPath: deletesTheLogFirst ? path + "-wal" : path)
       if deletesTheLogFirst {
@@ -285,7 +285,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let moments = VFSByFileName.momentsOfTheWatchedStart
       let wrong = moments.filter { ($0.log ?? 0) > 0 && ($0.file ?? 0) == 0 }
       #expect(
@@ -337,7 +337,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
       let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(rows == [41])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -361,7 +361,7 @@ struct WrongFileCase: CustomTestStringConvertible {
       }
       #expect(rows == [1, 2])
       #expect(putBack.withLock { $0 }, "the file was put back after the first look at it")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -397,7 +397,7 @@ struct WrongFileCase: CustomTestStringConvertible {
           try tx.oneValue("SELECT count(*) FROM sqlite_schema")
         }
         #expect(tables == 0)
-        await db.close()
+        try await db.closeWithEveryFileThere()
       }
       try #require(
         other.withLock { $0 }?.take() == nil, "the other program closed it before the first look")
@@ -420,11 +420,11 @@ struct WrongFileCase: CustomTestStringConvertible {
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (41)")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let again = try SQLiteDatabase(path: path, file: .mustExist)
       let rows: [Int64] = try await again.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
       #expect(rows == [41])
-      await again.close()
+      try await again.closeWithEveryFileThere()
     }
   }
 
@@ -476,7 +476,7 @@ struct WrongFileCase: CustomTestStringConvertible {
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       }
       #expect(try await rowCountOfT(in: db) == 0)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -527,7 +527,7 @@ struct WrongFileCase: CustomTestStringConvertible {
           try tx.oneValue("SELECT count(*) FROM sqlite_schema")
         }
         #expect(tables == 0)
-        await db.close()
+        try await db.closeWithEveryFileThere()
         journalLeft = nil
       }
       let after = FileManager.default.contents(atPath: emptied + "-journal")
@@ -545,7 +545,7 @@ struct WrongFileCase: CustomTestStringConvertible {
         try tx.oneValue("SELECT count(*) FROM \"t\" WHERE \"text\" LIKE 'before-%'")
       }
       #expect(rows == count)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

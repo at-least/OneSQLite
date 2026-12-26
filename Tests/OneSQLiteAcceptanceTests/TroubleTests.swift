@@ -28,14 +28,14 @@ import Testing
       #expect(try kind(ofTheOpenOf: at("none/test.db"), .madeIfMissing) == .notOpened)
 
       let db = try await freshDatabase(folder)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       for file in [SQLiteFileBeside.log, .sharedMemory] {
         let met = try await losing(file, duringTheOpenOf: at("test.db")) {
           try kind(ofTheOpenOf: at("test.db"))
         }
         #expect(met == .filesChangedDuringTheOpen, "without \(file)")
       }
-      await (try SQLiteDatabase(path: at("shut.db"), file: .mustBeNew)).close()
+      try await SQLiteDatabase(path: at("shut.db"), file: .mustBeNew).closeWithEveryFileThere()
       try FileManager.default.createDirectory(
         atPath: at("shut.db-wal"), withIntermediateDirectories: false)
       #expect(try kind(ofTheOpenOf: at("shut.db")) == .notOpened)
@@ -65,7 +65,7 @@ import Testing
       #expect(trouble(of: try #require(busy)) == .heldByAnother)
       latch.release()
       try await holding.value
-      await other.close()
+      try await other.closeWithEveryFileThere()
 
       let wrong = await #expect(throws: SQLiteError.self) {
         try await db.read { tx in _ = try tx.rows("SELECT \"x\" FROM \"none\"") }

@@ -211,7 +211,7 @@ import Testing
         try tx.oneValue("SELECT \"rootpage\" FROM sqlite_schema WHERE \"name\" = 'keep'")
       )
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     let path = folder.appending(path: "test.db")
     var file = try Data(contentsOf: path)
     func number(at offset: Int, bytes: Int = 4) -> Int {
@@ -290,7 +290,7 @@ import Testing
         try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('stays')")
       }
       try await db.write { tx in try tx.execute("DELETE FROM \"notes\" WHERE \"id\" = \(1)") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let file = try Data(contentsOf: folder.appending(path: "test.db"))
       let holdsIt = file.range(of: Data("zyxwvutsrq".utf8)) != nil
       #expect(holdsIt != secure, "the file holds the deleted word: \(holdsIt)")
@@ -323,7 +323,7 @@ import Testing
         "zyxwvutsrq", ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(optimized == [], "after the optimize the removed word is in \(optimized)")
       #expect(try await found("stays", in: db) == ["stays"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

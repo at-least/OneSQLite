@@ -33,11 +33,11 @@ import Testing
     try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
     let made = folder.appending(path: "test.db").path
     let old = folder.appending(path: "old/app.db").path
-    if isClosed { await program.close() }
+    if isClosed { try await program.closeWithEveryFileThere() }
     for end in isClosed ? [""] : ["", "-wal"] {
       try FileManager.default.copyItem(atPath: made + end, toPath: old + end)
     }
-    await program.close()
+    try await program.closeWithEveryFileThere()
   }
 
   private func rows(in folder: URL) async throws -> [Int64] {
@@ -46,7 +46,7 @@ import Testing
     let rows: [Int64] = try await db.read { tx in
       try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return rows
   }
 
@@ -101,7 +101,7 @@ import Testing
       try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
       #expect(try await shell(search, in: folder) == "./old/app.db-wal\n")
       _ = try await shell("mkdir killed && cp old/app.db old/app.db-wal killed", in: folder)
-      await program.close()
+      try await program.closeWithEveryFileThere()
       _ = try await shell("cp killed/* old && rm -r killed test.db*", in: folder)
 
       #expect(try await shell(link.moves, in: folder) == "")

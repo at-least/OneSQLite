@@ -22,7 +22,7 @@ import Testing
         try await plans()
           == Array(
             repeating: ["SEARCH t USING COVERING INDEX byX (x=?)"], count: db.readerCount))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

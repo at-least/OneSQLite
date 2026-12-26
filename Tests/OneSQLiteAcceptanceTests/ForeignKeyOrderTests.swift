@@ -39,7 +39,7 @@ import Testing
       let error = try await #require(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute(statement) }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       guard case .constraint(let failure) = error else {
         throw TestSupportFailure(
           "\(statement.text) threw \(error), want SQLiteError.constraint of a foreign key: look at the rows that port(_:) makes"

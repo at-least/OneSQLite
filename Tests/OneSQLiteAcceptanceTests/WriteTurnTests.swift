@@ -78,7 +78,7 @@ import Testing
       try #require(waiting.ran.list == [], "each waits behind the write under way")
       try await waiting.letGo()
       for (name, write) in writes { try await write.value(of: "the write \(name)") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       return waiting.ran.list
     }
   }
@@ -132,7 +132,7 @@ import Testing
       await #expect(throws: Never.self) { try await underWay.value }
       #expect(try await next.value == [2], "what the one under way has committed")
       #expect(ran.list == ["the end of the one under way", "the next"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -154,7 +154,7 @@ import Testing
       try await behind.value(of: "the write behind the cancelled one")
       #expect(waiting.ran.list == ["behind it"])
       #expect(try await rowCountOfT(in: db) == 1)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -165,9 +165,9 @@ import Testing
       let ordinary = await waiting.write("ordinary", turn: .ordinary)
       let first = await waiting.write("a person's", turn: .beforeOrdinaryWritesThatWait)
       let closed = DispatchSemaphore(value: 0)
-      Task {
-        await db.close()
-        closed.signal()
+      let closing = Task {
+        defer { closed.signal() }
+        try await db.closeWithEveryFileThere()
       }
       // a read is refused once the writer takes no call any more
       try await untilCloseBegan(refusing: { try await db.read { _ in } })
@@ -181,6 +181,7 @@ import Testing
       try await first.value(of: "the write of that turn called before close()")
       try await ordinary.value(of: "the ordinary write called before close()")
       try await waitOffPool(for: closed, awaiting: "the end of close()")
+      try await closing.value
       #expect(waiting.ran.list == ["a person's", "ordinary"])
       let path = folder.appending(path: "test.db").path
       #expect(try await rows(ofDatabaseAt: path) == [1, 1])
@@ -209,7 +210,7 @@ import Testing
       try await vacuum.value(of: "the vacuum")
       let free: Int = try await db.read { tx in try tx.oneValue("PRAGMA freelist_count") }
       #expect(free == 0, "the vacuum ran")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -238,7 +239,7 @@ import Testing
       try await migration.value(of: "the write without foreign keys")
       #expect(ran.list == ["a person's, with a log", "without foreign keys"])
       #expect(try Data(contentsOf: log).isEmpty, "the log was emptied")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -260,7 +261,7 @@ import Testing
       try await write.value(of: "the write called behind a pagesWritten()")
       try await count.value(of: "the pagesWritten()")
       #expect(ran.list == ["a person's", "counted with the write"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -322,8 +323,8 @@ import Testing
           "the lock is let go", "the write that throws", "pagesWritten() returned",
           "the body that was cancelled under way ended", "pagesWritten() returned",
         ])
-      await db.close()
-      await other.close()
+      try await db.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -351,8 +352,8 @@ import Testing
       try await underWay.value
       try await next.value
       #expect(ran.list == ["the one that waits for the lock", "the next"])
-      await db.close()
-      await other.close()
+      try await db.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 }

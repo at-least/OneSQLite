@@ -27,7 +27,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       let db = try await freshDatabase(folder)
       try await db.write(prepare)
       let statements = try await statementsThatRan(on: db) { try await db.write(body) }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       return statements
     }
   }
@@ -181,7 +181,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       let statements = try await statementsThatRan(on: db) {
         for transaction in transactions { try await db.write(transaction) }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       return statements
     }
   }
@@ -285,7 +285,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
         }
         try await db.write { tx in try tx.execute(write) }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       return statements
     }
     try #require(afterARollback.count == 2)
@@ -301,7 +301,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
           }
         }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       return statements
     }
     #expect(try #require(committed.first).steps > #require(rolledBack.first).steps)
@@ -331,7 +331,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       #expect(together[0] == outerAlone[0])
       // SQLite asks whether another program wrote only where no search of the index is under way
       #expect((innerAlone[0] * 9 / 10...innerAlone[0]).contains(together[1]), "\(together[1])")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -353,7 +353,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       #expect(second.map(\.runs) == [1, 1])
       #expect(third.map(\.runs) == [1, 1])
       #expect(third.map(\.steps) == second.map(\.steps))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -375,8 +375,8 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       let after = try await steps()
       #expect((before + 1...before + 5).contains(after), "\(before), and then \(after)")
       #expect(try await steps() == before)
-      await second.close()
-      await db.close()
+      try await second.closeWithEveryFileThere()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -428,7 +428,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       }
       #expect(committed.map(\.sql) == [write.text])
       #expect(committed.map(\.steps) == rolledBack.map(\.steps))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -446,7 +446,7 @@ func grown(from small: [StatementThatRan], to large: [StatementThatRan]) -> [Str
       }
       #expect(onAll.map(\.runs) == [db.readerCount + 1])
       #expect(onAll.map(\.steps) == [onOne[0].steps * (db.readerCount + 1)])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 

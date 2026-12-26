@@ -38,7 +38,7 @@ import Testing
       try await db.vacuum()
       try await db.emptyWriteAheadLog()
       #expect(try filesHolding(textToForget, ofDatabaseAt: path) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -52,7 +52,7 @@ import Testing
       try await db.emptyWriteAheadLog()
       #expect(try await freePages(of: db) == 0)
       #expect(try filesHolding(textToForget, ofDatabaseAt: path) == ["test.db"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
     try await withScratch { folder in
       let db = try await notes(folder, count: 300)
@@ -61,7 +61,7 @@ import Testing
       #expect(try await freePages(of: db) > 0)
       let path = folder.appending(path: "test.db").path
       #expect(try filesHolding(textToForget, ofDatabaseAt: path) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -99,7 +99,7 @@ import Testing
       let own = folder.appending(path: "test.db").path
       try FileManager.default.createSymbolicLink(
         atPath: folder.appending(path: "link.db").path, withDestinationPath: "test.db")
-      await (try freshDatabase(folder)).close()
+      try await freshDatabase(folder).closeWithEveryFileThere()
       let path = folder.path + "/" + name
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       try await db.write { tx in
@@ -109,7 +109,7 @@ import Testing
       try await db.write { tx in try tx.execute("DELETE FROM \"notes\"") }
       #expect(try filesHolding(textToForget, ofDatabaseAt: path) == ["test.db-wal"])
       #expect(try filesHolding(textToForget, ofDatabaseAt: own) == ["test.db-wal"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -127,7 +127,7 @@ import Testing
           try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(textToForget))")
         }
         #expect(try filesHolding(textToForget, ofDatabaseAt: link) == ["\u{FFFD}.db-wal"])
-        await db.close()
+        try await db.closeWithEveryFileThere()
       }
     }
   #endif
@@ -173,7 +173,7 @@ import Testing
       #expect(throws: SQLiteError.noFile(path: absent, log: absentLog)) {
         try executeWithoutSecureDelete("DELETE FROM \"t\"", onDatabaseAt: absent)
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

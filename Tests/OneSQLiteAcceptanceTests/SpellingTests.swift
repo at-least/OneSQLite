@@ -63,7 +63,7 @@ import Testing
         try await db.read { tx in for text in texts { _ = try tx.rows(SQL(trusted: text)) } }
       }
       #expect(statements.map { Array($0.sql.utf8) } == texts.map { Array($0.utf8) })
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -88,7 +88,7 @@ import Testing
         let statements = try await statementsThatRan(on: db) {
           try await db.read { tx in for read in reads { _ = try tx.rows(SQL(trusted: read)) } }
         }
-        await db.close()
+        try await db.closeWithEveryFileThere()
         return statements
       }
     }

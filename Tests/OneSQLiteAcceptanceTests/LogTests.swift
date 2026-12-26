@@ -21,7 +21,7 @@ extension FileTests {
         let tables: [String] = try await copied.read { tx in
           try tx.values("SELECT \"name\" FROM \"sqlite_schema\" WHERE \"type\" = 'table'")
         }
-        await copied.close()
+        try await copied.closeWithEveryFileThere()
         return tables
       }
       let before = try await tablesOfACopy("before.db")
@@ -29,7 +29,7 @@ extension FileTests {
         before == [],
         "a copy of the file without its log, taken before close(), has the tables \(before), want none: the write is in the log alone"
       )
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(
         !FileManager.default.fileExists(atPath: path + "-wal"),
         "the log file is still beside the database after close(), want it gone")
@@ -54,15 +54,15 @@ extension FileTests {
       try #require(try await rowCountOfT(in: other) == 0)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
       if emptiesTheLogFirst { try await db.emptyWriteAheadLog() }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
       #expect(log.isEmpty == emptiesTheLogFirst, "close() left a log of \(log.count) bytes")
       let copy = folder.appending(path: "copy.db").path
       try FileManager.default.copyItem(atPath: path, toPath: copy)
       let copied = try SQLiteDatabase(path: copy, file: .mustExist)
       #expect(try await rowCountOfT(in: copied) == (emptiesTheLogFirst ? 1 : 0))
-      await copied.close()
-      await other.close()
+      try await copied.closeWithEveryFileThere()
+      try await other.closeWithEveryFileThere()
     }
   }
 
@@ -82,7 +82,7 @@ extension FileTests {
       #expect(
         before == ["test.db-wal"],
         "before close() the deleted text is in \(before), want the log file alone")
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let after = try filesHolding(
         textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(after == [], "after close() the deleted text is still in \(after), want no file")
@@ -163,7 +163,7 @@ extension FileTests {
       #expect(kept == ["kept"])
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       #expect(try await rowCountOfT(in: db) == 1, "the rows of t after a write into the empty log")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -182,7 +182,7 @@ extension FileTests {
         try FileManager.default.copyItem(
           at: folder.appending(path: name), to: left.appending(path: name))
       }
-      await running.close()
+      try await running.closeWithEveryFileThere()
 
       let db = try SQLiteDatabase(path: left.appending(path: "test.db").path, file: .mustExist)
       let opened = try filesHolding(
@@ -194,7 +194,7 @@ extension FileTests {
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
       let rows: Int = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"notes\"") }
       #expect(rows == 1, "the rows of notes, whose write was in the log alone")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -242,7 +242,7 @@ extension FileTests {
       let after = try filesHolding(
         textToForget, ofDatabaseAt: folder.appending(path: "test.db").path)
       #expect(after == [], "after emptyWriteAheadLog() the text is still in \(after), want no file")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }
@@ -266,7 +266,7 @@ extension FileTests {
           #expect(throws: SQLiteError.handParameter(sql: byHand.text)) { try tx.rows(byHand) }
         }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let open = try openPaths().filter { $0.contains(folder.lastPathComponent) }
       #expect(open == [], "after \(what) and close() these files are still open: \(open)")
     }

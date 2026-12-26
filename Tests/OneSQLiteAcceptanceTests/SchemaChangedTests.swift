@@ -33,9 +33,9 @@ enum Changer: String, CaseIterable, Sendable {
         path: folder.appending(path: "test.db").path, file: .mustExist)
       try await other.write { tx in try tx.execute(change) }
       answers = (before, try await db.write(body))
-      await other.close()
+      try await other.closeWithEveryFileThere()
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return answers
   }
 
@@ -80,9 +80,9 @@ enum Changer: String, CaseIterable, Sendable {
         // SQLite takes it, and row 2 then refers to row 1, which it replaced
         try tx.execute("UPDATE OR REPLACE \"c\" SET \"slug\" = 'a' WHERE \"id\" = 2")
       }
-      await other.close()
+      try await other.closeWithEveryFileThere()
       #expect(try await rowsOfEachReader(afterAStatement: false) == [1, 1, 1, 1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -208,10 +208,10 @@ enum Changer: String, CaseIterable, Sendable {
       try await other.write { tx in
         try tx.execute("ALTER TABLE \"n\" ADD COLUMN \"b\" INTEGER")
       }
-      await other.close()
+      try await other.closeWithEveryFileThere()
       let both = Read.refused(columns: ["a", "b"])
       #expect(try await readOnEach() == Array(repeating: [both, both], count: db.readerCount))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 

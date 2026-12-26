@@ -46,7 +46,7 @@ import Testing
         try await db.write { tx in
           for x in 1...5000 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
         }
-        await db.close()
+        try await db.closeWithEveryFileThere()
         var bytes = try Data(contentsOf: path)
         // the fifth page: one of the leaves, as the table has more than those before it
         let page = 4 * 4096..<5 * 4096
@@ -60,7 +60,7 @@ import Testing
         #expect(
           refused?.description.contains(
             "#read-the-rows-out-of-a-damaged-file; the path they call F is ") == true)
-        await damaged.close()
+        try await damaged.closeWithEveryFileThere()
 
         let statements = folder.appending(path: "recovered.sql")
         let said = try await sqlite3(reading(folder), ".recover")
@@ -72,7 +72,7 @@ import Testing
         let rows: [Int] = try await again.read { tx in
           try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
         }
-        await again.close()
+        try await again.closeWithEveryFileThere()
         let lost = Set(1...5000).subtracting(rows).sorted()
         #expect(rows.count + lost.count == 5000, "each row once, and none made up")
         let (first, last) = (try #require(lost.first), try #require(lost.last))

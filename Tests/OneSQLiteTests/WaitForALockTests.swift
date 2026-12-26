@@ -71,7 +71,7 @@ import Testing
       #expect(ran.list == ["the next write"])
       let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"id\" FROM \"p\"") }
       #expect(rows == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -162,7 +162,7 @@ import Testing
       }
       #expect(tables == [])
       #expect(ran.now == 0, "the read's body ran \(ran.now) times, want 0")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -188,7 +188,7 @@ import Testing
       }
       #expect(tables == [])
       #expect(ran.now == 0, "the read's body ran \(ran.now) times, want 0")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -203,7 +203,7 @@ import Testing
       }
       recovery.end()
       for read in reads { try await read.value }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -221,7 +221,7 @@ import Testing
       #expect(said.contains("no call of a SQLiteDatabase was seen in it"), "it says: \(said)")
       #expect(said.contains("for the whole wait of \(wait)"), "it says: \(said)")
       recovery.end()
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -246,8 +246,8 @@ import Testing
       await write()
       #expect(told.list == ["a call", "it waits", "a call"])
       unsafe sqlite3_close_v2(holder)
-      await db.close()
-      await made.close()
+      try await db.closeWithEveryFileThere()
+      try await made.closeWithEveryFileThere()
     }
   }
 
@@ -277,7 +277,7 @@ import Testing
       cancelled.cancel()
       unsafe sqlite3_close_v2(holder)
       await #expect(throws: Never.self) { try await cancelled.value }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -289,7 +289,7 @@ import Testing
   ) async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
-      await (try await freshDatabase(folder)).close()
+      try await freshDatabase(folder).closeWithEveryFileThere()
       let path = folder.appending(path: VFSByFileName.actedOnOnceItHoldsTheWriteLock).path
       try FileManager.default.moveItem(atPath: folder.appending(path: "test.db").path, toPath: path)
       // it has the log and the `-shm` file open, so that no lock is taken for their making
@@ -328,7 +328,7 @@ import Testing
       try await waitOffPool(for: hasEnded, awaiting: "the end of the other connection's write")
       #expect(codes.list == ["\(itWaits ? SQLITE_OK : SQLITE_BUSY)"])
       #expect(try await rowCountOfT(in: db) == (itWaits ? 1 : 0))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

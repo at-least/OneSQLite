@@ -245,7 +245,7 @@ import Testing
         for _ in 0..<500 { try tx.execute("INSERT INTO \"big\" (\"body\") VALUES (\(body))") }
       }
       try await filled.write { tx in try tx.execute("DELETE FROM \"big\" WHERE \"id\" > 3") }
-      await filled.close()
+      try await filled.closeWithEveryFileThere()
       #expect(try size() > 1_000_000)
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       let refused = await #expect(throws: SQLiteError.self) {

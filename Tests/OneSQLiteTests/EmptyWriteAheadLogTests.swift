@@ -60,7 +60,7 @@ import Testing
       try await db.emptyWriteAheadLog()
       #expect(
         try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -69,7 +69,7 @@ import Testing
     try await withScratch { folder in
       try requireVFSByFileName()
       let made = try await freshDatabase(folder)
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let path = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
       try FileManager.default.copyItem(
         atPath: folder.appending(path: "test.db").path, toPath: path)
@@ -84,13 +84,13 @@ import Testing
           "emptyWriteAheadLog() threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
         )
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect((FileManager.default.contents(atPath: path + "-wal")?.count ?? 0) > 0)
       let copy = folder.appending(path: "copy.db").path
       try FileManager.default.copyItem(atPath: path, toPath: copy)
       let copied = try SQLiteDatabase(path: copy, file: .mustExist)
       #expect(try await rowCountOfT(in: copied) == 0, "the row is in the log alone")
-      await copied.close()
+      try await copied.closeWithEveryFileThere()
     }
   }
 
@@ -115,7 +115,7 @@ import Testing
       try await db.emptyWriteAheadLog()
       #expect(
         try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -166,7 +166,7 @@ import Testing
       try await db.emptyWriteAheadLog()
       #expect(
         try filesHolding(textToForget, ofDatabaseAt: folder.appending(path: "test.db").path) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -201,7 +201,7 @@ import Testing
 
       readingLater.release()
       try await laterRead.value
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -220,7 +220,7 @@ import Testing
         asked.suffix(2) == ["cut to 0 bytes", "sync"],
         "SQLite's calls on the log, the last of them emptyWriteAheadLog()'s: \(asked), want them to end with the cut and its sync"
       )
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -242,7 +242,7 @@ import Testing
       #expect(log() == Data(), "the open left no log, or one with bytes to empty")
       try await db.emptyWriteAheadLog()
       #expect(log() == Data(), "after emptyWriteAheadLog()")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 

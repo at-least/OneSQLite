@@ -15,7 +15,7 @@ import Testing
       try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))")
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return path
   }
 
@@ -40,7 +40,7 @@ import Testing
     for end in ["", "-wal"] {
       try FileManager.default.copyItem(atPath: path + ".open" + end, toPath: path + end)
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return path
   }
 
@@ -98,7 +98,7 @@ import Testing
   private func rows(at path: String) async throws -> [Int64] {
     let db = try SQLiteDatabase(path: path, file: .mustExist)
     let found: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return found
   }
 
@@ -168,7 +168,7 @@ import Testing
         try Data(contentsOf: URL(filePath: new)), try Data(contentsOf: URL(filePath: new + "-wal")),
       ]
       for end in ["-wal", ""] { try #require(unsafe rename(new + end, path + end) == 0) }
-      await old.close()
+      await old.closeGivingUpLostFiles()
       #expect(try [bytes(""), bytes("-wal")] == ofTheNew)
       #expect(try await rows(at: path) == [2])
     }
@@ -274,7 +274,7 @@ import Testing
       } else {
         let db = try SQLiteDatabase(path: path, file: .mustExist)
         #expect(try await db.lostFiles() == [])
-        await db.close()
+        try await db.closeWithEveryFileThere()
         #expect(!FileManager.default.fileExists(atPath: path + "-wal"), "the close copied the log")
       }
       #expect(try await rows(at: path) == [1])
@@ -489,8 +489,8 @@ import Testing
       let wait = SQLiteDatabase.busyTimeoutLeftOut
       let new = folder.appending(path: "new.db").path
       for file in [SQLiteFile.mustBeNew, .mustExist, .madeIfMissing] {
-        await (try SQLiteDatabase(path: new, file: file, readers: readers, busyTimeout: wait))
-          .close()
+        try await SQLiteDatabase(path: new, file: file, readers: readers, busyTimeout: wait)
+          .closeWithEveryFileThere()
       }
       let killed = try await killedDatabase("killed.db", holding: 1, in: folder)
       let inDelete = folder.appending(path: "delete.db").path
@@ -499,9 +499,9 @@ import Testing
           inDelete, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
           running: "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT"))
       for path in [killed, inDelete] {
-        await
-          (try SQLiteDatabase(path: path, file: .mustExist, readers: readers, busyTimeout: wait))
-          .close()
+        try await SQLiteDatabase(
+          path: path, file: .mustExist, readers: readers, busyTimeout: wait
+        ).closeWithEveryFileThere()
       }
     }
   }
@@ -930,7 +930,7 @@ import Testing
       latch.release()
       try await read.value
       #expect(try await rowCountOfT(in: db) == 2)
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 

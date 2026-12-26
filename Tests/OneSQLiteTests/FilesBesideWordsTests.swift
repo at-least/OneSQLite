@@ -92,7 +92,7 @@ import Testing
   private func sums(ofDatabaseAt path: String) async throws -> [Int64] {
     let db = try SQLiteDatabase(path: path, file: .mustExist)
     let sums: [Int64] = try await db.read { tx in try tx.values("SELECT sum(\"x\") FROM \"t\"") }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return sums
   }
 
@@ -163,7 +163,7 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let path = folder.appending(path: "test.db").path
       try Data().write(to: URL(filePath: path + "-journal"))
       try #require(unsafe chmod(path + "-journal", 0o444) == 0)

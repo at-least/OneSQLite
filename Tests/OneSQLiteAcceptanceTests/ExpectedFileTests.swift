@@ -47,8 +47,8 @@ private func notADatabase(_ file: String) -> String {
       #expect(
         there?.description.hasSuffix(
           "where no file is at its target, give the path of the target") == true)
-      await (try SQLiteDatabase(path: target, file: .mustBeNew)).close()
-      await (try SQLiteDatabase(path: link, file: .mustExist)).close()
+      try await SQLiteDatabase(path: target, file: .mustBeNew).closeWithEveryFileThere()
+      try await SQLiteDatabase(path: link, file: .mustExist).closeWithEveryFileThere()
     }
   }
 
@@ -107,8 +107,8 @@ private func notADatabase(_ file: String) -> String {
   func aPathOf504BytesIsOpened(_ file: SQLiteFile) async throws {
     try await withScratch { folder in
       let path = try path(of: 504, in: folder)
-      await (try SQLiteDatabase(path: path, file: file)).close()
-      await (try SQLiteDatabase(path: path, file: .mustExist)).close()
+      try await SQLiteDatabase(path: path, file: file).closeWithEveryFileThere()
+      try await SQLiteDatabase(path: path, file: .mustExist).closeWithEveryFileThere()
     }
   }
 
@@ -147,7 +147,7 @@ private func notADatabase(_ file: String) -> String {
     try await withScratch { folder in
       let home = try realPath(folder)
       let fits = home + "/" + String(repeating: "n", count: 247)
-      await (try SQLiteDatabase(path: fits, file: .mustBeNew)).close()
+      try await SQLiteDatabase(path: fits, file: .mustBeNew).closeWithEveryFileThere()
       try FileManager.default.removeItem(atPath: fits)
       let path = home + "/" + String(repeating: "n", count: length)
       let refused = #expect(throws: SQLiteError.self) {
@@ -257,7 +257,7 @@ private func notADatabase(_ file: String) -> String {
     _ why: WhyTheLogCannotBeOpened, _ length: Int
   ) async throws {
     try await withScratch { folder in
-      await (try await freshDatabase(folder)).close()
+      try await freshDatabase(folder).closeWithEveryFileThere()
       let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
       try FileManager.default.moveItem(atPath: folder.appending(path: "test.db").path, toPath: path)
       try why.befall(path + "-wal")
@@ -295,7 +295,7 @@ private func notADatabase(_ file: String) -> String {
         try FileManager.default.copyItem(
           atPath: folder.appending(path: "test.db" + end).path, toPath: path + end)
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       try #require(unsafe chmod(shut, 0o500) == 0)
       // withScratch cannot delete it shut
       defer { #expect(unsafe chmod(shut, 0o700) == 0) }
@@ -323,7 +323,7 @@ private func notADatabase(_ file: String) -> String {
     @Test func aDatabaseWithALongNameSaysThatTheProcessHasTooManyFilesOpen() async {
       await #expect(processExitsWith: .success) {
         try await withScratch { folder in
-          await (try await freshDatabase(folder)).close()
+          try await freshDatabase(folder).closeWithEveryFileThere()
           let path = try realPath(folder) + "/" + String(repeating: "n", count: 251)
           try FileManager.default.moveItem(
             atPath: folder.appending(path: "test.db").path, toPath: path)
@@ -364,13 +364,13 @@ private func notADatabase(_ file: String) -> String {
     try await withScratch { folder in
       let made = try await freshDatabase(folder)
       try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let home = try realPath(folder)
       let fits = home + "/" + String(repeating: "n", count: 251)
       try FileManager.default.moveItem(atPath: home + "/test.db", toPath: fits)
       let db = try SQLiteDatabase(path: fits, file: .mustExist)
       #expect(try await rowCountOfT(in: db) == 1)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let path = fits + "n"
       try FileManager.default.moveItem(atPath: fits, toPath: path)
       let refused = #expect(throws: SQLiteError.self) {
@@ -411,7 +411,7 @@ private func notADatabase(_ file: String) -> String {
           #expect(FileManager.default.changeCurrentDirectoryPath(app.path))
           try FileManager.default.removeItem(at: app)
           try make()
-          await (try SQLiteDatabase(path: app.path + "/app.db", file: .mustBeNew)).close()
+          try await SQLiteDatabase(path: app.path + "/app.db", file: .mustBeNew).closeWithEveryFileThere()
           for file in [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew] {
             let refused = #expect(throws: SQLiteError.self) {
               _ = try SQLiteDatabase(path: "app.db", file: file)
@@ -428,7 +428,7 @@ private func notADatabase(_ file: String) -> String {
             }
             #expect(failure.step == .openCheck)
           }
-          await (try SQLiteDatabase(path: app.path + "/app.db", file: .mustExist)).close()
+          try await SQLiteDatabase(path: app.path + "/app.db", file: .mustExist).closeWithEveryFileThere()
         }
       }
     }
@@ -469,7 +469,7 @@ private func notADatabase(_ file: String) -> String {
     try await withScratch { folder in
       let made = try await freshDatabase(folder)
       try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let fileManager = FileManager.default
       try fileManager.createSymbolicLink(
         atPath: folder.appending(path: "link.db").path, withDestinationPath: "test.db")
@@ -485,7 +485,7 @@ private func notADatabase(_ file: String) -> String {
       }
       let db = try SQLiteDatabase(path: folder.path + "/" + name, file: .mustExist)
       #expect(try await rowCountOfT(in: db) == 1)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -550,10 +550,10 @@ private func notADatabase(_ file: String) -> String {
     try await withScratch { folder in
       let made = try await freshDatabase(folder)
       try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: file)
       #expect(try await rowCountOfT(in: db) == 1)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -773,7 +773,7 @@ private func notADatabase(_ file: String) -> String {
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       }
       #expect(try await rowCountOfT(in: db) == 0)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["new.db"])
     }
   }
@@ -833,13 +833,13 @@ private func notADatabase(_ file: String) -> String {
       try await made.write { tx in
         for number in 1...10_000 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(number))") }
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let own = folder.appending(path: "test.db").path
       let db = try SQLiteDatabase(path: own, file: .mustExist)
       try await db.write { tx in try tx.execute("UPDATE \"t\" SET \"x\" = 0 WHERE \"x\" = 10000") }
       let whole = try Data(contentsOf: URL(filePath: own))
       let log = try Data(contentsOf: URL(filePath: own + "-wal"))
-      await db.close()
+      try await db.closeWithEveryFileThere()
       try #require(whole.count > 2 * size)
       // a header of 32 bytes, and one page behind its own of 24, which begins with the page's number
       try #require(log.count == 32 + 24 + 4096)
@@ -850,7 +850,7 @@ private func notADatabase(_ file: String) -> String {
       try log.write(to: URL(filePath: path + "-wal"))
       let cut = try SQLiteDatabase(path: path, file: .mustExist)
       let refused = await #expect(throws: SQLiteError.self) { _ = try await rowCountOfT(in: cut) }
-      await cut.close()
+      try await cut.closeWithEveryFileThere()
       guard case .failed(let failure) = refused else {
         Issue.record(
           "SELECT count(*) of t in a copy of \(size) bytes of \(whole.count) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
@@ -981,7 +981,7 @@ private func notADatabase(_ file: String) -> String {
     _ held: NoSoundDatabase, _ file: SQLiteFile
   ) async throws {
     try await withScratch { folder in
-      await (try freshDatabase(folder)).close()
+      try await freshDatabase(folder).closeWithEveryFileThere()
       let url = folder.appending(path: "test.db")
       let holding =
         switch held {
@@ -1018,7 +1018,7 @@ private func notADatabase(_ file: String) -> String {
   {
     try await withScratch { folder in
       let made = try await freshDatabase(folder)
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let url = folder.appending(path: "test.db")
       let start = try Data(contentsOf: url).prefix(511)
       try start.write(to: url)
@@ -1046,7 +1046,7 @@ private func notADatabase(_ file: String) -> String {
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       }
       #expect(try await rowCountOfT(in: db) == 0)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

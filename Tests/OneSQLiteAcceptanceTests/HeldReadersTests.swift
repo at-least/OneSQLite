@@ -17,7 +17,7 @@ import Testing
         try tx.oneValue("SELECT count(*) FROM \"t\"") as Int
       }
       #expect(count == 0)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

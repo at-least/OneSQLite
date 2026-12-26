@@ -154,7 +154,7 @@ import Testing
   @Test func aLimitedReadCalledAfterCloseIsToldTheDatabaseIsClosed() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       await #expect(throws: SQLiteError.closed) {
         try await db.read(within: longerThanPatience) { _ in }
       }

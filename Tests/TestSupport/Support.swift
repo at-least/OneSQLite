@@ -44,7 +44,7 @@ public func rows(ofDatabaseAt path: String) async throws -> [Int64] {
   let rows: [Int64] = try await db.read { tx in
     try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
   }
-  await db.close()
+  try await db.closeWithEveryFileThere()
   return rows
 }
 
@@ -166,6 +166,18 @@ public func until(
     if happened() { return }
     if DispatchTime.now() > deadline { throw NeverHappened(event, file: file, line: line) }
     await Task.yield()
+  }
+}
+
+extension SQLiteDatabase {
+  /// `close()` in a test that has lost no file of the database, or has each back. One that has uses `closeGivingUpLostFiles()`.
+  public func closeWithEveryFileThere(file: String = #fileID, line: Int = #line) async throws {
+    let met = await close()
+    guard met == .closed else {
+      throw TestSupportFailure(
+        "db.closeWithEveryFileThere() at \(file):\(line) met \(met), wanted .closed: where the test has lost a file of the database, call db.closeGivingUpLostFiles() there; else look for what took the file"
+      )
+    }
   }
 }
 

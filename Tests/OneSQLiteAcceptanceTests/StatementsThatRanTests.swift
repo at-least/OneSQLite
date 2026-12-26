@@ -50,7 +50,7 @@ func wholeReads(in plan: [String]) -> [String] {
           "SELECT 'values'", "SELECT 'forEachRow' FROM \"t\"", "PRAGMA user_version = 3",
           "DELETE FROM \"t\"",
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -72,7 +72,7 @@ func wholeReads(in plan: [String]) -> [String] {
         texts == [
           "SELECT \"x\" FROM \"t\"", "SELECT 'row'", "SELECT 'forEachRow'", "SELECT 'within'",
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -85,7 +85,7 @@ func wholeReads(in plan: [String]) -> [String] {
         }
       }
       #expect(texts.sorted() == (1...db.readerCount).map { "SELECT \($0)" })
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -110,7 +110,7 @@ func wholeReads(in plan: [String]) -> [String] {
         try await self.texts(ofWhatRunsOn: db) {
           try await db.write { tx in try tx.execute("DELETE FROM \"t\"") }
         } == ["DELETE FROM \"t\""])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -133,7 +133,7 @@ func wholeReads(in plan: [String]) -> [String] {
           "DELETE FROM \"t\"", "INSERT INTO \"t\" (\"x\") VALUES (:value1)",
           "SELECT abs(-9223372036854775808)",
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -167,7 +167,7 @@ func wholeReads(in plan: [String]) -> [String] {
           "CREATE TABLE \"c\" (\"p\" INTEGER REFERENCES \"p\" (\"id\")) STRICT",
           "INSERT INTO \"c\" VALUES (1)",
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -196,7 +196,7 @@ func wholeReads(in plan: [String]) -> [String] {
           ["SEARCH t USING INDEX byX (x<?)"], [],
           ["SEARCH t USING COVERING INDEX byX (x=?)"],
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -226,7 +226,7 @@ func wholeReads(in plan: [String]) -> [String] {
         ])
       let ofAnEnd = try await plan(ofPatterns: ["*a", "a*"])
       #expect(ofAnEnd == ["SCAN n"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -247,7 +247,7 @@ func wholeReads(in plan: [String]) -> [String] {
       #expect(words[0].contains("table \"u\" already exists"), "\(words[0])")
       #expect(words[1].contains("no such table: t"), "\(words[1])")
       #expect(words[2].contains("no such table: t"), "\(words[2])")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -264,7 +264,7 @@ func wholeReads(in plan: [String]) -> [String] {
       }
       #expect(statements.map(\.sql) == ["SELECT \"x\" FROM \"t\""])
       #expect(throws: SQLiteError.self) { try statements[0].plan }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -323,7 +323,7 @@ func wholeReads(in plan: [String]) -> [String] {
           ],
           "SELECT \"n\" FROM \"settings\"": [],
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -398,7 +398,7 @@ func wholeReads(in plan: [String]) -> [String] {
       #expect(
         OneSQLiteAcceptanceTests.wholeReads(in: plans[0]) == ["SCAN without"],
         "README's sample refuses the key without an index, and not the one with it")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -435,7 +435,7 @@ func wholeReads(in plan: [String]) -> [String] {
           [], ["SCAN fired"], ["SCAN grandchild"], ["SCAN p"] + children, [], [],
           ["SCAN plain", "SCAN grandchild"], ["SCAN plain"],
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -462,7 +462,7 @@ func wholeReads(in plan: [String]) -> [String] {
           ["SCAN t", "BLOOM FILTER ON u (x=?)", "SEARCH u USING AUTOMATIC COVERING INDEX (x=?)"],
           [], [], [],
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -495,7 +495,7 @@ func wholeReads(in plan: [String]) -> [String] {
             "SCAN json_each VIRTUAL TABLE INDEX 1:",
           ],
         ])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -531,7 +531,7 @@ func wholeReads(in plan: [String]) -> [String] {
         }
         #expect(onTwo?.description == words, "with \(last) texts")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -556,8 +556,8 @@ func wholeReads(in plan: [String]) -> [String] {
         try await db.write { tx in _ = try tx.rows("SELECT 'after'") }
       }
       #expect(texts == ["SELECT 'before'", "SELECT 'after'"])
-      await other.close()
-      await db.close()
+      try await other.closeWithEveryFileThere()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -579,8 +579,8 @@ func wholeReads(in plan: [String]) -> [String] {
       }
       #expect(texts == ["INSERT INTO \"t\" (\"x\") VALUES (1)", "DELETE FROM \"t\""])
       #expect(counts == [1, 0])
-      await second.close()
-      await db.close()
+      try await second.closeWithEveryFileThere()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -598,8 +598,8 @@ func wholeReads(in plan: [String]) -> [String] {
         refused?.description
           == "statementsThatRan(on:_:) saw no statement run on the database in its body: give it the very SQLiteDatabase that the program uses, not another one at the same path, and await the program's calls inside the body"
       )
-      await other.close()
-      await db.close()
+      try await other.closeWithEveryFileThere()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -609,7 +609,7 @@ func wholeReads(in plan: [String]) -> [String] {
       let refused = await #expect(throws: SQLiteTestingError.self) {
         try await statementsThatRan(on: db) {
           try await db.read { tx in _ = try tx.rows("SELECT 1") }
-          await db.close()
+          try await db.closeWithEveryFileThere()
         }
       }
       #expect(
@@ -648,7 +648,7 @@ func wholeReads(in plan: [String]) -> [String] {
         try await db.write { tx in _ = try tx.rows("SELECT 'next'") }
       }
       #expect(texts == ["SELECT 'next'"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -679,7 +679,7 @@ func wholeReads(in plan: [String]) -> [String] {
         try await db.read { tx in _ = try tx.rows("SELECT 'next'") }
       }
       #expect(texts == ["SELECT 'next'"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -717,12 +717,12 @@ func wholeReads(in plan: [String]) -> [String] {
       }
       let byTheSecond = try await plans(db)
       #expect(byTheSecond == [byA, byB])
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let again = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .mustExist)
       let openedAgain = try await plans(again)
       #expect(openedAgain == [byB, byB])
-      await again.close()
+      try await again.closeWithEveryFileThere()
     }
   }
 }

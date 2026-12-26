@@ -31,7 +31,7 @@ import Testing
         try tx.execute("INSERT INTO \"notes\" (\"text\") VALUES ('kept')")
       }
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return found
   }
 
@@ -50,7 +50,7 @@ import Testing
   @Test func aFirstStartThatEndedBeforeItsTablesIsTakenToItsEndByTheNext() async throws {
     try await withScratch { folder in
       let places = Places(in: folder)
-      await (try SQLiteDatabase(path: places.path, file: .madeIfMissing)).close()
+      try await SQLiteDatabase(path: places.path, file: .madeIfMissing).closeWithEveryFileThere()
       let first = try await textsAtAStart(places, writing: true)
       #expect(first == [])
       let next = try await textsAtAStart(places)
@@ -70,12 +70,12 @@ import Testing
       try await made.write { tx in
         try tx.execute("INSERT INTO \"notes\" (\"text\") VALUES ('kept')")
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
       let db = try await openStore(at: path, notedAt: note)
       #expect(try await texts(in: db) == ["kept"])
       #expect(FileManager.default.fileExists(atPath: note.path))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -150,7 +150,7 @@ import Testing
   {
     try await withScratch { folder in
       let places = Places(in: folder)
-      await (try SQLiteDatabase(path: places.path, file: .mustBeNew)).close()
+      try await SQLiteDatabase(path: places.path, file: .mustBeNew).closeWithEveryFileThere()
       try Data().write(to: places.note)
       let refused = await #expect(throws: SQLiteError.self) { _ = try await textsAtAStart(places) }
       guard case .failed(let failure) = refused else { throw try #require(refused) }

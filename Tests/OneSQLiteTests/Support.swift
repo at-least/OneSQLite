@@ -87,7 +87,7 @@ func killedDatabase(_ name: String, holding x: Int, in folder: URL) async throws
   for end in ["", "-wal"] {
     try FileManager.default.copyItem(atPath: open + end, toPath: path + end)
   }
-  await db.close()
+  try await db.closeWithEveryFileThere()
   return path
 }
 
@@ -103,7 +103,7 @@ func firstStartCutShort(_ folder: URL) async throws -> VFSByFileName.FirstStart 
   try requireVFSByFileName()
   let db = try SQLiteDatabase(
     path: folder.appending(path: VFSByFileName.firstStart).path, file: .madeIfMissing)
-  await db.close()
+  try await db.closeWithEveryFileThere()
   return try #require(
     VFSByFileName.firstStart(in: folder),
     "SQLite deleted no journal beside \(VFSByFileName.firstStart) as it made the database, want the one of the write of page 1: look at how the SQLite carried puts a new file in WAL"

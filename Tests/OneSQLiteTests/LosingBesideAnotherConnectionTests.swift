@@ -18,7 +18,7 @@ import Testing
               path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
               running: "PRAGMA journal_mode = DELETE; CREATE TABLE \"t\" (\"x\" INTEGER)")
             defer { unsafe sqlite3_close_v2(other) }
-            await (try SQLiteDatabase(path: path, file: .mustExist)).close()
+            try await SQLiteDatabase(path: path, file: .mustExist).closeWithEveryFileThere()
           }
         }
         #expect(

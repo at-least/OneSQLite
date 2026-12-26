@@ -411,8 +411,8 @@ private struct DrawnSchema {
           }
         }
       }
-      await drawn.close()
-      await judging.close()
+      try await drawn.closeWithEveryFileThere()
+      try await judging.closeWithEveryFileThere()
       return (counts, leftOut)
     }
   }

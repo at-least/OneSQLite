@@ -13,7 +13,7 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write(body)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -141,7 +141,7 @@ import Testing
         try tx.values("SELECT rowid FROM ft('aa') ORDER BY rowid")
       }
       #expect(found == [2, 3])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -186,7 +186,7 @@ import Testing
       }
       let found: Int = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM ft('a*')") }
       #expect(found == 219)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -210,7 +210,7 @@ import Testing
       let found: [Int] = try await db.read { tx in try tx.values("SELECT rowid FROM ft('a')") }
       #expect(found == [1])
       try await write(["INSERT INTO ft (ft) VALUES ('integrity-check')"], into: db)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -236,7 +236,7 @@ import Testing
       }
       #expect(found == [])
       try await write(["INSERT INTO ft (ft) VALUES ('integrity-check')"], into: db)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -267,7 +267,7 @@ import Testing
         try tx.values("SELECT rowid FROM ft('NEAR(a a, 10)')")
       }
       #expect(found == [1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

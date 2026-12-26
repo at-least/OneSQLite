@@ -80,7 +80,7 @@ import Testing
           try await until(
             { try connectionThreads() == all },
             awaiting: "the names of the 5 threads of an open database")
-          await db.close()
+          try await db.closeWithEveryFileThere()
         }
       }
     }

@@ -375,6 +375,7 @@ import Testing
           path: "/copy.db", failure(code, "M", .writeCopy, at: "/app.db")
         ).description)
     }
+    said.append(SQLiteError.filesAreLost([], log: "/app.db-wal").description)
     var found = 0
     let sources = packageRoot.appending(path: "Sources/OneSQLite")
     for file in try FileManager.default.contentsOfDirectory(

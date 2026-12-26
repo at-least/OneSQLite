@@ -75,7 +75,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (99)")
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return path
   }
 
@@ -113,11 +113,11 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       #expect(version == 7)
       #expect(check == ["ok"])
       #expect(found == ["a word to find"])
-      await copied.close()
+      try await copied.closeWithEveryFileThere()
       // the database goes on: each of the four readers may have made the copy
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (6)") }
       #expect(try await rowCountOfT(in: db) == 6)
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -134,7 +134,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       }
       try await db.emptyWriteAheadLog()
       if cut == .emptiedOnceOpened || cut == .withoutItsLastPage {
-        await db.close()
+        try await db.closeWithEveryFileThere()
         db = try SQLiteDatabase(path: path, file: .mustExist)
       }
       if cut.hasAWriteInTheLog {
@@ -164,7 +164,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           == "no copy of the database was written to `\(copy)` (522): the database's file was emptied or cut short, and pages that are gone from it are in no log: a copy would lack them; if the database's file or its -wal was emptied, cut or written over, this program alone still has what is left of its rows: do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`; else look at the disks of the database and of the copy"
       )
       #expect(filesOf(copy) == [], "what the call made is taken away")
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -225,7 +225,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         if shortened == .emptiedAndWrittenOver { try older.write(to: URL(filePath: path)) }
         #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
       }
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -264,7 +264,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         try await db.writeCopy(to: copy)
       }
       #expect(try await rows(ofDatabaseAt: copy) == [1, 2, 3])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -282,7 +282,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         try tx.execute("INSERT INTO \"last\" VALUES ('the row')")
       }
       try await db.emptyWriteAheadLog()
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let again = try SQLiteDatabase(path: path, file: .mustExist)
       let row: SQL = "SELECT \"note\" FROM \"last\""
       try await withReadersHeld(again.readerCount - 1, of: again) {
@@ -308,7 +308,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           return
         }
       }
-      await again.close()
+      try await again.closeWithEveryFileThere()
     }
   }
 
@@ -329,7 +329,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       let copy = folder.appending(path: "copy.db").path
       try await db.writeCopy(to: copy)
       #expect(try await rows(ofDatabaseAt: copy) == [1, 2, 3, 4])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -339,7 +339,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       let root: Int = try await db.read { tx in
         try tx.oneValue("SELECT \"rootpage\" FROM \"sqlite_schema\" WHERE \"name\" = 't'")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let file = try FileHandle(forUpdating: URL(filePath: path))
       try file.seek(toOffset: UInt64((root - 1) * 4096))
       try file.write(contentsOf: Data(repeating: 0xFF, count: 4096))
@@ -359,7 +359,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       #expect(failure.message == "database disk image is malformed")
       #expect(failure.step == .writeCopy)
       #expect(filesOf(copy) == [])
-      await damaged.close()
+      try await damaged.closeWithEveryFileThere()
     }
   }
 
@@ -404,7 +404,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         }
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let path = folder.appending(path: "test.db").path
       let whole = [UInt8](try Data(contentsOf: URL(filePath: path)))
       // https://sqlite.org/fileformat.html, 1.6: an inner page has its last child's number 8 bytes into its header
@@ -460,7 +460,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           return
         }
       }
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -511,7 +511,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         try FileManager.default.contentsOfDirectory(atPath: home.path)
           == [URL(filePath: taken).lastPathComponent])
       #expect(FileManager.default.contents(atPath: taken) == before)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -556,7 +556,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         await words("a\0b")
           == "no copy of the database was written to `a\0b` (21): the path holds a NUL character: give the path of a file on disk"
       )
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -575,7 +575,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           == "no copy of the database was written to `\(copy)` (21): written out from `/`, with every link in it followed, the path has \(length) bytes, and SQLite takes no more than 504: give one that is shorter from `/` on"
       )
       #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -590,7 +590,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           == "no copy of the database was written to `\(copy)` (21): the name of the file has 248 bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough"
       )
       #expect(filesOf(copy) == [])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -604,8 +604,8 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       try await db.writeCopy(to: copy)
       #expect(filesOf(copy) == [""])
       let copied = try SQLiteDatabase(path: copy, file: .mustExist)
-      await copied.close()
-      await db.close()
+      try await copied.closeWithEveryFileThere()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -643,7 +643,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         let copy = folder.appending(path: "copy.db").path
         try await db.writeCopy(to: copy)
         #expect(try await rows(ofDatabaseAt: copy) == [1, 2])
-        await db.close()
+        try await db.closeWithEveryFileThere()
         let copied = try SQLiteDatabase(path: copy, file: .mustExist)
         let (check, long): ([String], [Int]) = try await copied.read { tx in
           (
@@ -653,7 +653,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
         }
         #expect(check == ["ok"])
         #expect(long == [40000])
-        await copied.close()
+        try await copied.closeWithEveryFileThere()
       }
     }
 
@@ -664,7 +664,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
     {
       try await withScratch { folder in
         let (db, path) = try await made(folder)
-        await db.close()
+        try await db.closeWithEveryFileThere()
         let ended = try await onAThreadOfItsOwn {
           try Child(
             try productsFolder().appending(path: "sqlite3").path,
@@ -687,7 +687,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
             == "no copy of the database was written to `\(copy)` (1): no such column: \"abc\" - should this be a string literal in single-quotes?; SQLite can read this database and not make its tables and indexes again as they are defined, so no copy can be made: drop or mend the definition that its words name, or, where the database's files are lost, do not end this program and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; the path they call F is `\(file)`, and the path they call L is `\(file)-wal`"
         )
         #expect(filesOf(copy) == [])
-        await again.close()
+        try await again.closeWithEveryFileThere()
       }
     }
   #endif
@@ -703,7 +703,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       }
       #expect(try permissions(copy) == 0o600)
       #expect(try permissions(path) == 0o644)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -730,7 +730,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       for latch in latches { latch.release() }
       for read in reads { try await read.value }
       // the readers have ended every call before it by then
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(filesOf(copy) == [])
     }
   }
@@ -763,10 +763,10 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           }
           let copy = app.path + "/copy.db"
           try await db.writeCopy(to: copy)
-          await db.close()
+          await db.closeGivingUpLostFiles()
           let copied = try SQLiteDatabase(path: copy, file: .mustExist)
           #expect(try await rowCountOfT(in: copied) == 1)
-          await copied.close()
+          try await copied.closeWithEveryFileThere()
         }
       }
     }
@@ -778,11 +778,11 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           let db = try await freshDatabase(folder)
           #expect(FileManager.default.changeCurrentDirectoryPath(folder.path))
           try await db.writeCopy(to: "file:copy.db?mode=memory")
-          await db.close()
+          try await db.closeWithEveryFileThere()
           let copied = try SQLiteDatabase(
             path: folder.appending(path: "file:copy.db?mode=memory").path, file: .mustExist)
           #expect(try await rowCountOfT(in: copied) == 0)
-          await copied.close()
+          try await copied.closeWithEveryFileThere()
         }
       }
     }
@@ -802,7 +802,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < \(rows)) INSERT INTO \"t\" SELECT randomblob(\(size)) FROM \"c\""
         )
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let measured = try await MeasuredRead(
         "writeCopy", of: folder.appending(path: "test.db").path)
       #expect(measured.count > rows * size, "the bytes of the copy")

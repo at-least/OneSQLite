@@ -19,7 +19,7 @@ import Testing
   private func rows(at path: String) async throws -> [Int64] {
     let db = try SQLiteDatabase(path: path, file: .mustExist)
     let rows: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return rows
   }
 
@@ -47,7 +47,7 @@ import Testing
       #expect(failure.withLock { $0 } == nil)
       #expect(try await rows(at: copy) == [1])
       #expect(try await rowCountOfT(in: db) == 2)
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -55,7 +55,7 @@ import Testing
   /// nothing. The one that `database(_:)` made is opened again for it.
   private func reopened(_ folder: URL) async throws -> (SQLiteDatabase, path: String) {
     let (db, _) = try await database(folder)
-    await db.close()
+    try await db.closeWithEveryFileThere()
     let path = folder.appending(path: "test.db").path
     return (
       try SQLiteDatabase(path: path, file: .mustExist, readers: 1, busyTimeout: .seconds(5)), path
@@ -97,7 +97,7 @@ import Testing
       #expect(try await refusal(ofACopyOf: db, at: copy) == 522)
       latch.release()
       try await write.value
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -114,7 +114,7 @@ import Testing
           try tx.execute("CREATE TABLE \(identifier: name) (\"x\" INTEGER NOT NULL) STRICT")
         }
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       let (latch, ended) = (Latch(), DispatchSemaphore(value: 0))
       let write = Task {
@@ -139,7 +139,7 @@ import Testing
       #expect(acts.now == 1, "the write was committed as the pages were counted")
       latch.release()
       try await write.value
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -155,7 +155,7 @@ import Testing
       let copy = folder.appending(path: VFSByFileName.actedOnBeforeItsFirstLock).path
       #expect(try await refusal(ofACopyOf: db, at: copy) == 522)
       #expect(acts.now == 1, "the file was emptied once the copy was opened")
-      await db.close()
+      await db.closeGivingUpLostFiles()
     }
   }
 
@@ -177,7 +177,7 @@ import Testing
       await #expect(throws: Never.self) { try await task.value }
       #expect(task.isCancelled)
       #expect(try await rows(at: copy) == [1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -197,7 +197,7 @@ import Testing
           == "no copy of the database was written to `\(copy)` (21): the file was moved, deleted or replaced while the copy was written, and what is at the path now was left: see that nothing else uses the path, and call again"
       )
       #expect(FileManager.default.contents(atPath: copy) == Data("mine".utf8))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -216,7 +216,7 @@ import Testing
           == "no copy of the database was written to `\(copy)` (13): database or disk is full; another file was put at the path meanwhile, and was left there; free space on the disk of the copy's folder, or give a path on another disk: a copy can be as large as the database"
       )
       #expect(FileManager.default.contents(atPath: copy) == Data("mine".utf8))
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -232,7 +232,7 @@ import Testing
       for end in ["", "-journal"] {
         #expect(!FileManager.default.fileExists(atPath: copy + end), "\(end) is left")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -258,7 +258,7 @@ import Testing
       )
       let name = VFSByFileName.actedOnBeforeItsFirstWrite
       #expect(left == [name, name + "-journal"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -278,7 +278,7 @@ import Testing
         try await db.writeCopy(to: home.appending(path: "copy.db").path)
       }
       #expect(found.last == ["copy.db"], "found at each sync: \(found)")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -294,7 +294,7 @@ import Testing
       }
       #expect(found.last == ["copy.db"])
       #expect(try await rows(at: copy) == [1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -317,7 +317,7 @@ import Testing
         try await db.writeCopy(to: copy)
       }
       #expect(try await rows(at: copy) == [1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -336,7 +336,7 @@ import Testing
           == "a whole copy of the database is at `\(copy)`, and may be gone after a power cut (1290): the system could not sync its folder: Input/output error; look at the disk of that folder, and write another copy to another disk before you count on this one"
       )
       #expect(try await rows(at: copy) == [1])
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -354,7 +354,7 @@ import Testing
       let full = folder.appending(path: VFSByFileName.refusesTheCopyOfItsLog).path
       await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: full) }
       #expect(try await mayOnlyRead())
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

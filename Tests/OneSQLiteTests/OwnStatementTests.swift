@@ -52,7 +52,7 @@ import Testing
       ) {
         try await db.writeWithoutForeignKeys { _ in }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -84,7 +84,7 @@ import Testing
           "the DELETE of a row referred to threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
         )
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -107,7 +107,7 @@ import Testing
         refused?.description
           == "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `UPDATE \"children\" SET \"parent\" = 9`; a row would refer to a row that is not there, by a foreign key that is not known, as a row of the schema holds NULL as its `\(column)`, which SQLite writes in none and another program did (SELECT * FROM sqlite_schema shows it): insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
       )
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 }

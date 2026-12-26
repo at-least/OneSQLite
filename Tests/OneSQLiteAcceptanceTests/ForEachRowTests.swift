@@ -322,7 +322,7 @@ import Testing
           }
         }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -365,7 +365,7 @@ import Testing
         }
         try tx.execute(write)
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -521,7 +521,7 @@ import Testing
           "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < \(rows)) INSERT INTO \"t\" SELECT randomblob(\(size)) FROM \"c\""
         )
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       func kilobytesGrown(by call: String) async throws -> Int {
         let measured = try await MeasuredRead(
           call, of: folder.appending(path: "test.db").path)

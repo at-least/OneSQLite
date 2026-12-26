@@ -223,7 +223,7 @@ extension FileTests {
       let path = folder.appending(path: "kept.db").path
       let made = try SQLiteDatabase(path: path, file: .madeIfMissing)
       try await made.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
         try FileManager.default.setAttributes(
           [.posixPermissions: 0o444], ofItemAtPath: folder.appending(path: name).path)
@@ -272,7 +272,7 @@ extension FileTests {
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       let secondPage: Int = try await db.read { tx in try tx.oneValue("PRAGMA page_size") }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let path = folder.appending(path: "test.db")
       var bytes = try Data(contentsOf: path)
       bytes.replaceSubrange(secondPage..<secondPage + 8, with: Data(repeating: 0xEE, count: 8))
@@ -289,7 +289,7 @@ extension FileTests {
       }
       #expect(failure.isCorrupt, "the code is \(failure.code)")
       #expect(!failure.isNotADatabase)
-      await damaged.close()
+      try await damaged.closeWithEveryFileThere()
     }
   }
 }
@@ -320,10 +320,10 @@ extension FileTests {
       #expect(try await rowCountOfT(in: db) == 1)
       #expect(
         try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("test.db-wal"))
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(try openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(
         try await rowCountOfT(
           in: try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing)
@@ -387,7 +387,7 @@ extension FileTests {
       }
       try await db.write { tx in try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(secret)")
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
       let bytes = try Data(contentsOf: file)
       #expect(bytes.range(of: Data("kept".utf8)) != nil)
@@ -398,7 +398,7 @@ extension FileTests {
   @Test func aCallAfterCloseIsRefusedAndToldSo() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       await #expect(throws: SQLiteError.closed) {
         try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
       }
@@ -412,7 +412,7 @@ extension FileTests {
       }
       #expect(
         SQLiteError.closed.description
-          == "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
+          == "the database was closed before this call, or a close was under way: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
       )
     }
   }
@@ -430,7 +430,7 @@ extension FileTests {
       }
       try await latch.waitEntered()
       let closing = Task {
-        await db.close()
+        try await db.closeWithEveryFileThere()
         closed.add()
         // read here, as `holder` may go on later than this task though its write came first
         return try await rowCountOfT(

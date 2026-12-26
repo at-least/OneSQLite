@@ -49,13 +49,13 @@ private let refusedForTheLog = everyKind.flatMap { file in
   private func fileAndLog(_ folder: URL) async throws -> (file: Data, log: Data) {
     let made = try await freshDatabase(folder)
     try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-    await made.close()
+    try await made.closeWithEveryFileThere()
     let path = folder.appending(path: "test.db").path
     let db = try SQLiteDatabase(path: path, file: .mustExist)
     try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
     let file = try Data(contentsOf: URL(filePath: path))
     let log = try Data(contentsOf: URL(filePath: path + "-wal"))
-    await db.close()
+    try await db.closeWithEveryFileThere()
     try #require(!log.isEmpty)
     return (file, log)
   }
@@ -173,7 +173,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
     let tables: Int64 = try await db.read { tx in
       try tx.oneValue("SELECT count(*) FROM sqlite_schema")
     }
-    await db.close()
+    try await db.closeWithEveryFileThere()
     return .opened(tables: tables)
   }
 
@@ -328,7 +328,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         return try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
       #expect(rowsOfTheFirst == [1, 2])
-      await first.close()
+      await first.closeGivingUpLostFiles()
       let putBack = unsafe rename(moved, path)
       try #require(putBack == 0, "errno \(errno)")
       #expect(try await rows(ofDatabaseAt: path) == [1, 2])
@@ -372,7 +372,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         return try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
       #expect(rowsOfTheFirst == [1, 2])
-      await first.close()
+      await first.closeGivingUpLostFiles()
     }
   }
 
@@ -393,7 +393,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try FileManager.default.copyItem(atPath: path, toPath: both)
       try log.write(to: URL(filePath: both + "-wal"))
       #expect(try await rows(ofDatabaseAt: both) == [1])
-      await young.close()
+      try await young.closeWithEveryFileThere()
     }
   }
 
@@ -430,7 +430,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
     async throws
   {
     try await withScratch { folder in
-      await (try freshDatabase(folder)).close()
+      try await freshDatabase(folder).closeWithEveryFileThere()
       let path = folder.appending(path: "test.db").path
       let refused = try #require(
         await #expect(throws: SQLiteError.self) {
@@ -447,7 +447,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
   @Test func theWordsForADamagedFileLinkToBothHeadingsOfREADMEThatHaveTheSteps() async throws {
     try await withScratch { folder in
       let made = try await freshDatabase(folder)
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let file = folder.appending(path: "test.db")
       var bytes = try Data(contentsOf: file)
       bytes.replaceSubrange(100..<200, with: Data(repeating: 0xA7, count: 100))
@@ -617,7 +617,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       let file = try harm.harm(Data(contentsOf: URL(filePath: path)))
       let log = try Data(contentsOf: URL(filePath: path + "-wal"))
-      await made.close()
+      try await made.closeWithEveryFileThere()
       let kept = folder.appending(path: "kept")
       try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: false)
       try log.write(to: kept.appending(path: "app.db-wal"))
@@ -689,11 +689,11 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       let own = try await freshDatabase(copy)
       try await own.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      await own.close()
+      try await own.closeWithEveryFileThere()
       let foreign = try await freshDatabase(other)
       try await foreign.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (101)") }
       let foreignLog = try Data(contentsOf: other.appending(path: "test.db-wal"))
-      await foreign.close()
+      try await foreign.closeWithEveryFileThere()
       let damaged =
         try Data(count: 100)
         + Data(contentsOf: copy.appending(path: "test.db")).dropFirst(100)
@@ -750,7 +750,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           try Data(contentsOf: URL(filePath: path)),
           try Data(contentsOf: URL(filePath: path + "-wal"))
         )
-        await made.close()
+        try await made.closeWithEveryFileThere()
         return files
       }
       let own = try await filesOfADatabase(of: "first")
@@ -1044,7 +1044,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           try tx.execute("INSERT INTO \"child\" (\"id\", \"parent\") VALUES (\(id), \(id))")
         }
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       var bytes = try Data(contentsOf: file)
       func page(ofParent id: Int) throws -> Range<Int> {
         let start = try #require(bytes.range(of: Data("parent-\(id)-".utf8))).lowerBound
@@ -1072,7 +1072,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           try tx.rows("PRAGMA foreign_key_check").count
         )
       }
-      await found.close()
+      try await found.closeWithEveryFileThere()
       #expect(children == Array(1001...1500))
       #expect(without == 500 - parents.count)
       #expect((parents.count == 500) == (harm == .none))
@@ -1109,7 +1109,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.execute("INSERT INTO \"a\" (\"id\", \"x\") VALUES (5, 'five'), (9, 'nine')")
         try tx.execute("INSERT INTO \"b\" (\"n\", \"x\") VALUES (7, 'of b')")
       }
-      await made.close()
+      try await made.closeWithEveryFileThere()
       var bytes = try Data(contentsOf: file)
       bytes.replaceSubrange(100..<200, with: Data(repeating: 0xA7, count: 100))
       try bytes.write(to: file)
@@ -1139,9 +1139,12 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
+  /// Of a value whose write makes the log longer than the 1000 pages past which SQLite copies it into the file at the commit.
+  private static let bytesOfALongLog = 4_200_000
+
   /// As a program that opens again and again until it is let in. SQLite copies the pages that were written since into the empty
   /// file, and the first page with them where a write made the database longer: the file is then a database again, and those
-  /// pages that no write touched are zeros. The copy is asked for here; SQLite makes it by itself once the log is long.
+  /// pages that no write touched are zeros. SQLite makes the copy by itself once the log is long.
   @Test func theRefusalOfAnEmptiedFileEndsByItselfAndTheOpenThatGoesThroughLacksRows() async throws
   {
     try await withScratch { folder in
@@ -1171,7 +1174,9 @@ private let refusedForTheLog = everyKind.flatMap { file in
         _ = try open()
       }
 
-      try await program.emptyWriteAheadLog()
+      try await program.write { tx in
+        try tx.execute("INSERT INTO \"long\" VALUES (3, printf('%.*c', \(Self.bytesOfALongLog), 'x'))")
+      }
       let second = try open()
       let ofU: Int64 = try await second.read { tx in try tx.oneValue("SELECT count(*) FROM \"u\"") }
       #expect(ofU == 2000)
@@ -1211,39 +1216,57 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       #expect(stillThere == [1], "the program has the row in the memory of its writer")
       #expect(try await program.lostFiles().isEmpty)
-      await second.close()
-      await program.close()
+      try await second.closeWithEveryFileThere()
+      try await program.closeWithEveryFileThere()
     }
   }
 
   /// As README says above the steps of "An empty file without a log".
-  @Test func theRefusalOfADeletedFileEndsByItselfAndTheOpenThatMakesAFileHasNoTable() async throws {
-    try await withScratch { folder in
-      let program = try await freshDatabase(folder)
-      let path = folder.appending(path: "test.db").path
-      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      try FileManager.default.removeItem(atPath: path)
-      let refusal = SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")
-      #expect(throws: refusal) { _ = try SQLiteDatabase(path: path, file: .madeIfMissing) }
+  /// The program is one that uses SQLite by itself, and waits where it opens the pipe `go` to read it.
+  #if !os(iOS)
+    @Test(.timeLimit(.minutes(testLimitInMinutes)))
+    func theRefusalOfADeletedFileEndsByItselfAndTheOpenThatMakesAFileHasNoTable() async throws {
+      try await withScratch { folder in
+        let path = try newPath(folder)
+        let go = folder.appending(path: "go").path
+        try #require(unsafe mkfifo(go, 0o600) == 0)
+        let wait = ".shell cat '\(go)'"
+        let count = "SELECT count(*) FROM \"t\""
+        let program = try Child(
+          try productsFolder().appending(path: "sqlite3").path,
+          arguments: [
+            path, "PRAGMA journal_mode = WAL", "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL)",
+            "INSERT INTO \"t\" (\"x\") VALUES (1)", ".shell rm '\(path)' && echo deleted", wait,
+            "PRAGMA wal_checkpoint(TRUNCATE)", count, ".shell echo emptied", wait, count,
+          ], joiningErrors: true)
+        func letItGoOn() async throws {
+          try await onAThreadOfItsOwn { try Data("on\n".utf8).write(to: URL(filePath: go)) }
+        }
+        #expect(await program.nextLine() == "deleted")
+        let refusal = SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")
+        #expect(throws: refusal) { _ = try SQLiteDatabase(path: path, file: .madeIfMissing) }
 
-      try await program.emptyWriteAheadLog()
-      #expect(throws: SQLiteError.noFile(path: path, log: path + "-wal")) {
-        _ = try SQLiteDatabase(path: path, file: .mustExist)
+        try await letItGoOn()
+        while let line = await program.nextLine(), line != "emptied" {}
+        #expect(throws: SQLiteError.noFile(path: path, log: path + "-wal")) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        let second = try SQLiteDatabase(path: path, file: .madeIfMissing)
+        let tables: Int64 = try await second.read { tx in
+          try tx.oneValue("SELECT count(*) FROM sqlite_schema")
+        }
+        #expect(tables == 0)
+        try await letItGoOn()
+        let rest = try await onAThreadOfItsOwn {
+          try program.toItsEnd(within: patience, awaiting: "the end of the program")
+        }.printed
+        #expect(
+          rest.contains("no such table: t"),
+          "the program reads the log of the new database, which is its own: \(rest)")
+        await second.closeGivingUpLostFiles()
       }
-      #expect(try await rowCountOfT(in: program) == 1, "the program has the deleted file")
-      let second = try SQLiteDatabase(path: path, file: .madeIfMissing)
-      let tables: Int64 = try await second.read { tx in
-        try tx.oneValue("SELECT count(*) FROM sqlite_schema")
-      }
-      #expect(tables == 0)
-      let refused = await #expect(throws: SQLiteError.self) { try await rowCountOfT(in: program) }
-      #expect(
-        refused?.description.contains("no such table: t") == true,
-        "the program reads the log of the new database, which is its own")
-      await second.close()
-      await program.close()
     }
-  }
+  #endif
 
   /// The steps of README's "A log without its database" are followed with a copy of the file from before the row 2, which
   /// is in the log alone, and those of "Write copied rows into a backup" with that copy and the rows that the program gave. The
@@ -1268,7 +1291,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           try tx.execute("INSERT INTO \"b\" (\"bytes\") VALUES (zeroblob(200000))")
         }
       }
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let copy = try Data(contentsOf: URL(filePath: path))
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
@@ -1286,7 +1309,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
       #expect(copiedOut == [1, 2])
-      await program.close()
+      await program.closeGivingUpLostFiles()
       let left = try filesBeside(path)
       #expect((left["lost.db-wal"] != nil) == closeLeavesTheLog, "\(left.mapValues(\.count))")
       #expect(left["lost.db"]?.isEmpty == closeLeavesTheLog, "\(left.mapValues(\.count))")
@@ -1318,7 +1341,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
       }
       #expect(integrity == ["ok"])
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(try await rows(ofDatabaseAt: path) == [1, 2])
     }
   }
@@ -1334,7 +1357,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
       try FileManager.default.removeItem(atPath: path)
-      await db.close()
+      await db.closeGivingUpLostFiles()
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
@@ -1357,7 +1380,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try await db.write { tx in
         for x in 3...2000 { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
       }
-      await db.close()
+      try await db.closeWithEveryFileThere()
       try log.write(to: URL(filePath: new + "-wal"))
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: new, file: .mustExist)
@@ -1372,8 +1395,8 @@ private let refusedForTheLog = everyKind.flatMap { file in
     }
   }
 
-  /// A program goes on with its file though that was renamed: it writes the row 2, copies the log into the file, as SQLite does by
-  /// itself once a log is long, and writes to another table. Copied back before the program was ended, the file shares the
+  /// A program goes on with its file though that was renamed: it writes the row 2 and so much more that SQLite copies the log into the file by
+  /// itself, and writes to another table. Copied back before the program was ended, the file shares the
   /// log with the one the program writes to, and lacks what was copied into that: a sound database without the row 2.
   @Test(arguments: [true, false])
   func theVeryFileCopiedBackHasEveryRowOnlyWhereTheProgramThatHadItOpenWasEndedFirst(
@@ -1386,8 +1409,10 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         try tx.execute("CREATE TABLE \"later\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute("CREATE TABLE \"much\" (\"b\" BLOB NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"much\" VALUES (zeroblob(\(Self.bytesOfALongLog)))")
       }
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (1)") }
       let renamed = folder.appending(path: "renamed.db").path
@@ -1398,10 +1423,13 @@ private let refusedForTheLog = everyKind.flatMap { file in
 
       func copyItBack() throws { try FileManager.default.copyItem(atPath: renamed, toPath: path) }
       if !endsTheProgramFirst { try copyItBack() }
-      try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
-      try await program.emptyWriteAheadLog()
+      try await program.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+        // the same pages, so that the database is no longer than the file from before
+        try tx.execute("UPDATE \"much\" SET \"b\" = randomblob(\(Self.bytesOfALongLog))")
+      }
       try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (2)") }
-      await program.close()
+      await program.closeGivingUpLostFiles()
       if endsTheProgramFirst { try copyItBack() }
 
       let db = try SQLiteDatabase(path: path, file: .mustExist)
@@ -1413,7 +1441,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.values("SELECT \"x\" FROM \"later\" ORDER BY \"x\"")
       }
       #expect(later == [1, 2])
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(
         try await rows(ofDatabaseAt: path) == (endsTheProgramFirst ? [1, 2] : [1]))
     }
@@ -1435,7 +1463,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let (program, path) = try await programWithARowInTheLog(folder)
       let renamed = folder.appending(path: "renamed.db").path
       try FileManager.default.moveItem(atPath: path, toPath: renamed)
-      await program.close()
+      await program.closeGivingUpLostFiles()
       let before = try Data(contentsOf: URL(filePath: renamed))
       #expect(try await rows(ofDatabaseAt: renamed) == [1])
       #expect(try Data(contentsOf: URL(filePath: renamed)) == before, "the read changed the file")
@@ -1461,7 +1489,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       try await program.write { tx in try tx.execute("INSERT INTO \"later\" (\"x\") VALUES (1)") }
       if isAfterTheLastWrite { try FileManager.default.copyItem(atPath: path, toPath: copy) }
       try FileManager.default.removeItem(atPath: path)
-      await program.close()
+      await program.closeGivingUpLostFiles()
       try FileManager.default.copyItem(atPath: copy, toPath: path)
       let db = try SQLiteDatabase(path: path, file: .mustExist)
       let found = try? await db.read { tx -> [Int64] in
@@ -1470,7 +1498,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       #expect(
         (found == [1, 2]) == isAfterTheLastWrite,
         "the rows are \(found.map { "\($0)" } ?? "not read")")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
@@ -1489,7 +1517,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         }
         try tx.execute("DELETE FROM \"t\" WHERE \"x\" <= 300")
       }
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await program.write { tx in
         for x: Int64 in 601...700 {
@@ -1505,7 +1533,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       #expect(ended.status == 0, "sqlite3 printed \(ended.printed)")
       try FileManager.default.removeItem(atPath: path)
-      await program.close()
+      await program.closeGivingUpLostFiles()
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
@@ -1519,7 +1547,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         let integrity = try? await db.write { tx -> [String] in
           try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
         }
-        await db.close()
+        try await db.closeWithEveryFileThere()
         return (rows, integrity)
       }
       let every = [Int64](301...700)
@@ -1559,7 +1587,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         }
         try tx.execute("DELETE FROM \"t\" WHERE \"x\" <= 300")
       }
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let pair = folder.appending(path: "pair")
       try FileManager.default.createDirectory(at: pair, withIntermediateDirectories: false)
       #expect(
@@ -1576,7 +1604,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       }
       let kept = folder.appending(path: "kept/app.db-wal")
       try FileManager.default.copyItem(at: URL(filePath: path + "-wal"), to: kept)
-      await program.close()
+      try await program.closeWithEveryFileThere()
       let alone = try await shell(
         "sqlite3 pair/app.db 'PRAGMA integrity_check; SELECT max(\"x\") FROM \"t\"'", in: folder)
       #expect(alone == "ok\n600\n")
@@ -1598,7 +1626,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let (program, path) = try await programWithARowInTheLog(folder)
       let renamed = folder.appending(path: "renamed.db").path
       try FileManager.default.moveItem(atPath: path, toPath: renamed)
-      await program.close()
+      await program.closeGivingUpLostFiles()
       let copyOfTheLog = folder.appending(path: "copy-of-the-log").path
       try FileManager.default.copyItem(atPath: path + "-wal", toPath: copyOfTheLog)
       let looked = try Child(
@@ -1635,7 +1663,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         _ = try SQLiteDatabase(path: path, file: .mustExist)
       }
       try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
-      await program.close()
+      await program.closeGivingUpLostFiles()
 
       let log = try Data(contentsOf: URL(filePath: moved + "-wal"))
       let file = try Data(contentsOf: URL(filePath: moved))
@@ -1659,7 +1687,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try tx.values("SELECT \"x\" FROM \"t\" ORDER BY \"x\"")
       }
       #expect(copiedOut == [1, 2, 3])
-      await program.close()
+      await program.closeGivingUpLostFiles()
       #expect(!FileManager.default.fileExists(atPath: path))
       #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
         _ = try SQLiteDatabase(path: path, file: .mustExist)
@@ -1684,7 +1712,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           "CREATE TABLE \"n\" (\"id\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
       }
       try await write(1...400, to: making)
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await write(401...500, to: program)
       let emptied = unsafe truncate(path, 0)
@@ -1705,7 +1733,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         }
       }
       #expect(newest == Array(401...500))
-      await program.close()
+      await program.closeGivingUpLostFiles()
     }
   }
 
@@ -1730,7 +1758,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           "CREATE TABLE \"n\" (\"id\" INTEGER PRIMARY KEY, \"data\" BLOB NOT NULL) STRICT")
       }
       try await write(1...1500, to: making)
-      await making.close()
+      try await making.closeWithEveryFileThere()
       let program = try SQLiteDatabase(path: path, file: .mustExist)
       try await write(1501...1550, to: program)
       try await program.emptyWriteAheadLog()
@@ -1766,7 +1794,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
           "a write whose body caught the error of a read threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
         )
       }
-      await program.close()
+      await program.closeGivingUpLostFiles()
     }
   }
 
@@ -1793,7 +1821,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         try await program.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
         try FileManager.default.removeItem(atPath: path)
         let taken = try openAndDeleted(path)
-        await program.close()
+        await program.closeGivingUpLostFiles()
         try taken.write(to: URL(filePath: path))
         #expect(try await rows(ofDatabaseAt: path) == [1, 2, 3])
       }
@@ -1819,7 +1847,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         }
         if fileWas == "deleted" { try openAndDeleted(path).write(to: kept) }
         let log = try openAndDeleted(path + "-wal")
-        await program.close()
+        await program.closeGivingUpLostFiles()
 
         let file = try Data(contentsOf: kept)
         try file.write(to: URL(filePath: path))

@@ -28,10 +28,10 @@ import Testing
       let second = try SQLiteDatabase(path: path, file: .mustExist)
       let during = try await holderOfTheLock(on: path)
       #expect(during == thisProcess, "with the second open")
-      await second.close()
+      try await second.closeWithEveryFileThere()
       let after = try await holderOfTheLock(on: path)
       #expect(after == thisProcess, "after the second's close")
-      await first.close()
+      try await first.closeWithEveryFileThere()
     }
   }
 
@@ -66,7 +66,7 @@ import Testing
       #expect(holder == thisProcess)
       try write(right)
       #expect(try await rowCountOfT(in: first) == 0)
-      await first.close()
+      try await first.closeWithEveryFileThere()
     }
   }
 }

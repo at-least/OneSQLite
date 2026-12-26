@@ -55,7 +55,7 @@ import Testing
       let (db, path) = try await databaseWithAChangeInItsLogAlone(folder)
       var child: Child?
       if program == .another {
-        await db.close()
+        try await db.closeWithEveryFileThere()
         child = try await shellWithAChangeInItsLogAlone(path, isCopied: false)
       }
       try meet(fate, at: path + "-wal")
@@ -70,7 +70,7 @@ import Testing
         #expect(try await rowsOfT(in: db) == [1, 3], "the first program has its rows still")
       }
       _ = try child?.kill()
-      if program == .thisOne { await db.close() }
+      if program == .thisOne { await db.closeGivingUpLostFiles() }
     }
   }
 
@@ -78,7 +78,7 @@ import Testing
   @Test func anOpenIsRefusedWhereThePagesOfTheLostLogWereAllCopiedIntoTheFile() async throws {
     try await withScratch { folder in
       let (db, path) = try await databaseWithAChangeInItsLogAlone(folder)
-      await db.close()
+      try await db.closeWithEveryFileThere()
       let child = try await shellWithAChangeInItsLogAlone(path, isCopied: true)
       try meet(.deleted, at: path + "-wal")
       let refused = #expect(throws: SQLiteError.self) {
@@ -89,7 +89,7 @@ import Testing
       // nobody has the log any more, and SQLite makes the -shm file anew
       let alone = try SQLiteDatabase(path: path, file: .mustExist)
       #expect(try await rowsOfT(in: alone) == [1, 5])
-      await alone.close()
+      try await alone.closeWithEveryFileThere()
     }
   }
 
@@ -133,8 +133,8 @@ import Testing
       let found: Int64? = try await second.read { tx in try tx.value("PRAGMA page_size") }
       #expect(found == Int64(pageSize))
       #expect(try await rowsOfT(in: second) == [1])
-      await second.close()
-      await first.close()
+      try await second.closeWithEveryFileThere()
+      try await first.closeWithEveryFileThere()
     }
   }
 }

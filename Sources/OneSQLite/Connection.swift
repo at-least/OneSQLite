@@ -1021,17 +1021,17 @@ struct ReadLimit: Sendable {
 
   /// By the length of the file and its first bytes (https://sqlite.org/fileformat2.html, 4.1).
   private func holdsTheLog(of index: csqlite_log_index) throws(SQLiteError) -> Bool {
-    let (header, headerOfAFrame) = (32, 24)
+    let headerOfAFrame = 24
     guard let log = unsafe logThatIsOpen, let methods = unsafe log.pointee.pMethods else {
       return false
     }
     var size: Int64 = 0
     let answer = unsafe methods.pointee.xFileSize(log, &size)
     guard answer == SQLITE_OK else { throw refusalOfTheFile(answer, during: .open) }
-    let wanted = Int64(header) + Int64(index.frames) * Int64(headerOfAFrame + Int(index.page_size))
+    let wanted = Int64(Self.headerOfALog) + Int64(index.frames) * Int64(headerOfAFrame + Int(index.page_size))
     guard size >= wanted else { return false }
-    var bytes = [UInt8](repeating: 0, count: header)
-    let read = unsafe methods.pointee.xRead(log, &bytes, Int32(header), 0)
+    var bytes = [UInt8](repeating: 0, count: Self.headerOfALog)
+    let read = unsafe methods.pointee.xRead(log, &bytes, Int32(bytes.count), 0)
     // cut since it was measured
     if read == Self.shortRead { return false }
     guard read == SQLITE_OK else { throw refusalOfTheFile(read, during: .open) }
@@ -1101,13 +1101,46 @@ struct ReadLimit: Sendable {
     }
     for (path, opened) in [(pathOfItsLog, itsLog), (pathOfItsSharedMemory, itsSharedMemory)] {
       let found = FileIdentity(at: path)
-      if found == nil || found != opened {
+      if found == nil || found != opened && !(path == pathOfItsLog && holdsWhatItsLogHolds(path)) {
         lost.append(
           SQLiteLostFile(path: FileLayer.text(of: path), loss: found == nil ? .missing : .replaced))
       }
     }
     return lost
   }
+
+  /// Of a log at `path` that has another number than the one that was noted. On macOS a FAT or exFAT volume gives a file of no bytes, which a
+  /// log is at first, another number than it has with its first byte. So one that begins as the log that is open here does, with the same salts,
+  /// and is as long, is that one, or a copy of it that has every page: what is written next makes the two differ.
+  ///
+  /// It is opened and closed here, unlike the database's own file: SQLite has no lock on a log, which the close would drop.
+  private func holdsWhatItsLogHolds(_ path: [CChar]) -> Bool {
+    guard let log = unsafe logThatIsOpen, let methods = unsafe log.pointee.pMethods else {
+      return false
+    }
+    // its length before and after the look at the path, as another connection can add to it meanwhile
+    func size() -> Int64? {
+      var size: Int64 = 0
+      return unsafe methods.pointee.xFileSize(log, &size) == SQLITE_OK ? size : nil
+    }
+    var (own, there) = (
+      [UInt8](repeating: 0, count: Self.headerOfALog), [UInt8](repeating: 0, count: Self.headerOfALog)
+    )
+    guard let before = size(), before >= Self.headerOfALog,
+      unsafe methods.pointee.xRead(log, &own, Int32(own.count), 0) == SQLITE_OK
+    else { return false }
+    let file = unsafe open(path, O_RDONLY | O_CLOEXEC)
+    guard file >= 0 else { return false }
+    defer { _ = Foundation.close(file) }
+    var found = stat()
+    guard unsafe fstat(file, &found) == 0, unsafe pread(file, &there, there.count, 0) == there.count,
+      let after = size()
+    else { return false }
+    return own == there && (before...max(before, after)).contains(Int64(found.st_size))
+  }
+
+  /// Bytes (https://sqlite.org/fileformat2.html, 4.1).
+  private static let headerOfALog = 32
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
   /// `lost`, or found none. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
@@ -1706,12 +1739,13 @@ struct ReadLimit: Sendable {
     ).map { row throws(SQLiteError) in try row["detail"] }
   }
 
-  /// Where another file is at the path, or none, SQLite copies no log and deletes none. But it looks by the number alone, and
-  /// deletes the log by its path: that of another database, where another disk was mounted there whose file has the same number.
-  /// So the volume is looked at here. The log stays then beside its file on its own disk, and the next open there reads both. A
-  /// disk that is mounted in the moment between this look and SQLite's own is not seen.
+  /// SQLite, for the last connection of all, copies the log into the file and deletes the log by its path. It looks only whether another file is
+  /// at the database's path, by the number alone. So all that `lostFiles()` tells is looked at here, and for a lost file neither is done:
+  /// what is at the path can be the log of another program, or a file that one has changed. The log stays then beside its file, where it is, and the next
+  /// open there reads both. Every connection looks, as any can be the last. What is lost in the moment between this look and
+  /// SQLite's own work is not seen.
   func close() {
-    if !itsFile.isStillThere { setCopiesLogOnClose(false) }
+    if (try? lostFiles())?.isEmpty != true { setCopiesLogOnClose(false) }
     for entry in kept.values { unsafe entry.parsed.statement.finalize() }
     kept = [:]
     for statement in ownKept.values { unsafe statement.finalize() }
@@ -2254,6 +2288,8 @@ struct ReadLimit: Sendable {
   /// adds to the log meanwhile, and a read that starts once the log is copied reads the file alone, so the wait ends
   /// with the reads that were there. Through the C call, as its PRAGMA tells a log held back in a row, with no error.
   func emptyWriteAheadLog() throws(SQLiteError) {
+    let lost = try lostFiles()
+    guard lost.isEmpty else { throw .filesAreLost(lost, log: ownLog) }
     func notEmptied(_ code: Int32, _ message: String) -> SQLiteFailure {
       SQLiteFailure(
         code: code & 0xff, extendedCode: code, message: message, sql: "", step: .emptyWriteAheadLog,

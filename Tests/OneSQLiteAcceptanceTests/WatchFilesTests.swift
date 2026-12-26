@@ -421,7 +421,7 @@ import Testing
       #expect(did[0] == "stopped the work")
       #expect(did[1].contains("A copy is at \(copy)."))
 
-      await db.close()
+      await db.closeGivingUpLostFiles()
       for end in ["", "-wal", "-journal"] where FileManager.default.fileExists(atPath: path + end) {
         try FileManager.default.moveItem(
           atPath: path + end, toPath: moved.appending(path: "test.db" + end).path)
@@ -429,7 +429,7 @@ import Testing
       try FileManager.default.copyItem(atPath: copy, toPath: path)
       let again = try SQLiteDatabase(path: path, file: .mustExist)
       #expect(try await again.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") } == [1, 2])
-      await again.close()
+      try await again.closeWithEveryFileThere()
     }
   }
 
@@ -640,7 +640,7 @@ import Testing
       #expect(
         answer.contains { $0.hasPrefix("-- not all readers") },
         "the answer that lacks the row: \(answer)")
-      await db.close()
+      try await db.closeWithEveryFileThere()
       #expect(
         await Program().askEachReader(of: db, Self.row).contains { $0.hasPrefix(Self.notKnown(0)) })
     }
@@ -689,7 +689,7 @@ import Testing
         try await first.write { tx in
           for x in [1, 2, 3, 7] { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
         }
-        await first.close()
+        try await first.closeWithEveryFileThere()
         let db = try SQLiteDatabase(path: path, file: .mustExist)
         for end in ["-wal", "-shm"] {
           try FileManager.default.moveItem(atPath: path + end, toPath: path + ".lost" + end)
@@ -714,7 +714,7 @@ import Testing
             in: folder)
           #expect(read == "\(wanted)\nok\n", "the file with the row 7 added, \(new)")
         }
-        await db.close()
+        await db.closeGivingUpLostFiles()
       }
     }
 
@@ -879,7 +879,7 @@ import Testing
             for end in ["", "-wal", "-shm"] {
               try FileManager.default.removeItem(atPath: path + end)
             }
-          case .closed: await db.close()
+          case .closed: try await db.closeWithEveryFileThere()
           }
           for end in ["", "-wal"]
           where FileManager.default.fileExists(atPath: path + end) {
@@ -976,7 +976,7 @@ import Testing
             try tx.values("SELECT \"name\" FROM \"sqlite_schema\" WHERE \"name\" = 'later'")
           )
         }
-        await copied.close()
+        try await copied.closeWithEveryFileThere()
         // with no error, and though the program's own reads gave each of these rows
         #expect(
           early == ([.deleted, .replaced].contains(befell) ? [1, 2, 3, 7] : [1, 2, 3]),
@@ -1053,7 +1053,7 @@ import Testing
         try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         try #require(unsafe truncate(path, 0) == 0)
         try #require((Self.contents(at: path)[1]?.count ?? 0) > 0)
-        await db.close()
+        await db.closeGivingUpLostFiles()
         #expect(Self.contents(at: path)[1] == nil)
         #expect((Self.contents(at: path)[0]?.count ?? 0) > 0)
       }

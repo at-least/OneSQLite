@@ -14,8 +14,15 @@ final class Lane: Sendable {
     /// The writes called with `SQLiteWriteTurn.beforeOrdinaryWritesThatWait`, in the order called: none of `ordinaryJobs` is
     /// taken while one waits here, however long that is.
     var jobsBeforeOrdinary = FirstInFirstOut<@Sendable (Connection) -> Void>()
-    var takesCalls = true
+    /// The closes under way that wait here for the calls made before them: no call is taken meanwhile.
+    var closesUnderWay = 0
     var isClosed = false
+    var takesCalls: Bool { closesUnderWay == 0 && !isClosed }
+    var callsUnderWay = 0
+    var hasNoCall: Bool {
+      callsUnderWay == 0 && ordinaryJobs.isEmpty && jobsBeforeOrdinary.isEmpty
+    }
+    var awaitingTheEndOfTheCalls: [CheckedContinuation<Void, Never>] = []
     var openConnections: Int
     /// Those that no thread has taken yet: each thread takes one as it first wakes.
     var withoutAThread: [Connection]
@@ -70,16 +77,43 @@ final class Lane: Sendable {
     return connections
   }
 
+  /// Once for each close that begins, which either closes the lane or calls `takeCallsAgain()`.
   func stopTakingCalls() {
-    queue.withLock { $0.takesCalls = false }
+    queue.withLock { $0.closesUnderWay += 1 }
+  }
+
+  func takeCallsAgain() {
+    queue.withLock { $0.closesUnderWay -= 1 }
+  }
+
+  /// Returns once every call taken has ended, which none is after it that `stopTakingCalls()` came before.
+  func callsHaveEnded() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let haveEnded = queue.withLock { state in
+        if state.hasNoCall { return true }
+        state.awaitingTheEndOfTheCalls.append(continuation)
+        return false
+      }
+      if haveEnded { continuation.resume() }
+    }
+  }
+
+  /// What `work` gives on a connection's thread, once every call taken before has had its turn. No cancellation reaches it, and it runs
+  /// also where the lane takes no calls. Nil where the lane is closed.
+  func afterTheCalls<T: Sendable>(_ work: @escaping @Sendable (Connection) -> T) async -> T? {
+    await withCheckedContinuation { continuation in
+      let isTaken = queue.withLock { state in
+        guard !state.isClosed else { return false }
+        state.ordinaryJobs.append { continuation.resume(returning: work($0)) }
+        return true
+      }
+      if isTaken { ready.signal() } else { continuation.resume(returning: nil) }
+    }
   }
 
   func close() {
     let isFirstClose = queue.withLock { state in
-      defer {
-        state.takesCalls = false
-        state.isClosed = true
-      }
+      defer { state.isClosed = true }
       return !state.isClosed
     }
     if isFirstClose { for _ in 0..<threadCount { ready.signal() } }
@@ -177,12 +211,21 @@ final class Lane: Sendable {
     while true {
       let next: Next = queue.withLock {
         if let job = $0.jobsBeforeOrdinary.takeFirst() ?? $0.ordinaryJobs.takeFirst() {
+          $0.callsUnderWay += 1
           return .job(job)
         }
         return $0.isClosed ? .closed : .nothing
       }
       switch next {
-      case .job(let run): run(connection)
+      case .job(let run):
+        run(connection)
+        let waiting = queue.withLock { state in
+          state.callsUnderWay -= 1
+          guard state.hasNoCall else { return [CheckedContinuation<Void, Never>]() }
+          defer { state.awaitingTheEndOfTheCalls = [] }
+          return state.awaitingTheEndOfTheCalls
+        }
+        for continuation in waiting { continuation.resume() }
       case .nothing: break
       case .closed:
         connection.close()

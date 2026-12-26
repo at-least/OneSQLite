@@ -948,7 +948,7 @@ extension StatementTests {
         try tx.values("SELECT \"x\" FROM \"skipped\"")
       }
       #expect(skipped == [4], "the body caught the error, and what the trigger wrote is committed")
-      await db.close()
+      try await db.closeWithEveryFileThere()
     }
   }
 
