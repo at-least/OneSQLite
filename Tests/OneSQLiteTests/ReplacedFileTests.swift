@@ -451,6 +451,56 @@ import Testing
     }
   }
 
+  /// The writer notes which log and which `-shm` file it has by a look at their paths, and finds none there. The `-shm` file is one
+  /// for all connections of the process, so each reader finds none either. Without a reader nothing is held against what the writer
+  /// found.
+  @Test(arguments: ["-wal", "-shm"], [0, 4])
+  func anOpenIsRefusedWhereAFileBesideItsOwnGoesBeforeTheWriterHasNotedWhichItIs(
+    _ end: String, _ readers: Int
+  ) async throws {
+    try await withScratch { folder in
+      try requireVFSByFileName()
+      let path = try await killedDatabase(
+        VFSByFileName.actedOnOnceItsSharedMemoryIsOpen, holding: 1, in: folder)
+      VFSByFileName.once(in: folder) {
+        unsafe unlink(path + end) == 0 ? SQLITE_OK : SQLITE_IOERR
+      }
+      let refused = refusalAndLostLog(of: path, readers: readers)
+      let isTheLog = end == "-wal"
+      #expect(
+        try refused.words
+          == words(
+            isTheLog ? Self.logIsLost + Self.itsLogIsInTheFile : Self.sharedMemoryIsLost, at: path))
+      #expect(try refused.lostLog == (isTheLog ? lost(path, .copied) : nil))
+      #expect(try await rows(at: path) == [1])
+    }
+  }
+
+  @Test(arguments: [0, 4])
+  func anOpenThatFindsTheFilesBesideItsOwnIsTakenWhateverJournalTheFileHadBefore(_ readers: Int)
+    async throws
+  {
+    try await withScratch { folder in
+      let wait = SQLiteDatabase.busyTimeoutLeftOut
+      let new = folder.appending(path: "new.db").path
+      for file in [SQLiteFile.mustBeNew, .mustExist, .madeIfMissing] {
+        await (try SQLiteDatabase(path: new, file: file, readers: readers, busyTimeout: wait))
+          .close()
+      }
+      let killed = try await killedDatabase("killed.db", holding: 1, in: folder)
+      let inDelete = folder.appending(path: "delete.db").path
+      unsafe sqlite3_close_v2(
+        try otherConnection(
+          inDelete, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+          running: "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT"))
+      for path in [killed, inDelete] {
+        await
+          (try SQLiteDatabase(path: path, file: .mustExist, readers: readers, busyTimeout: wait))
+          .close()
+      }
+    }
+  }
+
   /// What the file and the log at the path were when a reader's first read met a file that is no database.
   enum LogAtThatRead: String, CaseIterable, CustomTestStringConvertible {
     case isThere = "the log is at its path"

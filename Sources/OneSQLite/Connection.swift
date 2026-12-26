@@ -953,7 +953,8 @@ struct ReadLimit: Sendable {
   /// As `itsLog`. SQLite deletes the file as the last connection of all closes, and so none that this one has open.
   private(set) var itsSharedMemory: FileIdentity?
 
-  /// What of the files beside the database's own is not one for all connections of an open.
+  /// What of the files beside the database's own is not one for all connections of an open, or was gone before the writer had noted
+  /// which it is.
   enum LostBeside { case log, sharedMemory }
 
   /// Asks the system alone, and takes no lock. The database's file first, then its log.
@@ -979,7 +980,7 @@ struct ReadLimit: Sendable {
   }
 
   /// For the writer of an open that is refused as its connections do not all have the file at `path`, or have it and not all one
-  /// `lost`. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
+  /// `lost`, or found none. The words say what was met, by one more look at the path, and what is safe whatever that was; the steps are
   /// README's alone.
   func refusalAsItsFileWasReplaced(
     _ path: String, orWhatIsBeside lost: LostBeside?, log: LogAtTheEnd

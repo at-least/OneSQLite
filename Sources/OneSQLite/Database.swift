@@ -106,12 +106,14 @@ public final class SQLiteDatabase: Sendable {
           throw .byAFirstRead(reader.refusalToOpen(path, for: error))
         }
       }
-      let logs = [writing.itsLog] + reading.map(\.itsLog)
-      guard logs.allSatisfy({ $0 == logs[0] }) else {
+      // the file is in WAL by here, so the writer has both open, whatever journal the file had before. One that it did not find at
+      // its path was gone before the look, and the `-shm` file, one for all connections of the process, was then found by none
+      guard let log = writing.itsLog, reading.allSatisfy({ $0.itsLog == log }) else {
         throw .asItWasReplaced(orWhatIsBeside: .log)
       }
-      let sharedMemories = [writing.itsSharedMemory] + reading.map(\.itsSharedMemory)
-      guard sharedMemories.allSatisfy({ $0 == sharedMemories[0] }) else {
+      guard let sharedMemory = writing.itsSharedMemory,
+        reading.allSatisfy({ $0.itsSharedMemory == sharedMemory })
+      else {
         throw .asItWasReplaced(orWhatIsBeside: .sharedMemory)
       }
     } catch {
@@ -141,7 +143,8 @@ public final class SQLiteDatabase: Sendable {
     /// What the writer's own checks found with its log open: that the file is damaged or no database. The error is told where that
     /// log is at its path, and SQLite's failure in it, which says so, forbids a copy of a log that is lost.
     case byTheWritersFirstRead(SQLiteError, SQLiteFailure)
-    /// Not all connections have the file at the path, or have it and not all one of what is beside it.
+    /// Not all connections have the file at the path, or have it and not all one of what is beside it, or the writer did not find
+    /// at its path what it has open there.
     case asItWasReplaced(orWhatIsBeside: Connection.LostBeside?)
 
     /// What a connection's own checks found, before any other is asked.
