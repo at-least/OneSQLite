@@ -812,7 +812,7 @@ struct ReadLimit: Sendable {
     _ path: String, file: SQLiteFile, busyTimeout: Duration
   ) throws(SQLiteError) {
     guard let resolved = FileLayer.resolved(path), !FileLayer.holdsSomething(at: resolved),
-      let words = FileLayer.wordsOfANameTooLong(path)
+      let words = FileLayer.wordsOfANameTooLong(path), let why = FileLayer.whyANameIsTooLong(path)
     else { return }
     let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved))
     var found = stat()
@@ -825,7 +825,7 @@ struct ReadLimit: Sendable {
     throw Self.refusedToOpen(
       path, log: log,
       saying:
-        "\(words). An empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log))",
+        "an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order\(pathsOfTheSteps(log: log)). Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, \(FileLayer.shorterNameThatIsEnough): no database can be made at this one, as \(why)",
       busyTimeout: busyTimeout)
   }
 

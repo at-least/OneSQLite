@@ -176,7 +176,9 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
-  /// No database can be made there, and the words are not to have the file deleted or a program ended.
+  /// No database can be made there, and the words are not to have the file deleted, a program ended, or the file renamed before the
+  /// steps are taken: a program that opens it by the new name writes one file beside a program that has it open still, each with
+  /// a log of its own. So what the length asks for comes last.
   @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew], [248, 251, 255])
   func anEmptyFileWithALongNameIsRefusedForTheNameWithTheStepsOfAnEmptyFileWhereOneIsToBeMade(
     _ file: SQLiteFile, _ length: Int
@@ -189,7 +191,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "cannot open `\(path)`: the name of the file has \(length) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough. An empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call F is `\(path)`, and the path they call L is `\(path)-wal`"
+          == "cannot open `\(path)`: an empty file is at the path, and can be what is left of a database: if one was there, or if you do not know, a program may still have it open, and a wrong step now loses rows. Delete nothing, do not rename the file before the steps have been taken, let no program start that opens this path, end none that may still have that database open, and go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order; the path they call F is `\(path)`, and the path they call L is `\(path)-wal`. Once they are taken, or where no database ever was at this path, give a path whose last name is shorter, for which 8 bytes less are always enough: no database can be made at this one, as the name of the file has \(length) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes"
       )
       #expect(
         try FileManager.default.contentsOfDirectory(atPath: folder.path)

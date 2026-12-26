@@ -58,8 +58,18 @@ package enum FileLayer {
   }
 
   /// What to say of a path whose last name leaves no room for `-journal` after it, by which SQLite makes a file beside a new
-  /// database. Nil where it does. A database that is there and in WAL mode is opened all the same where `-wal` has room.
+  /// database, and what to do about it. Nil where it does. A database that is there and in WAL mode is opened all the same where
+  /// `-wal` has room.
   static func wordsOfANameTooLong(_ path: String) -> String? {
+    whyANameIsTooLong(path).map {
+      "\($0): give the file a shorter name, \(shorterNameThatIsEnough)"
+    }
+  }
+
+  static let shorterNameThatIsEnough = "for which 8 bytes less are always enough"
+
+  /// `wordsOfANameTooLong` without the way out, which would be wrong where a file is there that may not be renamed yet.
+  static func whyANameIsTooLong(_ path: String) -> String? {
     guard let full = resolved(path) else { return nil }
     var found = stat()
     guard unsafe lstat(Self.path("-journal", beside: full), &found) != 0,
@@ -67,7 +77,7 @@ package enum FileLayer {
     else { return nil }
     let name = full.dropLast().reversed().prefix { $0 != CChar(UInt8(ascii: "/")) }
     return
-      "the name of the file has \(name.count) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes: give the file a shorter name, for which 8 bytes less are always enough"
+      "the name of the file has \(name.count) bytes, and SQLite makes files beside it with -journal, -wal and -shm after that name, which is then longer than the file system takes"
   }
 
   /// Whether `path` is relative and the folder that it is relative to is gone, also where another has its name now. SQLite
