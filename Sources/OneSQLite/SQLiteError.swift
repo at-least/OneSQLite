@@ -186,8 +186,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// False also of a folder, a pipe and a device, which `.mustExist` and `.madeIfMissing` refuse by `cannotOpen` with the code 21.
   public var isNotADatabase: Bool { code == SQLITE_NOTADB }
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
-  /// statement that reads them, so inside `cannotOpen` or `failed`. True also where a full-text index does not fit the table
-  /// that has its texts, with the `extendedCode` 267: the file may be whole then, and the error's words say how to find out.
+  /// statement that reads them, so inside `cannotOpen` or `failed`, or inside `cannotWriteCopy` where a copy met them. True also
+  /// where a full-text index does not fit the table that has its texts, with the `extendedCode` 267: the file may be whole then,
+  /// and the error's words say how to find out.
   public var isCorrupt: Bool { code == SQLITE_CORRUPT }
   /// A foreign key refused a statement, or a commit: that of a key that is deferred, whose failure has the step `commit`. It
   /// is inside `SQLiteError.constraint`. The code does not say so in every case: where a key with RESTRICT refuses the change
@@ -265,8 +266,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// A write inside the closure of `tx.forEachRow` to a table that the closure's rows come from, by the statement itself, a
   /// trigger or a foreign key's action. Also an ALTER TABLE of it, and the DROP of a view among them. Nothing of it ran.
   ///
-  /// `table` is nil where a PRAGMA gives the rows, as `PRAGMA foreign_key_check` does: every write is refused then, as SQLite
-  /// does not say which tables a PRAGMA reads.
+  /// Where the statement writes several tables that are read, `table` is the one that it names itself if that is one of them, and
+  /// else the first by the bytes of its name. `table` is nil where a PRAGMA gives the rows, as `PRAGMA foreign_key_check` does:
+  /// every write is refused then, as SQLite does not say which tables a PRAGMA reads.
   case writeOfWhatIsRead(sql: String, table: String?, readBy: String)
   case notOneColumn(sql: String, columns: [String])
   case nothingInserted(sql: String)
