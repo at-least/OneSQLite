@@ -291,6 +291,55 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
+## Show an error to a person
+
+The words of a `SQLiteError`, its `description` and its `localizedDescription` alike, are for whoever runs or mends the
+program: they name files, statements and steps. **They go whole into the program's log, and onto no screen of a person who only
+uses the program.** That person can take none of the steps, and needs words of the app's own, by the kind of the trouble:
+
+```swift
+import OneSQLite
+
+enum Trouble {
+  case filesChangedDuringTheOpen, lost, noDatabase, damaged, indexDoesNotFit, heldByAnother, disk
+  case other
+}
+
+/// The first kind that is so, in this order: an open whose files changed can have the code of another kind beside that.
+func trouble(of error: SQLiteError) -> Trouble {
+  switch error {
+  case .noFile, .emptyFile, .logWithoutDatabase: return .lost
+  case .busy: return .heldByAnother
+  case .cannotOpen(_, _, let failure), .failed(let failure), .cannotWriteCopy(_, let failure):
+    if failure.filesChangedDuringTheOpen { return .filesChangedDuringTheOpen }
+    if failure.isNotADatabase { return .noDatabase }
+    if failure.extendedCode == 267 { return .indexDoesNotFit }
+    // 522: the log or the file is shorter than it has to be, as where something deleted, moved or cut it
+    if failure.isCorrupt || failure.extendedCode == 522 { return .damaged }
+    switch failure.code {
+    case 5, 15: return .heldByAnother
+    // may not be written, failed as it was read or written, and full
+    case 8, 10, 13: return .disk
+    default: return .other
+    }
+  default: return .other
+  }
+}
+```
+
+- `.filesChangedDuringTheOpen`, `.lost`, `.noDatabase` and `.damaged`: rows can be lost by a wrong step now, and a database that is
+  open can lose its files with no error at all, which `db.lostFiles()` tells. **Where the database cannot be made again from
+  elsewhere, the app's words never tell the person to delete anything, to install the app anew or to start it again before the
+  steps were taken** that the error's words link to. They say that the data cannot be opened now, that nothing is to be deleted,
+  and whom to ask, who then reads the log.
+- *A store that can be made again*, as a cache, needs no steps for these four: the program makes it anew by itself, at a new path,
+  where no file and no log of the old one is and no other program has it open, and the person needs no word of it.
+- `.indexDoesNotFit`: the search does not work, and the rows may all be there. The error's words say how to find that out.
+- `.heldByAnother`: another connection, of this program or another one, has the database. The person may try again.
+- `.disk`: the disk is full, fails, or may not be written. It is told so, and tried again once that is mended.
+- `.other`: most are a mistake in the program, which nobody mends by trying again. Of an open it is the path or the system, as the
+  log says: a folder that is not there, a file that this program may not write, too many open files, no thread.
+
 ## Remove a text from the file and its log
 
 A write that deletes or replaces a text writes zeros where it stood, in its row, in every index and in the further pages

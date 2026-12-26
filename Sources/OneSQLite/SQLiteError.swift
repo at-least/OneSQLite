@@ -263,6 +263,9 @@ public enum SQLiteInsertTarget: Hashable, Sendable {
 }
 
 /// A body's own errors pass through `read` and `write` as they are.
+///
+/// It is a `LocalizedError` for a program's log, and not for a screen: without that `localizedDescription` gives a number, by which
+/// nobody who reads the log can tell what happened. `errorDescription` says for whom the words are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
   case busy(SQLiteFailure)
   case constraint(SQLiteFailure)
@@ -607,6 +610,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 }
 
 extension SQLiteError {
+  /// The words of `description`, which are for whoever runs or mends the program, and go whole into its log. An app shows them to
+  /// no person who only uses it, and so neither `localizedDescription`, which gives them: it says words of its own by the kind of
+  /// the trouble, as README's "Show an error to a person" tells the kinds apart.
+  ///
   /// - Complexity: O(n) in the columns, the foreign keys or the violations the error holds.
   public var errorDescription: String? { description }
 }
