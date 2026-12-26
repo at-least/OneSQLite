@@ -128,7 +128,9 @@ private func notADatabase(_ file: String) -> String {
           == "cannot open `\(path)`: written out from `/`, with every link in it followed, the path has \(length) bytes, and SQLite takes no more than 504: give one that is shorter from `/` on. Where a database is there already, move or rename it by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved"
       )
       guard case .cannotOpen(path, nil, _) = refused else {
-        Issue.record("want SQLiteError.cannotOpen with the path and no log")
+        Issue.record(
+          "SQLiteDatabase(path: \(path), file: .\(file)) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path and no log"
+        )
         return
       }
       let home = URL(filePath: path).deletingLastPathComponent().path
@@ -343,7 +345,9 @@ private func notADatabase(_ file: String) -> String {
                 == "cannot open `app.db`: the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now. If no database was in the deleted folder, give an absolute path, by the steps of https://github.com/at-least/one-sqlite#before-you-open-a-database-that-was-moved where the database was moved or renamed. If one was, or if you do not know, a program may still have it open, and a wrong step now loses rows: make no file in its place, end no program that may still have it open, go by the steps of https://github.com/at-least/one-sqlite#an-empty-file-without-a-log in their order, and give an absolute path once they are taken"
             )
             guard case .cannotOpen("app.db", nil, let failure) = refused else {
-              Issue.record("the open as .\(file) threw no SQLiteError.cannotOpen without a log")
+              Issue.record(
+                "SQLiteDatabase(path: \"app.db\", file: .\(file)) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path and no log"
+              )
               continue
             }
             #expect(failure.step == .openCheck)
@@ -574,7 +578,9 @@ private func notADatabase(_ file: String) -> String {
       }
       #if os(Linux)
         guard case .cannotOpen(path, _, let failure) = refused else {
-          Issue.record("want cannotOpen: \(refused.map { "\($0)" } ?? "no SQLiteError")")
+          Issue.record(
+            "SQLiteDatabase(path: \(path), file: .mustBeNew) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+          )
           return
         }
         #expect(failure.code == 14)
@@ -630,7 +636,9 @@ private func notADatabase(_ file: String) -> String {
           == "SQLite cannot open `\(path)` (14): Permission denied; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       )
       guard case .cannotOpen(path, let log, _) = refused else {
-        Issue.record("want SQLiteError.cannotOpen with the path")
+        Issue.record(
+          "SQLiteDatabase(path: \(path), file: .mustBeNew) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
         return
       }
       #expect(log == (try realPath(URL(filePath: shut)) + "/new.db-wal"))
