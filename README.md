@@ -1465,10 +1465,11 @@ without one. Then ask it for its rows as any other.
      key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other.
    - Where the answer has a line that begins with `-- not all readers`, the row can be missing in it, or an answer that
      differs. Once for each key is enough only where it has none, as all four were asked then. There are two such lines:
-     - `-- not all readers were asked at once` tells of a reader that another read held: end the other reads, and ask for
-       this key again. The line is gone then.
+     - `-- not all readers were asked at once` tells of a reader whose read did not begin within a second, as another read
+       held it, or as it waited for a lock of another program: end the other reads, and ask for this key again. Where the
+       line still comes with no other read under way, go on as the next point says of its line.
      - `-- not all readers are known to be asked` tells of calls that failed before their read began, as they do in a reader
-       that lacks the first page of the file. Such a reader gives no row at all, whatever it has in its memory, and no call
+       that lacks the first page of the file, and where the call was cancelled or met a lock. Such a reader gives no row at all, whatever it has in its memory, and no call
        says which one it met. Where two or more are so, the line stays however often you ask. End the other reads, ask ten
        times in all for each key whose answer has this line, also where a row came, keep each different answer, and go on.
        That a reader which can give the row was met by none of these calls is unlikely then, and not proven: tell the owner
