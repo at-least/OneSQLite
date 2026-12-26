@@ -53,6 +53,7 @@ import Testing
       let count = db.readerCount
       let unsettled = DispatchGroup()
       for _ in 0..<count { unsettled.enter() }
+      let end = DispatchTime.now() + 10
       await withTaskGroup(of: Void.self) { group in
         for task in 0..<count {
           group.addTask {
@@ -82,8 +83,16 @@ import Testing
                   return $0.begun.contains(task)
                 }
                 if hasBegun { return }
-                // all others were held by then, so it was the one left that cannot begin
-                if isLast { return unsettled.leave() }
+                // by the pages that a reader has it cannot begin, now and at each later call. All others were held by then, so it
+                // was the one left. Any other error says nothing of that reader: a lock passes, and a call that is cancelled met none
+                if isLast, case SQLiteError.failed(let failure) = error,
+                  failure.isNotADatabase || failure.isCorrupt || failure.extendedCode == 522
+                {
+                  return unsettled.leave()
+                }
+                // asking on is of no use, or takes long, as where each call waits its whole time for a lock
+                if case SQLiteError.closed = error { break }
+                if error is CancellationError || .now() > end { break }
               }
             }
             asked.withLock { $0.gaveUp = true }
@@ -342,6 +351,52 @@ import Testing
         awaiting: "an answer of askEachReader with the row that one reader has")
       #expect(answer.contains { $0.hasPrefix(Self.notKnown(1)) }, "\(answer)")
       #expect(!answer.contains(Self.notAll), "no other read is under way: \(answer)")
+    }
+  }
+
+  /// Its call fails before its read began, as that of a reader that cannot begin does, and says nothing of the reader, which has the
+  /// row. The three others wait a second for it: where that is over before the cancellation comes, the answer has its line by that.
+  @Test func anAnswerSaysThatAReaderMayNotHaveBeenAskedWhereTheCallThatWaitedForItWasCancelled()
+    async throws
+  {
+    try await withScratch { folder in
+      let (path, backup) = (folder.appending(path: "test.db").path, folder.appending(path: "old"))
+      let db = try await freshDatabase(folder)
+      try await db.writeCopy(to: backup.path)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      try await db.emptyWriteAheadLog()
+      let answer = try await withReadersHeld(
+        1, of: db,
+        eachAfter: { tx in
+          let read = try tx.values(SQL(trusted: Self.row)) as [String]
+          try #require(read == ["7"])
+        }
+      ) {
+        let file = try FileHandle(forWritingTo: URL(filePath: path))
+        try file.truncate(atOffset: 0)
+        try file.write(contentsOf: Data(contentsOf: backup))
+        try file.close()
+        let asking = Task { await Program().askEachReader(of: db, Self.row) }
+        // a read finds no reader free once the other three have begun theirs
+        var isNoneFree = false
+        try await until(
+          { isNoneFree },
+          after: {
+            do { try await db.read(within: .milliseconds(20)) { _ in } } catch SQLiteError.timedOut
+            {
+              isNoneFree = true
+            }
+          }, awaiting: "the three readers that are not held to have a read of askEachReader each")
+        asking.cancel()
+        return await asking.value
+      }
+      #expect(!answer.contains("7"))
+      #expect(
+        answer.contains { $0.hasPrefix("-- not all readers") },
+        "the answer that lacks the row: \(answer)")
+      await db.close()
+      #expect(
+        await Program().askEachReader(of: db, Self.row).contains { $0.hasPrefix(Self.notKnown(0)) })
     }
   }
 

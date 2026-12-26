@@ -423,6 +423,7 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
     let count = db.readerCount
     let unsettled = DispatchGroup()
     for _ in 0..<count { unsettled.enter() }
+    let end = DispatchTime.now() + 10
     await withTaskGroup(of: Void.self) { group in
       for task in 0..<count {
         group.addTask {
@@ -452,8 +453,16 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
                 return $0.begun.contains(task)
               }
               if hasBegun { return }
-              // all others were held by then, so it was the one left that cannot begin
-              if isLast { return unsettled.leave() }
+              // by the pages that a reader has it cannot begin, now and at each later call. All others were held by then, so it
+              // was the one left. Any other error says nothing of that reader: a lock passes, and a call that is cancelled met none
+              if isLast, case SQLiteError.failed(let failure) = error,
+                failure.isNotADatabase || failure.isCorrupt || failure.extendedCode == 522
+              {
+                return unsettled.leave()
+              }
+              // asking on is of no use, or takes long, as where each call waits its whole time for a lock
+              if case SQLiteError.closed = error { break }
+              if error is CancellationError || .now() > end { break }
             }
           }
           asked.withLock { $0.gaveUp = true }
