@@ -963,18 +963,20 @@ other programs that have the database open and keeps the rest out. Then go by th
   program runs as, and `600` until the owner of the data says otherwise.
 - *There are `.sql` files.* They are the answers of steps 2 to 7 of "Have a running program give its rows" below. Where
   another program has the database open, have that one give its rows by those steps too, before it is ended. Then take step 8
-  there, and leave out what it asks of the program that has ended: `-readers.sql` is what it calls the file of step 6, and
+  there, up to its database of the rows alone, and come back here with that before you go on to "Write copied rows into a
+  backup". Leave out what it asks of the program that has ended: `-readers.sql` is what it calls the file of step 6, and
   `-last.sql` has the answers of step 7. A `.db` file that the program told of is one answer more, which can lack rows without
   a word. Rows that are still missing can be in the file and the log at the path, which the end left as they were, and where the
   file was moved away, in that one and the log beside it: look for it as step 4 of "A log without its database" says, also where
   you miss no row, as you may not know of one. "Read the
-  rows out of a damaged file" below gives them out of a copy of the two, in its `rows.db`. Show the owner of the data each row
-  there whose key no program gave, and each that has other values than a program gave under the same key. Show them too each
-  row that a program gave and whose key `rows.db` lacks: it can have been deleted since, and the older file still have it.
+  rows out of a damaged file" below gives them out of a copy of the two, in the file with which it ends. Show the owner of the
+  data each row there whose key no program gave, and each that has other values than a program gave under the same key. Show them
+  too each row that a program gave and whose key that file lacks: it can have been deleted since, and the older file still have it.
   Write those that they want into the database of the rows alone, and take out of it those that they say were deleted, before
   you go on with it. The backup can have a deleted row too: delete each of these also from the copy of the backup that step 2
   of "Write copied rows into a backup" makes, once its rows are written. Then take steps 3 and 5 of "A log without its
-  database".
+  database", and in step 5 the point on a program that gave rows by reads, with the database of the rows alone and the backup of
+  the owner: the file with which "Read the rows out of a damaged file" ended is not the one that goes to `F`.
 - *There is neither*, or the program told of no copy and the `.sql` files have no `INSERT`: it had nothing more to give, or no
   time, or no folder that it could write, which its messages say. Take step 2 as for a program that has ended.
 
@@ -1002,7 +1004,9 @@ other programs that have the database open and keeps the rest out. Then go by th
    a new file of 4096 bytes, in a copy of which, in a new folder, `sqlite3` shows no table by `.tables`.
    - Look at `L` first. **Where a log with bytes is there, move neither away for this**: a young database looks the same by
      its file alone, as its tables and rows are all in its log still. A program that opened the path after the files were
-     lost can have written them, also where it has ended, and confirmed them. Copy the two together to a new folder, make a
+     lost can have written them, also where it has ended, and confirmed them. Where no file is at `F`, or an empty one, do not open that log with `sqlite3`, which shows nothing of it and
+     deletes it: copy it to a new folder, and take what is said here of its rows once a step below has had them read out. Where a
+     file with bytes is at `F`, copy the two together to a new folder, make a
      second copy of that, open it with `sqlite3`, and show the owner of the data its rows before a step below moves the two:
      they say whether they want them beside those of the running programs. Where they do, "Join two databases that each have
      rows" below says how.
@@ -1096,9 +1100,10 @@ other programs that have the database open and keeps the rest out. Then go by th
      **Where the log or the `-shm` file was lost while the file was at `F`, where a program opened the file under the name or in
      the folder that it has now, or where nobody can say, have each program that has the database open give both before you end it, also where a step there would end it without**: every key and then a copy to
      a new path, by the steps 1 to 8 of "Have a running program give its rows" below, up to where step 8 ends the program. The
-     copy is asked for where step 8 says so, and not before. Write the rows that the owner of the data chose there into the
+     copy is asked for where step 8 says so, and not before. Where its log was deleted, take that out of it before you ask, and
+     once more after, as step 2 of "A log without its database" and step 8 there say. Write the rows that the owner of the data chose there into the
      database of the rows alone, and keep that. The program's file, though it was renamed or deleted since, can lack rows that
-     the program's memory still has. Then go on with the step there.
+     the program's memory still has. Then go on with that section where you were in it, or from the step named above where you had not begun it: it says when the program is ended.
 
      **Before you open the database again, compare what you are about to open with these answers too**, also where you have
      put it at the path already. Copy the file, with the log and the journal that go with it, to a new folder, and look at it
@@ -1111,9 +1116,12 @@ other programs that have the database open and keeps the rest out. Then go by th
      `PRAGMA journal_mode = DELETE`, which writes the log into it. Then take "Write copied rows into a backup" below, with that
      copy as the backup.
 
-     **The file that you end with has its log in it already. An old log or a journal beside it takes the added rows out again,
-     or damages it, without a word.** So put it at the path in this one way, whichever step you came from, and in place of what
-     that step says of a file and a log at the path:
+     **Where it lacks none, and you have added no row, go on with the step there as it stands**, with the file and with the log
+     that it has you put beside it: that log can have rows that the file alone lacks. What follows is not for you then.
+
+     **The file to which you added rows has its log in it already. An old log or a journal beside it takes the added rows out
+     again, or damages it, without a word.** So put that file at the path in this one way, whichever step you came from, and in
+     place of what that step says of a file and a log at the path:
      - Move what is at `F`, at `L`, and at `F` with `-journal` after it to a new folder, also what you have put there yourself,
        as by step 4 of "A log without its database". Put none of them back.
      - Copy the file to `F`, with nothing beside it.
@@ -1458,10 +1466,11 @@ mounted, the database is whole on it, and these steps would make another one in 
      - Where the program's log was not deleted, end the programs. No row is lost by that: the log stays where it is, also one
        that was renamed with the file.
      - Where you took its log out, copy the file from where it is now to the folder of that log, under the name of `F`, and
-       compare the copy with it by `sudo cmp`. The two are one thing, and that copy counts as the very file. Then run
+       compare the copy with it by `sudo cmp`. The two are one thing, and that copy counts as the very file, but where a program
+       wrote to the file after that log was lost: the second point of step 4 is for it then. Then run
        `sudo kill -KILL <pid>` for every program that has this file open.
    - *The file was deleted, or moved to another volume, which deletes it here.* The copy that you took out counts as the very
-     file of step 4. Run `sudo kill -KILL <pid>` for every program that has this file open, as what they would write now is
+     file of step 4, but where a program wrote to it after its log was lost, as above. Run `sudo kill -KILL <pid>` for every program that has this file open, as what they would write now is
      not in it.
    - *The file was emptied.* The programs alone can still give its rows. Where you stopped them to take a log out, run
      `sudo kill -CONT <pid>` for each, keep that log, and put it beside no file. Take "Have a running program give its rows"
@@ -1483,7 +1492,8 @@ mounted, the database is whole on it, and these steps would make another one in 
      file that was put at `F` later.
    - It is no longer the very file where it was emptied, also where the end of a program wrote the log into it, or where a
      program wrote to it without its log: one that opened it under another name, or one that opened it at `F` after the log
-     was lost from `L`. **Of a file that was written to without its log, that log can have rows that the file lacks**, and the
+     was lost from `L`. Where nobody can say whether one did, take it as the very file: the comparison before the database is
+     opened again, which is said above these steps, shows what it lacks. **Of a file that was written to without its log, that log can have rows that the file lacks**, and the
      two together can be damaged. The log is the one that was left behind at `L`, or the lost one, which you took out of a
      program or found under another name. Count a file as such a one also where two logs have bytes: one beside it, with its
      new name and `-wal` after that, and one at `L`. Once no program has the database open, do these in turn:
@@ -1545,7 +1555,8 @@ mounted, the database is whole on it, and these steps would make another one in 
    - Move what is at `F` and what is at `L` to a new folder, and never put the log of step 1 back.
    - Where you have a file in which you joined two databases, to which you added the rows of a log that does not fit it, or
      into which its own log was written and that says `ok` by `PRAGMA integrity_check`, copy it to `F` as it is, without a
-     log, and add no backup to it. Of the next four points take none.
+     log, and add no backup to it. Of the next four points take none. **But where a program gave rows by reads that this file
+     lacks**, take the next point first, with this file as the backup there, and copy the file that you have then.
    - Where a program gave rows by reads, take "Write copied rows into a backup" below, also where it gave a copy too, and
      copy the file that you have then to `F`.
    - Where a program gave a copy by `db.writeCopy(to:)`, and none gave rows by reads, that copy is the newest file that you
@@ -1993,8 +2004,8 @@ without one. Then ask it for its rows as any other.
      other error it is still open.
    - With this package read each key in a `write` of its own, from the highest key down, and catch the error outside of it: a
      `write` in which a read failed throws at its end.
-4. **Of a file or a log that was emptied, cut or written over, or a log that programs with different `-shm` files wrote
-   into, read every key that there can be.** To learn those of the backup, open a copy of it in a new folder with `sqlite3`.
+4. **Of a file or a log that was emptied, cut or written over, of a log that programs with different `-shm` files wrote into,
+   and in each other case but that of a file whose tables step 3 has you read whole, read every key that there can be.** To learn those of the backup, open a copy of it in a new folder with `sqlite3`.
    Read the tables with the fewest rows first, and in each the keys that the backup lacks before the others: what is read
    takes the place of other rows in the memory of the connection.
    - In a table with an INTEGER PRIMARY KEY, read each number from `SELECT max("id") FROM "t"` down to the `min`, which can
@@ -2018,8 +2029,8 @@ without one. Then ask it for its rows as any other.
    table's own key gave no row and no error, the row was deleted, or the file was written over and what stands there now lacks
    it: after steps 6 and 7 ask the owner of the data which.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that
-   mostly reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log
-   that was emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
+   mostly reads has its rows in their memory, and not in that of the connection that writes. This is for each program that the
+   second point before these steps sends here: also where the log or the `-shm` file was lost while the file was at its path.
    - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of each
      key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other. The last
      point of this step says when every other key is asked for too, after these. Write the key as a line of its own before
@@ -2090,7 +2101,8 @@ without one. Then ask it for its rows as any other.
    for one, show the owner both. Where it has no way to, or that fails, or gives without an error no more than the backup has,
    the rows that you read are all that it gives.
 
-   **Then end the program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not
+   **Then end the program**, unless the step that sent you here says only to go this far: go back to that one then, which says when
+   it is ended. What it writes after your reads is lost. Where you took a deleted log out of it before, do not
    end it yet: take that log out once more, in the same way and to another new folder, as the program may have written since,
    and then run `sudo kill -KILL <pid>`. Otherwise end it by its own way or by `sudo kill <pid>`. Then write the rows that the
    owner chose into the database of the rows alone, and go on after step 1 of "Write copied rows into a backup" with it.
@@ -2399,7 +2411,8 @@ each have rows" below.
    before the log was taken away, where there is one. Where nobody knows whether one of these is so, nobody knows when they
    parted: count no backup and no file as one from before, and ask the owner of each key that both have, as is said there.
    In place of step 1 there, do this: copy the backup to a new folder, with the log and the journal that were kept with it,
-   but never with the log whose rows are in the database of step 1 here. Open the copy, give it
+   but never with the log whose rows are in the database of step 1 here. Where the backup is a copy into which a step has had you
+   write its own log, it is right as it is. Open the copy, give it
    `PRAGMA journal_mode = DELETE`, which answers `delete`, and end `sqlite3`. That copy is A. The database of step 1 here is
    one file already, and is B as it is. What the next paragraph says of zeros holds for the rows of B there too. Then go on
    to step 3. The backup is here also the file that the step which sent you names as one, whether or not the owner has
