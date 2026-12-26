@@ -62,8 +62,29 @@ import Testing
   /// A test may run a program for long that writes its values into its SQL.
   @Test func ofStatementsNotedForATestNoMoreAreHeldThanAThousandAndTheOneTooMany() {
     let notes = StatementNotes()
-    for n in 1...3_000 { notes.note("SELECT \(n)", pieces: ["SELECT \(n)"], binds: []) }
+    for n in 1...3_000 { _ = notes.note("SELECT \(n)", pieces: ["SELECT \(n)"], binds: []) }
     #expect(notes.inOrder.map(\.sql) == (1...1_001).map { "SELECT \($0)" })
+  }
+
+  /// The count of a statement goes on by itself in every program, and is taken away at the end of each run while a test asks.
+  @Test func stepsAreTakenWhileATestAsksForThemAndNeitherBeforeNorAfter() async throws {
+    try await withScratch { folder in
+      let connection = try writer(in: folder)
+      defer { connection.close() }
+      let sql = "UPDATE \"t\" SET \"x\" = 1"
+      try run(sql, on: connection)
+      let ofOneRun = try #require(connection.takeSteps(ofKept: sql))
+      #expect(ofOneRun > 0)
+      for _ in 1...2 { try run(sql, on: connection) }
+      #expect(connection.takeSteps(ofKept: sql) == 2 * ofOneRun)
+      #expect(connection.beginNotingStatements())
+      try run(sql, on: connection)
+      #expect(connection.takeSteps(ofKept: sql) == 0)
+      let notes = try #require(connection.endNotingStatements())
+      #expect(notes.inOrder.map(\.steps) == [ofOneRun])
+      for _ in 1...2 { try run(sql, on: connection) }
+      #expect(connection.takeSteps(ofKept: sql) == 2 * ofOneRun)
+    }
   }
 
   /// SQLite prepares a kept statement again at its step when the schema changed since: its columns are read after.

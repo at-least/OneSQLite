@@ -41,7 +41,7 @@ let package = Package(
   products: [
     .library(name: "OneSQLite", targets: ["OneSQLite"]),
     // for the tests of a program that uses the package: what its database's files hold, a call that waits for a
-    // lock, an open whose log is lost meanwhile, the statements that ran and their plans
+    // lock, an open whose log is lost meanwhile, the statements that ran, their plans and their steps
     .library(name: "OneSQLiteTesting", targets: ["OneSQLiteTesting"]),
   ],
   targets: [

@@ -73,6 +73,7 @@ import Testing
       func stopWork() async {}
       func tellAPerson(_ message: String) async {}
       func deleteOldNotes(in db: SQLiteDatabase) async throws {}
+      func makeNotes(old: Int, new: Int, in db: SQLiteDatabase) async throws {}
       """
     private static let database = """
       import OneSQLite
