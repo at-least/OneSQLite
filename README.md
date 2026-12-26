@@ -409,37 +409,65 @@ func saveIfAFileIsLost(from db: SQLiteDatabase, into folder: String) async throw
   import OneSQLite
   import Synchronization
 
-  /// What the readers of `db` give for one statement, and a line that begins with `--` for each that failed, and where not all
-  /// were asked. A row that one of them alone has in its memory is among it where no such line says that not all were asked.
+  /// What the readers of `db` give for one statement, and a line that begins with `--` for each failure, and where a reader may
+  /// not have been asked. A row that one of them alone has in its memory is among it where no line begins with `-- not all
+  /// readers`. A reader that cannot begin a read, as one that lacks the first page of the file, has its `-- a reader failed`.
   func askEachReader(of db: SQLiteDatabase, _ statement: String) async -> Set<String> {
-    let begun = DispatchGroup()
-    let wereAll = Mutex(true)
-    for _ in 0..<db.readerCount { begun.enter() }
-    var said = await withTaskGroup(of: [String].self) { group in
-      for _ in 0..<db.readerCount {
+    struct Asked {
+      var said: Set<String> = []
+      /// The tasks whose read has begun. Each holds its reader until all are settled, so each has another one.
+      var begun: Set<Int> = []
+      var gaveUp = false
+    }
+    let asked = Mutex(Asked())
+    let count = db.readerCount
+    let unsettled = DispatchGroup()
+    for _ in 0..<count { unsettled.enter() }
+    await withTaskGroup(of: Void.self) { group in
+      for task in 0..<count {
         group.addTask {
-          do {
-            return try await db.read { tx in
-              begun.leave()
-              // none ends before all have begun, so that each has a reader of its own; a second is for one that cannot begin
-              if begun.wait(timeout: .now() + 1) == .timedOut { wereAll.withLock { $0 = false } }
-              return try tx.values(SQL(trusted: statement)) as [String]
+          // a reader that cannot begin is free again at once, and can be given the next call too, so a task asks on
+          for _ in 1...100 {
+            let isLast = asked.withLock { $0.begun.count == count - 1 }
+            do {
+              let answer = try await db.read { tx in
+                asked.withLock { _ = $0.begun.insert(task) }
+                unsettled.leave()
+                // a second is for a task whose call still waits, as another read holds a reader
+                if unsettled.wait(timeout: .now() + 1) == .timedOut {
+                  asked.withLock {
+                    _ = $0.said.insert(
+                      "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
+                    )
+                  }
+                }
+                return try tx.values(SQL(trusted: statement)) as [String]
+              }
+              return asked.withLock { $0.said.formUnion(answer) }
+            } catch {
+              // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
+              let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+              let hasBegun = asked.withLock {
+                $0.said.insert("-- a reader failed: \(words)")
+                return $0.begun.contains(task)
+              }
+              if hasBegun { return }
+              // all others were held by then, so it was the one left that cannot begin
+              if isLast { return unsettled.leave() }
             }
-          } catch {
-            // on one line, as the error can name a statement of several, of which `--` makes only the first a comment
-            let words = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
-            return ["-- a reader failed: \(words)"]
           }
+          asked.withLock { $0.gaveUp = true }
+          unsettled.leave()
         }
       }
-      return await group.reduce(into: Set<String>()) { $0.formUnion($1) }
     }
-    if !wereAll.withLock({ $0 }) {
-      said.insert(
-        "-- not all readers were asked at once: end the other reads, and ask again, one call after the other"
-      )
+    return asked.withLock {
+      $0.gaveUp
+        ? $0.said.union([
+          "-- not all readers are known to be asked: \($0.begun.count) of \(count) began a read, and a call that fails before that does not say which reader it met: end the other reads, and ask ten times in all, as another call can meet another reader"
+        ])
+        : $0.said
     }
-    return said
   }
   ```
 
@@ -1426,9 +1454,16 @@ without one. Then ask it for its rows as any other.
    emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
    - End the program's own reads first, as a reader that another read holds cannot be asked. Then give the statement of each
      key of step 5 to `askEachReader` of "Watch the files of an open database" above, one call after the other.
-   - Where the answer has the line `-- not all readers were asked at once`, the row can be missing in it, or an answer
-     that differs: end the other reads, and ask for this key again. Once for each key is enough only where the answer has
-     no such line, as all four were asked then.
+   - Where the answer has a line that begins with `-- not all readers`, the row can be missing in it, or an answer that
+     differs. Once for each key is enough only where it has none, as all four were asked then. There are two such lines:
+     - `-- not all readers were asked at once` tells of a reader that another read held: end the other reads, and ask for
+       this key again. The line is gone then.
+     - `-- not all readers are known to be asked` tells of calls that failed before their read began, as they do in a reader
+       that lacks the first page of the file. Such a reader gives no row at all, whatever it has in its memory, and no call
+       says which one it met. Where two or more are so, the line stays however often you ask. End the other reads, ask ten
+       times in all for each key whose answer has this line, also where a row came, keep each different answer, and go on.
+       That a reader which can give the row was met by none of these calls is unlikely then, and not proven: tell the owner
+       so where a row is missing still after step 7.
    - A line that begins with `--` is no row, and `sqlite3` takes it for a comment. A row counts also beside a line
      `-- a reader failed`, as another reader gave it. A key with such a line and no row is one whose read failed, also
      where its `write` gave no row and no error.
