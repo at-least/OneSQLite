@@ -229,6 +229,7 @@ import Testing
           }
         }
         var (missing, given): ([String], [String]) = ([], [])
+        var isNoRowToTheWriter: Set<String> = []
         for (asked, row) in rows.enumerated() {
           // a quarter is then left for the readers, and one for the last reads
           if .now >= start + time / 2 {
@@ -242,10 +243,11 @@ import Testing
             given.append(row)
           } else {
             missing.append(row)
+            if answer.isEmpty { isNoRowToTheWriter.insert(row) }
           }
         }
         // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
-        var (toAsk, stillMissing) = (missing + given, Set(missing))
+        var (toAsk, isGivenByAReader) = (missing + given, Set<String>())
         rounds: for _ in 1...10 where !toAsk.isEmpty {
           var again: [String] = []
           for (asked, row) in toAsk.enumerated() {
@@ -255,14 +257,20 @@ import Testing
             }
             let answer = await askEachReader(of: db, row).sorted()
             try add(answer, of: row, to: "-readers.sql")
-            if isSurelyWhole(answer, inPagesOf: pageSize) { stillMissing.remove(row) }
+            if isSurelyWhole(answer, inPagesOf: pageSize) { isGivenByAReader.insert(row) }
             if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
           }
           toAsk = again
         }
-        // step 7 of "Have a running program give its rows": no read of the writer may come after it
+        // step 7 of "Have a running program give its rows": no read of the writer may come after it. What a reader gave takes no row
+        // off, as it can be the older one of a file that was copied over this one, while the writer has the newer one in its memory
         struct NothingIsCommitted: Error {}
-        let last = missing.filter(stillMissing.contains)
+        // first those that no reader gave whole, and at the end those that are no row to the writer, as it says so again
+        let last = (0...2).flatMap { turn in
+          missing.filter {
+            turn == (isNoRowToTheWriter.contains($0) ? 2 : isGivenByAReader.contains($0) ? 1 : 0)
+          }
+        }
         if last.isEmpty { return }
         // not begun then, as its begin can wait for a lock
         if .now >= start + time {
@@ -647,6 +655,8 @@ import Testing
         "an older copy was written over the file, and no time is left for the reads"
       case writtenOverWithSmallPages =
         "an older copy was written over the file, whose pages have 512 bytes"
+      case writtenOverByAShorterText =
+        "an older copy, in which the long text is a short one, was written over the file"
       case replaced = "another file was moved to the path, and another program looked at it"
       case indexLost =
         "the -shm file was deleted, and another program opened the path and wrote into the log"
@@ -659,15 +669,30 @@ import Testing
       /// Which a program knows by a call that failed, or by an earlier look.
       var isKnownToCostRows: Bool {
         switch self {
-        case .emptied, .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages: true
+        case .emptied, .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages,
+          .writtenOverByAShorterText:
+          true
         case .replaced, .indexLost, .indexThenFileLost, .deleted, .closed: false
         }
       }
       var isACopyWritten: Bool {
-        ![.emptied, .indexLost, .indexThenFileLost, .closed].contains(self)
+        ![.emptied, .writtenOverByAShorterText, .indexLost, .indexThenFileLost, .closed]
+          .contains(self)
       }
       /// Of a text in the table `long`: past the bytes that a row has in one page.
       var lengthOfTheLongText: Int { self == .writtenOverWithSmallPages ? 700 : 20000 }
+      /// The text in the place of the long one in the backup.
+      var textInTheBackup: String {
+        self == .writtenOverByAShorterText
+          ? "draft" : String(repeating: "a", count: lengthOfTheLongText)
+      }
+    }
+
+    private static func rowOfT(_ x: Int) -> String {
+      "SELECT 'INSERT INTO \"t\" (\"x\") VALUES (' || \"x\" || ');' FROM \"t\" WHERE \"x\" = \(x)"
+    }
+    private static func longRow(_ id: Int) -> String {
+      "SELECT 'INSERT INTO \"long\" VALUES (\(id), CAST(X''' || hex(\"note\") || ''' AS TEXT));' FROM \"long\" WHERE \"id\" = \(id)"
     }
 
     private static func contents(at path: String) -> [Data?] {
@@ -705,9 +730,7 @@ import Testing
           try await db.write { tx in
             try tx.execute(
               "CREATE TABLE \"long\" (\"id\" INTEGER PRIMARY KEY, \"note\" TEXT NOT NULL) STRICT")
-            try tx.execute(
-              "INSERT INTO \"long\" VALUES (1, \(String(repeating: "a", count: befell.lengthOfTheLongText)))"
-            )
+            try tx.execute("INSERT INTO \"long\" VALUES (1, \(befell.textInTheBackup))")
           }
           let backup = folder.appending(path: "backup.db").path
           try await db.writeCopy(to: backup)
@@ -716,17 +739,26 @@ import Testing
             try tx.execute(
               "UPDATE \"long\" SET \"note\" = \(String(repeating: "b", count: befell.lengthOfTheLongText))"
             )
+            if befell == .writtenOverByAShorterText {
+              try tx.execute(
+                "INSERT INTO \"long\" VALUES (2, \(String(repeating: "c", count: befell.lengthOfTheLongText)))"
+              )
+            }
           }
           try await db.emptyWriteAheadLog()
           try await db.write { tx in
             _ = try tx.rows("SELECT \"x\" FROM \"t\"")
+            _ = try tx.rows("SELECT \"note\" FROM \"long\"")
             try tx.execute("CREATE TABLE \"later\" (\"y\" INTEGER PRIMARY KEY) STRICT")
             try tx.execute("INSERT INTO \"later\" (\"y\") VALUES (8)")
           }
           switch befell {
           case .emptied: try #require(unsafe truncate(path, 0) == 0)
-          case .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages:
+          case .writtenOver, .writtenOverWithNoTime, .writtenOverWithSmallPages,
+            .writtenOverByAShorterText:
             let file = try FileHandle(forWritingTo: URL(filePath: path))
+            // as `cp` does: what is past the end of the shorter copy is gone too
+            if befell == .writtenOverByAShorterText { try file.truncate(atOffset: 0) }
             try file.write(contentsOf: Data(contentsOf: URL(filePath: backup)))
             try file.close()
           case .replaced:
@@ -760,12 +792,8 @@ import Testing
             [
               "SELECT 'INSERT INTO \"later\" (\"y\") VALUES (' || \"y\" || ');' FROM \"later\" WHERE \"y\" = 8"
             ]
-            + [7, 6, 5, 4, 3, 2, 1].map {
-              "SELECT 'INSERT INTO \"t\" (\"x\") VALUES (' || \"x\" || ');' FROM \"t\" WHERE \"x\" = \($0)"
-            }
-            + [
-              "SELECT 'INSERT INTO \"long\" VALUES (1, CAST(X''' || hex(\"note\") || ''' AS TEXT));' FROM \"long\" WHERE \"id\" = 1"
-            ]
+            + [7, 6, 5, 4, 3, 2, 1].map(Self.rowOfT)
+            + (befell == .writtenOverByAShorterText ? [1, 2] : [1]).map(Self.longRow)
           await Program(told: folder.appending(path: "told")).end(
             db, whoseCopyCanLackRows: befell.isKnownToCostRows, rows: rows,
             within: befell == .writtenOverWithNoTime ? .zero : .seconds(patienceInSeconds),
@@ -812,6 +840,17 @@ import Testing
               last.contains("X'\(String(repeating: "62", count: befell.lengthOfTheLongText))'"),
               "the long text as the program wrote it last, of which other reads give what was written over it"
             )
+            if befell == .writtenOverByAShorterText {
+              #expect(
+                try String(
+                  contentsOf: saved.appending(path: "\(begin)-readers.sql"), encoding: .utf8
+                ).contains("X'6472616674'"), "the older text, which is short, as a reader gives it")
+              #expect(
+                last.split(separator: "\n").filter { $0.hasPrefix("-- SELECT") }
+                  == [Self.longRow(2), Self.longRow(1)].map { "-- \($0)" }
+                  + [6, 5, 4].map { "-- \(Self.rowOfT($0))" },
+                "first what no reader gave whole, and last what the writer said is no row")
+            }
           }
         }
         let told = try String(contentsOf: folder.appending(path: "told"), encoding: .utf8)

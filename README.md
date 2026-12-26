@@ -619,12 +619,18 @@ has begun. The time that it takes comes off `within`.
   cancelled goes on waiting for its lock inside the database, and the first read here waits behind it. The time is looked at
   before each read, and one that has begun can go past it: a write waits up to the `busyTimeout` for a lock of another
   program, and `askEachReader` asks for ten seconds where a reader cannot begin. **With nothing left, or less, no row is
-  read**, and only a copy is written. The connection that writes has the first half, the readers a quarter, and a last read of
-  what is still missing the rest. Where another program holds its lock all the while, what the connection that writes alone
-  has in its memory is not read, and the readers have a turn for sure only where `within` is more than four times the
-  `busyTimeout`. That turn can be as short as a quarter of `within` less one `busyTimeout`, so add four times the seconds that
-  reading all of `rows` takes. The unit then has a stop time of more than six times the `busyTimeout`, and those seconds, the
-  copy and the ten seconds beside that. A database that was opened with a shorter `busyTimeout` needs less.
+  read**, and only a copy is written. The connection that writes has the first half, the readers a quarter, and a last read by
+  the connection that writes has the rest. That one asks again for every row that this connection was not asked for, did not
+  give, or gave with so many bytes that a part of it can stand in another page. **It does so also where a reader gave the
+  row**: that can be the older, shorter one of a file that was copied over yours, while the newer one is in the memory of the
+  connection that writes, and is read from there only then. First come the rows that no reader gave whole, and at the end
+  those of which this connection had said, without an error, that there is none. Where another program holds its lock all the
+  while, what the connection that writes alone has in its memory is not read, and the readers have a turn for sure only where
+  `within` is more than four times the `busyTimeout`. That turn, and the last read's too, can be as short as a quarter of
+  `within` less one `busyTimeout`, so add four times the seconds that reading all of `rows` takes. The last read has less only
+  where the last question to the readers went past their turn; `-last.sql` then says how many statements were not asked. The
+  unit then has a stop time of more than six times the `busyTimeout`, and those seconds, the copy and the ten seconds beside
+  that. A database that was opened with a shorter `busyTimeout` needs less.
 - `into` has two folders at least, on two disks, each there and writable: where the first cannot be written, as nobody may
   have seen before, or its disk is full, the next one is taken. Give a folder that was made inside the disk, and never the one
   that the disk is mounted at: that one is there, and empty, also while the disk is not mounted, and a start would then find
@@ -715,6 +721,7 @@ func end(
       }
     }
     var (missing, given): ([String], [String]) = ([], [])
+    var isNoRowToTheWriter: Set<String> = []
     for (asked, row) in rows.enumerated() {
       // a quarter is then left for the readers, and one for the last reads
       if .now >= start + time / 2 {
@@ -728,10 +735,11 @@ func end(
         given.append(row)
       } else {
         missing.append(row)
+        if answer.isEmpty { isNoRowToTheWriter.insert(row) }
       }
     }
     // those that the writer lacks first: what a reader reads takes the place of other rows in its memory
-    var (toAsk, stillMissing) = (missing + given, Set(missing))
+    var (toAsk, isGivenByAReader) = (missing + given, Set<String>())
     rounds: for _ in 1...10 where !toAsk.isEmpty {
       var again: [String] = []
       for (asked, row) in toAsk.enumerated() {
@@ -741,14 +749,20 @@ func end(
         }
         let answer = await askEachReader(of: db, row).sorted()
         try add(answer, of: row, to: "-readers.sql")
-        if isSurelyWhole(answer, inPagesOf: pageSize) { stillMissing.remove(row) }
+        if isSurelyWhole(answer, inPagesOf: pageSize) { isGivenByAReader.insert(row) }
         if answer.contains(where: { $0.hasPrefix("-- not all readers") }) { again.append(row) }
       }
       toAsk = again
     }
-    // step 7 of "Have a running program give its rows": no read of the writer may come after it
+    // step 7 of "Have a running program give its rows": no read of the writer may come after it. What a reader gave takes no row
+    // off, as it can be the older one of a file that was copied over this one, while the writer has the newer one in its memory
     struct NothingIsCommitted: Error {}
-    let last = missing.filter(stillMissing.contains)
+    // first those that no reader gave whole, and at the end those that are no row to the writer, as it says so again
+    let last = (0...2).flatMap { turn in
+      missing.filter {
+        turn == (isNoRowToTheWriter.contains($0) ? 2 : isGivenByAReader.contains($0) ? 1 : 0)
+      }
+    }
     if last.isEmpty { return }
     // not begun then, as its begin can wait for a lock
     if .now >= start + time {
@@ -1942,9 +1956,10 @@ without one. Then ask it for its rows as any other.
      which keys that was so. Keep each different answer: a row that the `write` gave can be the older one of the file that
      was copied over yours. Keep these answers in a file of their own, as a statement replaces the row that has its key:
      step 8 says what becomes of them.
-7. **Read each key of step 5 that is still missing, has such zeros still, or was noted for its length, once more, when all else of
-   this program is read.** A long value that is in its memory alone is read from there only once the transaction has changed
-   something.
+7. **Read each key of step 5 once more, when all else of this program is read, whatever step 6 gave for it.** A long value that
+   is in its memory alone is read from there only once the transaction has changed something. So a row of a reader takes no key
+   off: it can be the older, shorter one of the file that was copied over yours, while the connection that writes has the newer
+   one, of which its first read failed.
    - Before it, tell the owner of the data the highest and the lowest key that you asked for in each table, and which keys
      gave no row, and ask whether there can be others. Wait for the answer, with the program running, and take the steps 3
      to 6 for each key that they name: it can be that the program answers no read at all after this step.
@@ -1961,8 +1976,9 @@ without one. Then ask it for its rows as any other.
    line out that neither begins with `--` nor is one that begins with `INSERT` and ends in `);`, as an error that the
    program printed: `sqlite3` takes such a line and the next one for one statement, and writes neither. Compare the answers
    for each key: **where two differ by more than such zeros, those in the file of step 6 too, run none of them, and show the
-   owner of the data each**, who says which row stays. Of a key that step 5 has noted for its length, show the answer of step 7
-   first, and tell them that each other one can have a part of another row in it. Where only step 6 gave a row, run that one.
+   owner of the data each**, who says which row stays. Of a key that step 5 has noted, show the answer of step 7
+   first, and tell them that each can be the older row of the file that was copied over yours, and each but that of step 7 have
+   a part of another row in it. Where only step 6 gave a row, run that one.
 
    **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the rows
    alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row that the
