@@ -290,7 +290,7 @@ public final class SQLiteDatabase: Sendable {
   /// Writes a copy of the whole database into a new file at `path`, by a connection that is open already. So it can also be
   /// called where the database's own file was deleted, moved, replaced by another or emptied, and no other program can open it
   /// any more: the copy has the rows written after the loss too. The copy of a file that was deleted or moved has every row, but
-  /// where one of the five things is so that are listed below.
+  /// where one of the six things is so that are listed below.
   ///
   /// The copy is one file with no log beside it, and opens as `.mustExist`, with the `PRAGMA user_version` and the full-text
   /// indexes of the database. It has every write that returned before this call, and none that begins once the copy is under
@@ -320,7 +320,7 @@ public final class SQLiteDatabase: Sendable {
   /// It throws too where SQLite cannot make a table or an index again by its definition, as of one that another program made with
   /// less strict settings: `db.read` still gives the rows.
   ///
-  /// Five things it does not know, and the
+  /// Six things it does not know, and the
   /// copy can then lack rows, or hold wrong ones, or zeros in the place of a part of a long value, with no error and with an
   /// `ok` of `PRAGMA integrity_check`. README says how these are found, in step 2 of "Write copied rows into a backup":
   /// - the file, or the log, was written over in its place by something else than SQLite, or the log was cut: `cp` over a file
@@ -335,7 +335,9 @@ public final class SQLiteDatabase: Sendable {
   ///   has opened the path since: what it wrote may be missing, and each of the two may have written over the other's, or have
   ///   changed or deleted rows in the file. It stays so where the file is gone from the path later, which no later answer of
   ///   `lostFiles()` may show: a program remembers that the log or the `-shm` file was lost while the file was there.
-  ///   A row of its own that a copy then lacks can still be read inside a `write`, whose connection has it in its memory.
+  ///   A row of its own that a copy then lacks can still be read inside a `write`, whose connection has it in its memory;
+  /// - the file was moved or renamed, and another program opened it under the name or in the folder that it has now: it can have
+  ///   changed or deleted rows in the file, which are in this program's memory alone then. No answer of `lostFiles()` tells it.
   ///
   /// Cancelled before a reader is free for it, it throws `CancellationError` and makes nothing. After that it runs to its end,
   /// and its caller waits for that: the copy is then there.

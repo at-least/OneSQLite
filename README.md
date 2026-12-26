@@ -602,7 +602,8 @@ has begun. The time that it takes comes off `within`.
   returned true, so from then on the program asks `db.lostFiles()` itself, each second still, and gives the function each
   answer. An answer that names the file alone, the file and its log, or all three, each as `.missing`, leaves it false: they went
   all together. Where another file came to the path and went again between two looks, or the log went first and the file
-  before the next look, no answer may tell of it: `end` then takes the copy alone for enough, and it can lack rows. The steps
+  before the next look, no answer may tell of it, and none ever tells that a program opened the file under a new name and
+  changed it there: `end` then takes the copy alone for enough, and it can lack rows. The steps
   below have the person ask about that.
 - `rows` has the statement of step 3 of "Have a running program give its rows" below for each key of its step 4, each written
   on one line. Nobody gives the program a key then, so it makes them by itself. The keys that the last backup lacks come
@@ -1042,7 +1043,12 @@ other programs that have the database open and keeps the rest out. Then go by th
 
        Where each message says "nothing is at" of the file alone, of the file and the log, or of all three, and nobody knows of
        one that went first, they count as gone all together, and the copy has everything. Of an emptied file, with which the
-       case above sent you here, read "was emptied" as "nothing is at".
+       case above sent you here, read "was emptied" as "nothing is at";
+     - no program opened the file under the name or in the folder that it has now, where it was moved or renamed. One that did
+       can have changed or deleted rows in it, which the program that has it open still has in its memory, and the copy lacks
+       them with no error. No message shows it: `sudo lsof` with the file's path of now names a program that has it open still,
+       and whoever moved the file and whoever runs the programs know of others. Where one did, or nobody can say, this case is
+       not so.
 
      The copy that the program told of lacks what the others wrote after it. So end the others first, each by its own way or
      by `sudo kill <pid>`, and through the supervisor where it has one. **After the last of them has ended, have the program
@@ -1077,12 +1083,12 @@ other programs that have the database open and keeps the rest out. Then go by th
      - No file is there, or an empty one, and a log with bytes is at `L`: take "A log without its database", from its step 2.
      - Neither is there: take "An empty file without a log" below, from its step 2.
 
-     **Where the log or the `-shm` file was lost while the file was at `F`, or where nobody can say, have each program that has
-     the database open give both before you end it, also where a step there would end it without**: every key and then a copy to
+     **Where the log or the `-shm` file was lost while the file was at `F`, where a program opened the file under the name or in
+     the folder that it has now, or where nobody can say, have each program that has the database open give both before you end it, also where a step there would end it without**: every key and then a copy to
      a new path, by the steps 1 to 8 of "Have a running program give its rows" below, up to where step 8 ends the program. The
      copy is asked for where step 8 says so, and not before. Write the rows that the owner of the data chose there into the
-     database of the rows alone, and keep that. Its file, though it was renamed or deleted since, can lack rows that its memory
-     still has. Then go on with the step there.
+     database of the rows alone, and keep that. The program's file, though it was renamed or deleted since, can lack rows that
+     the program's memory still has. Then go on with the step there.
 
      **Before you open the database again, compare what you are about to open with these answers too**, also where you have
      put it at the path already. Copy the file, with the log and the journal that go with it, to a new folder, and look at it
@@ -1335,7 +1341,7 @@ Two things hold for every step of this section, and for those of the other secti
   deleted or renamed.
 
 **Where a step says to open the database again, and a program gave rows or a copy because its log or its `-shm` file was lost
-while the file was at `F`, compare first** what is to be opened with what it gave. The case *Anything else* in step 2 of "Watch
+while the file was at `F`, or because a program opened the file under its new name, compare first** what is to be opened with what it gave. The case *Anything else* in step 2 of "Watch
 the files of an open database" above says how. It also says how the file goes to `F` to which you add rows then: never beside
 the log that a step here has had you put at `L`.
 
@@ -1433,9 +1439,9 @@ mounted, the database is whole on it, and these steps would make another one in 
      place of the points on the file that follow.
    - Go by what happened to the file of each program: two programs can have different files open. For each of them, take the
      one of the next three points that is so of its own file. **Where the log or the `-shm` file was lost while the file was
-     still at `F`, have the program give every key and then a copy before one of these points ends it**, as the case *Anything
+     still at `F`, or a program opened the file under its new name, have the program give every key and then a copy before one of these points ends it**, as the case *Anything
      else* in step 2 of "Watch the files of an open database" above says, after `sudo kill -CONT <pid>` where you stopped it: a
-     program that opened `F` meanwhile can have changed the file.
+     program that opened the file meanwhile can have changed it.
    - *The file was renamed, or moved within its volume, and nothing wrote over it in its place*, as that one counts as emptied,
      which is said above. It is the very file of step 4, but where a program opened it under its new name and wrote to it: the
      second point there says what to do then.
@@ -1906,8 +1912,9 @@ and then it told where.
 
 - *Neither was emptied, cut or written over, no program with another `-shm` file wrote into the log, no other file was at
   the path while the log was beside it, and neither the log nor the `-shm` file was lost while the file was at its path*, by
-  what people know and by each message of the program, as the last point of the case *One copy has everything* in step 2 of
-  "Watch the files of an open database" above reads them. The copy gives all rows, in one new file, and stands in the place of
+  what people know and by each message of the program, as the case *One copy has everything* in step 2 of "Watch the files of an
+  open database" above reads them. *Nor did a program open the file under the name or in the folder that it has now*, as the last
+  point of that case says. The copy gives all rows, in one new file, and stands in the place of
   all the steps below. What the program wrote after its own copy is not in that: have it write another, to a new path, where it has.
 - *One of these is so, or nobody can say.* **Ask for no copy before step 8 has you do so, not to see whether one can be made
   either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. It keeps
@@ -1915,8 +1922,8 @@ and then it told where.
   length. Take all the steps below. What they say of a file that was written over holds also where another file was at the
   path while the log was beside it: a program that opened that one can have marked the log as written, and what this program
   reads since can be an older row of its own file, with no error. It holds as well where the log or the `-shm` file was lost
-  while the file was at its path, also where the file was deleted or renamed since: a program that opened the path meanwhile
-  can have changed or deleted rows in the file, which this program has in its memory alone. A copy that the program wrote by itself before is one answer
+  while the file was at its path, also where the file was deleted or renamed since, and where a program opened the file under
+  its new name: that program can have changed or deleted rows in the file, which this program has in its memory alone. A copy that the program wrote by itself before is one answer
   more. It is enough alone only where it is whole, was made while the file was empty still, and nothing was written after it.
 
 This holds for each copy:
@@ -1962,8 +1969,8 @@ without one. Then ask it for its rows as any other.
    Write every column so, the key among them: `quote` alone changes a text with a line's end or a control character in it.
    The interactive `sqlite3` of SQLite 3.55.0 cuts each value at 300 characters and prints boxes, into an `.output` file too:
    give it `.mode batch` first, or `.mode list` in an older one.
-   - Where the file was deleted or renamed, no other file was at the path since, and neither the log nor the `-shm` file was
-     lost before it, the program has all of it: leave the `WHERE` out, read each table whole, and go on to step 8.
+   - Where the file was deleted or renamed, no other file was at the path since, neither the log nor the `-shm` file was lost
+     before it, and no program opened the file under its new name, the program has all of it: leave the `WHERE` out, read each table whole, and go on to step 8.
    - Where programs with different `-shm` files wrote into one log, read one key at a time as well.
    - Where the file or its log was emptied, cut or written over, it has only the pages in the log and in its memory, and a
      read of a whole table fails at the first that is missing, or gives there what was written over it, or zeros in a long
@@ -2369,7 +2376,8 @@ each have rows" below.
    itself, and the `PRAGMA user_version`. Run the statements after `PRAGMA foreign_keys = OFF`, and make the triggers last,
    as they act on each row written. Where a program gave the rows of a file that was deleted or renamed, they are whole, and
    a backup would bring back deleted ones: go on to step 3 with this database. They are not known to be whole where another
-   file was at the path since, or where the log or the `-shm` file was lost before the file: take step 2 then.
+   file was at the path since, where the log or the `-shm` file was lost before the file, or where a program opened the file
+   under its new name: take step 2 then.
 2. **Look first whether two programs with different `-shm` files wrote, or one wrote to the file while the log that was read
    was not beside it. Where one of these is so, or nobody knows, add nothing by the points of this step.** Nothing in the
    files says it: ask the owner, and whoever runs the programs, which of them wrote to the database since the log was begun,
