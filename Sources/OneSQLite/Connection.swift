@@ -1450,25 +1450,26 @@ struct ReadLimit: Sendable {
     let notes = StatementNotes()
     statementNotes = notes
     unsafe trace(
-      UInt32(SQLITE_TRACE_PROFILE), noteSteps, Unmanaged.passUnretained(notes).toOpaque())
+      events: UInt32(SQLITE_TRACE_PROFILE), callback: noteSteps,
+      context: Unmanaged.passUnretained(notes).toOpaque())
     return true
   }
 
   /// What was noted, and no more is from here on. Nil where nothing is noted.
   func endNotingStatements() -> StatementNotes? {
     guard let notes = statementNotes else { return nil }
-    unsafe trace(0, nil, nil)
+    unsafe trace(events: 0, callback: nil, context: nil)
     statementNotes = nil
     return notes
   }
 
   private func trace(
-    _ events: UInt32,
-    _ callback: (
+    events: UInt32,
+    callback: (
       @convention(c) (
         UInt32, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
       ) -> Int32
-    )?, _ context: UnsafeMutableRawPointer?
+    )?, context: UnsafeMutableRawPointer?
   ) {
     let code = unsafe sqlite3_trace_v2(handle, events, callback, context)
     guard code == SQLITE_OK else {
@@ -1488,7 +1489,10 @@ struct ReadLimit: Sendable {
   /// Of the transaction that a call began. A full-text index writes what it kept in memory only now.
   func commit() throws(SQLiteError) {
     guard let statementNotes else { return try control("COMMIT", during: .commit) }
-    let statement = try ownStatement(for: "COMMIT")
+    let statement: Statement
+    do throws(SQLiteError) { statement = try ownStatement(for: "COMMIT") } catch {
+      throw Self.naming(.commit, in: error)
+    }
     let ended = statementNotes.countingTheCommit(by: statement) {
       Result { () throws(SQLiteError) in try control("COMMIT", during: .commit) }
     }
