@@ -593,13 +593,14 @@ has begun. The time that it takes comes off `within`.
 
 - `whoseCopyCanLackRows` is true in the first of the three cases, and once `aCopyCanLackRows(after:)`, which stands before
   `end` below, was true of an answer of `db.lostFiles()`. It is true of one that says of the database's own file that it is
-  `.emptied` or `.replaced`, and of one that names the log or the `-shm` file and not the database's own, which was at its path
-  still. It stays true once it was: a file that was emptied can have bytes again, and a file that was at the path, another one
+  `.emptied` or `.replaced`, of one that names the log or the `-shm` file and not the database's own, which was at its path
+  still, of one that says of the log or of the `-shm` file that it is `.replaced`, and of one that names the database's own file
+  and the `-shm` file and not the log. It stays true once it was: a file that was emptied can have bytes again, and a file that was at the path, another one
   or the database's own, can be gone from there later, while what a program did there with the rows and the log stays. So the
   program remembers each such failure, and gives that function each answer and remembers each `true`: in `saveIfAFileIsLost`
   too, where that asks `db.lostFiles()`, and where it catches the error of the copy. That one is not called any more once it
   returned true, so from then on the program asks `db.lostFiles()` itself, each second still, and gives the function each
-  answer. An answer that names the file with its log and its `-shm` file, all three as `.missing`, leaves it false: they went
+  answer. An answer that names the file alone, the file and its log, or all three, each as `.missing`, leaves it false: they went
   all together. Where another file came to the path and went again between two looks, or the log went first and the file
   before the next look, no answer may tell of it: `end` then takes the copy alone for enough, and it can lack rows. The steps
   below have the person ask about that.
@@ -1027,14 +1028,20 @@ other programs that have the database open and keeps the rest out. Then go by th
        is at", and whoever runs the programs, the backups and the deploys knows of none. A program that opened such a file can
        have written the log into it, and the copy then lacks those rows with no error. Where one was there, or nobody can say,
        this case is not so: keep that other file, as it can have them, and take the case *Anything else*;
-     - neither the log nor the `-shm` file was lost while the program's own file was at `F` still, not for a moment either: no
-       message of a program names one of these two as lost and not the file, its first one above all, as a later answer names
-       all that is gone by then, in whatever order it went, and whoever runs the programs and the machine
-       knows of neither having gone before the file. A program that opened `F` then can have changed or deleted rows in the
-       file, which the program that has it open still has in its memory, and the copy lacks them with no error, for good. Where
-       one went first, this case is not so, also where the file is gone by now: go on to the cases below. Where a message names
-       the three together, and nobody knows of one that went first, they count as gone all together, and the copy has
-       everything.
+     - neither the log nor the `-shm` file was lost while the program's own file was at `F` still, not for a moment either. A
+       program that opened `F` then can have changed or deleted rows in the file, which the program that has it open still has
+       in its memory, and the copy lacks them with no error, for good. Where one went first, this case is not so, also where the
+       file is gone by now: go on to the cases below. Ask whoever runs the programs and the machine whether they know of one
+       that went first, and look at every message of a program, its first one above all, as a later one names all that is gone
+       by then, in whatever order it went. The messages are read as `aCopyCanLackRows(after:)` above reads an answer. One of
+       them is enough for this case not to be so, where it
+       - names the log or the `-shm` file, and not the file;
+       - says "another file is at" of the file, of the log or of the `-shm` file;
+       - names the file and the `-shm` file, and not the log.
+
+       Where each message says "nothing is at" of the file alone, of the file and the log, or of all three, and nobody knows of
+       one that went first, they count as gone all together, and the copy has everything. Of an emptied file, with which the
+       case above sent you here, read "was emptied" as "nothing is at".
 
      The copy that the program told of lacks what the others wrote after it. So end the others first, each by its own way or
      by `sudo kill <pid>`, and through the supervisor where it has one. **After the last of them has ended, have the program
@@ -1893,8 +1900,10 @@ of this package is asked for a copy. It may have written one by itself, as "Watc
 and then it told where.
 
 - *Neither was emptied, cut or written over, no program with another `-shm` file wrote into the log, no other file was at
-  the path while the log was beside it, and neither the log nor the `-shm` file was lost while the file was at its path.* The copy gives all rows, in one new file, and stands in the place of all the steps
-  below. What the program wrote after its own copy is not in that: have it write another, to a new path, where it has.
+  the path while the log was beside it, and neither the log nor the `-shm` file was lost while the file was at its path*, by
+  what people know and by each message of the program, as the last point of the case *One copy has everything* in step 2 of
+  "Watch the files of an open database" above reads them. The copy gives all rows, in one new file, and stands in the place of
+  all the steps below. What the program wrote after its own copy is not in that: have it write another, to a new path, where it has.
 - *One of these is so, or nobody can say.* **Ask for no copy before step 8 has you do so, not to see whether one can be made
   either**: the connection that writes it lets go of the rows in its memory first, and they can be in no other place. It keeps
   them only where it finds that the file is too short for a copy, and one that was written over or filled again can have its
