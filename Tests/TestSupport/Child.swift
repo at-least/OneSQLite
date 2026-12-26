@@ -13,6 +13,11 @@ import Synchronization
 /// Not Foundation's Process: on Linux it reads the list of this process's open files before it starts a program, and past
 /// some 1,300 of them reads beyond the end of its buffer, which at times ends the whole run of the tests with signal 11.
 /// The tests run side by side, and each database holds several files open.
+///
+/// It is started with a core limit of 0, whatever the machine gives: one that ends by a trap, as a Swift program does by an error
+/// that nothing caught, would leave a core file in the folder it runs in, which is the checkout, and the gate records no pass
+/// for a checkout that changed under it. This process has that limit too from the first start of one on. The program may raise
+/// it again, as far as the machine lets it.
 public final class Child: Sendable {
   private let executable: String
   private let pid: Int32
@@ -35,6 +40,7 @@ public final class Child: Sendable {
   private static func start(_ executable: String, arguments: [String], joiningErrors: Bool) throws
     -> (Int32, Int32)
   {
+    try lowerTheCoreLimit()
     var pipe: [Int32] = [0, 0]
     guard unsafe Foundation.pipe(&pipe) == 0 else {
       let code = errno
@@ -80,6 +86,25 @@ public final class Child: Sendable {
       )
     }
     return (pid, pipe[0])
+  }
+
+  /// posix_spawn takes no limit for the program, which has the ones of this process as it starts.
+  private static func lowerTheCoreLimit() throws {
+    #if canImport(Glibc)
+      let coreLimit = __rlimit_resource_t(RLIMIT_CORE.rawValue)
+    #else
+      let coreLimit = RLIMIT_CORE
+    #endif
+    var limit = rlimit()
+    let isRead = unsafe getrlimit(coreLimit, &limit) == 0
+    limit.rlim_cur = 0
+    guard isRead, unsafe setrlimit(coreLimit, &limit) == 0 else {
+      let code = errno
+      throw TestSupportFailure(
+        "Child(_:arguments:joiningErrors:) could not lower the core limit to 0: \(isRead ? "setrlimit" : "getrlimit") failed with errno \(code), \(unsafe String(cString: strerror(code))), wanted 0: "
+          + "the fix cannot be known from here; look at that error"
+      )
+    }
   }
 
   /// The next line the program prints, or nil once its output has ended; a last line without its newline is dropped.

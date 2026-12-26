@@ -315,11 +315,13 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let second = try Child(
         try productsFolder().appending(path: "OneSQLiteCrashChild").path, arguments: [path],
         joiningErrors: true)
-      let said = await second.nextLine()
-      _ = try second.kill()
+      let ended = try await onAThreadOfItsOwn {
+        try second.toItsEnd(within: patience, awaiting: "the end of a refused OneSQLiteCrashChild")
+      }
+      #expect(ended.status == 3, "the status of its own for an error")
       #expect(
-        said?.contains("no database is at `\(path)`: the file is missing or empty") == true,
-        "OneSQLiteCrashChild printed \(said ?? "nothing"), want the words of SQLiteError.logWithoutDatabase"
+        ended.printed.contains("no database is at `\(path)`: the file is missing or empty"),
+        "OneSQLiteCrashChild printed \(ended.printed), want the words of SQLiteError.logWithoutDatabase"
       )
       let rowsOfTheFirst: [Int64] = try await first.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
@@ -354,8 +356,11 @@ private let refusedForTheLog = everyKind.flatMap { file in
       let second = try Child(
         try productsFolder().appending(path: "OneSQLiteCrashChild").path, arguments: [path],
         joiningErrors: true)
-      let said = await second.nextLine() ?? "nothing"
-      _ = try second.kill()
+      let ended = try await onAThreadOfItsOwn {
+        try second.toItsEnd(within: patience, awaiting: "the end of a refused OneSQLiteCrashChild")
+      }
+      let said = ended.printed
+      #expect(ended.status == 3, "the status of its own for an error")
       #expect(said.contains("(522)"), "it says: \(said)")
       #expect(try faultsOfTheLinksToSteps(in: said) == [])
       #expect(said.contains("#watch-the-files-of-an-open-database"), "it says: \(said)")

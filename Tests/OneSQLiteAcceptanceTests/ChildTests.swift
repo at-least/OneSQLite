@@ -80,6 +80,52 @@ import Testing
       }
     }
 
+    /// With the core limit raised for this process: many a shell has 0, by which nothing would be seen here. A core file has the
+    /// name and the place that the machine's `core_pattern` gives it, so the limit that the program has is what is asked first.
+    @Test func aProgramThatATrapEndsHasACoreLimitOfZeroAndLeavesNoCoreFile() async throws {
+      try await withScratch { folder in
+        try raiseTheCoreLimit()
+        let said = try await onAThreadOfItsOwn {
+          try Child(
+            "/bin/sh",
+            arguments: ["-c", "cd \"$1\" && ulimit -S -c; kill -ILL $$", "sh", folder.path],
+            joiningErrors: true
+          ).toItsEnd(within: patience, awaiting: "the end of sh")
+        }
+        #expect(said.printed == "0\n")
+        #expect(said.status == SIGILL)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [])
+      }
+    }
+
+    /// In a folder of its own, and with its core limit raised to what the machine lets it have. By an error that left its main.swift
+    /// Swift would end it by a trap, signal 4 or 5, and the system would write a core file for that.
+    @Test func aRefusedCrashChildEndsByAStatusOfItsOwnAndLeavesNoFile() async throws {
+      try await withScratch { folder in
+        let path = folder.appending(path: "taken.db").path
+        try Data("taken".utf8).write(to: URL(filePath: path))
+        let ended = try await onAThreadOfItsOwn {
+          [program = try productsFolder().appending(path: "OneSQLiteCrashChild").path] in
+          try Child(
+            "/bin/sh",
+            arguments: [
+              "-c",
+              "cd \"$1\" && ulimit -S -c \"$(ulimit -H -c)\" && echo \"core limit $(ulimit -S -c)\" && exec \"$2\" taken.db",
+              "sh", folder.path, program,
+            ], joiningErrors: true
+          ).toItsEnd(within: patience, awaiting: "the end of a refused OneSQLiteCrashChild")
+        }
+        #expect(ended.status == 3, "a signal's number stands here too: it printed \(ended.printed)")
+        #expect(ended.printed.contains("something is at `taken.db` already"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["taken.db"])
+        if ended.printed.hasPrefix("core limit 0\n") {
+          print(
+            "aRefusedCrashChildEndsByAStatusOfItsOwnAndLeavesNoFile: this machine's hard core limit is 0, so no core file could be written here, and the status alone was held"
+          )
+        }
+      }
+    }
+
     @Test func aSecondEndOfAProgramStopsTheTestsAndNamesTheCall() async throws {
       let killed = try await #require(
         processExitsWith: .failure, observing: [\.standardErrorContent]
@@ -129,6 +175,20 @@ import Testing
           .toItsEnd(within: patience, awaiting: "the end of sh")
       }
     }
+  }
+
+  #if canImport(Glibc)
+    private let coreLimit = __rlimit_resource_t(RLIMIT_CORE.rawValue)
+  #else
+    private let coreLimit = RLIMIT_CORE
+  #endif
+
+  /// As far as the machine lets it. The next start of a `Child`, by whichever test, lowers it again.
+  private func raiseTheCoreLimit() throws {
+    var limit = rlimit()
+    try #require(unsafe getrlimit(coreLimit, &limit) == 0)
+    limit.rlim_cur = limit.rlim_max
+    try #require(unsafe setrlimit(coreLimit, &limit) == 0)
   }
 
   /// Shows whether a program that a test has killed still runs: it opens the pipe for writing, and its end closes it.
