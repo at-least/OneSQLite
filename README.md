@@ -579,37 +579,56 @@ of a machine that shuts down. It gives what it still has first, as all of that i
   `db.emptyWriteAheadLog()`. **A return from the function that holds the database is no way out**: a `SQLiteDatabase` that is
   let go closes itself, and of an emptied file a close can write the log into the file and delete the log. By `exit` the file
   and the log at the path stay byte for byte as they were. A file or a log that was deleted is gone with the end of the last
-  program that has it open, and what the program gave is then all there is of it.
+  program that has it open, and what the program gave is then all there is of it. `exit` waits for a thread that is inside
+  `readLine()`, on Linux for as long as no line comes, and the program then neither ends nor gives up its database. A program
+  that reads its standard input does so by `FileHandle.standardInput.availableData`, which holds up no `exit`.
 
 This is that way out. Before it is called, `stopWork()` has returned, and so has every read, and a copy that was under way.
+For that `stopWork()` cancels the tasks of the writes and reads that still wait, and awaits them: left to themselves the
+writes wait the whole `busyTimeout` for a lock of another program, one after the other, and the SIGKILL can come before `end`
+has begun. The time that it takes comes off `within`.
 
 - `whoseCopyCanLackRows` is true in the first of the three cases, and once an answer of `db.lostFiles()` said of the
   database's own file that it is `.replaced`. It stays true once it was: a file that was emptied can have bytes again, and a
   file that was put at the path can be gone again, while what a program did there with the log stays. So the program remembers
   each such failure, each `.emptied` and each `.replaced`: write it down in `saveIfAFileIsLost` too, where that asks
-  `db.lostFiles()`, whose answers have a `loss` each, and where it catches the error of the copy. Where another file came to
-  the path and went again between two looks, no answer tells of it: `end` then takes the copy alone for enough, and it can
-  lack rows. The steps below have the person ask about that.
-- `rows` has the statement of step 3 of "Have a running program give its rows" below for each key of its step 4, each written on
-  one line. Nobody gives the program a key then, so it makes them by itself. The keys that the last backup lacks come first, of
-  all tables, those of the table with the fewest rows before the others, and in each from the highest down. For that the
-  program notes the highest key of each table (the highest `"rowid"`, where the key is a text) right before each backup is
-  begun, and again each time it asks `db.lostFiles()`, as the question can fail later. It begins past the last of these by as
-  many keys as can be written between two looks, and no more, as each takes time too. Rows that were changed since the backup
-  come next, where the program can name them, and then all others. Without that a changed row that is not reached is lost,
-  though the backup has its older one. All these statements are in its memory at once, so give it of the last kind no more
-  than the time lasts for, at some 2,000 for each second, which one busy machine read. Give it all of the first two kinds
-  however short the time is, and tell the person which keys were left out, as no file names them: in one message right before
-  `end`, whose time comes off `within`.
-- `within` is the time for the reads: that until the SIGKILL, less what a copy lasts, less the `busyTimeout` that the database
-  was opened with, which `db.busyTimeout` reads, and less ten seconds more. The time is looked at before each read, and one
-  that has begun can go past it: a write waits up to the `busyTimeout` for a lock of another program, and `askEachReader` asks
-  for ten seconds where a reader cannot begin. The connection that writes has the first half, the readers a quarter, and a
-  last read of what is still missing the rest.
+  `db.lostFiles()`, whose answers have a `loss` each, and where it catches the error of the copy. That one is not called any
+  more once it returned true, so from then on the program asks `db.lostFiles()` itself, each second still, to remember these
+  two. Where another file came to the path and went again between two looks, no answer tells of it: `end` then takes the copy
+  alone for enough, and it can lack rows. The steps below have the person ask about that.
+- `rows` has the statement of step 3 of "Have a running program give its rows" below for each key of its step 4, each written
+  on one line. Nobody gives the program a key then, so it makes them by itself. The keys that the last backup lacks come
+  first, of all tables, those of the table with the fewest rows before the others, and in each from the highest down. For that
+  the program notes the highest key of each table (the highest `"rowid"`, where the key is a text) right before each backup is
+  begun, and again each time it asks `db.lostFiles()`, as the question can fail later. **It keeps the highest number that it
+  ever noted for a table, and never puts a lower one in its place**: once another file was at the path, the question can give
+  the highest key of an older state, with no error. It begins past that highest one by as many keys as can be written between
+  two looks, and no more, as each takes time too. Rows that were changed since the backup come next, where the program can
+  name them, and then all others. Without that a changed row that is not reached is lost, though the backup has its older one.
+  All these statements are in its memory at once, so give it of the last kind no more than the time lasts for, at some 2,000
+  for each second, which one busy machine read. Give it all of the first two kinds however short the time is, and tell the
+  person which keys were left out, as no file names them. One message right before `end` does so, whose time comes off
+  `within`. It also says the highest key that was noted of each table, as a key above that may never have been written, and
+  which keys `rows` has, in their order, as "t 900 to 500, then notes 80 to 1": where the time is over first, `-writer.sql`
+  has only the first statement that was not asked, and the number of all that were not. The readers are asked in another
+  order: the keys that are missing in the end are those of `rows` that no file has an `INSERT` for.
+- `within` is the time for the reads: that until the SIGKILL, less what a copy lasts, less twice the `busyTimeout` that the
+  database was opened with, which `db.busyTimeout` reads, and less ten seconds more. Twice, as a write that `stopWork()`
+  cancelled goes on waiting for its lock inside the database, and the first read here waits behind it. The time is looked at
+  before each read, and one that has begun can go past it: a write waits up to the `busyTimeout` for a lock of another
+  program, and `askEachReader` asks for ten seconds where a reader cannot begin. **With nothing left, or less, no row is
+  read**, and only a copy is written. The connection that writes has the first half, the readers a quarter, and a last read of
+  what is still missing the rest. Where another program holds its lock all the while, what the connection that writes alone
+  has in its memory is not read, and the readers have a turn for sure only where `within` is more than four times the
+  `busyTimeout`. That turn can be as short as a quarter of `within` less one `busyTimeout`, so add four times the seconds that
+  reading all of `rows` takes. The unit then has a stop time of more than six times the `busyTimeout`, and those seconds, the
+  copy and the ten seconds beside that. A database that was opened with a shorter `busyTimeout` needs less.
 - `into` has two folders at least, on two disks, each there and writable: where the first cannot be written, as nobody may
-  have seen before, or its disk is full, the next one is taken. **Where none can be written nothing is saved**, so the program
-  asks `mayOpenTheDatabase` below before it opens the database, which writes a small file into each, deletes it again, and
-  tells a person where that fails. It goes on where every folder is there and at least one can be written.
+  have seen before, or its disk is full, the next one is taken. Give a folder that was made inside the disk, and never the one
+  that the disk is mounted at: that one is there, and empty, also while the disk is not mounted, and a start would then find
+  no mark in it. **Where none can be written nothing is saved**, so the program asks `mayOpenTheDatabase` below before it
+  opens the database, which writes a small file into each, deletes it again, and tells a person where that fails. It goes on
+  where every folder is there and at least one can be written.
 - `tellAPerson` returns within a second or two here, also where the network is gone, as a machine that shuts down can have ended
   it: what waits for it is the rows.
 
@@ -793,7 +812,8 @@ func end(
   if hasTheCopyAll, await writeACopy() { exit(75) }
   do {
     try await giveRows()
-    await tellAPerson("The rows that it still gave are in the files that begin with \(name).")
+    await tellAPerson(
+      "The rows that it still gave, if any, are in the files that begin with \(name).")
   } catch { await tellAPerson("Not all rows were given: \(error)") }
   if !hasTheCopyAll { _ = await writeACopy() }
   exit(75)
@@ -897,12 +917,18 @@ other programs that have the database open and keeps the rest out. Then go by th
   and go on as it says. In step 4 no program is left to end, and the owner and the permissions are those of a program's file or
   of the log, as the third rule says. Where all of these are gone too, nothing shows them any more: take the user that the
   program runs as, and `600` until the owner of the data says otherwise.
-- *There are `.sql` files.* They are the answers of steps 2 to 7 of "Have a running program give its rows" below. Where another
-  program has the database open, have that one give its rows by those steps too, before it is ended. Then take step 8 there,
-  and leave out what it asks of the program that has ended: `-readers.sql` is what it calls the file of step 6, and `-last.sql`
-  has the answers of step 7. A `.db` file that the program told of is one answer more, which can lack rows without a word.
-  Rows that are still missing can be in the file and the log at the path, which the end left as they were: "Read the rows out of
-  a damaged file" below gives them out of a copy of the two. Then take steps 3 and 5 of "A log without its database".
+- *There are `.sql` files.* They are the answers of steps 2 to 7 of "Have a running program give its rows" below. Where
+  another program has the database open, have that one give its rows by those steps too, before it is ended. Then take step 8
+  there, and leave out what it asks of the program that has ended: `-readers.sql` is what it calls the file of step 6, and
+  `-last.sql` has the answers of step 7. A `.db` file that the program told of is one answer more, which can lack rows without
+  a word. Rows that are still missing can be in the file and the log at the path, which the end left as they were: "Read the
+  rows out of a damaged file" below gives them out of a copy of the two, in its `rows.db`. Show the owner of the data each row
+  there whose key no program gave, and each that has other values than a program gave under the same key. Show them too each
+  row that a program gave and whose key `rows.db` lacks: it can have been deleted since, and the older file still have it.
+  Write those that they want into the database of the rows alone, and take out of it those that they say were deleted, before
+  you go on with it. The backup can have a deleted row too: delete each of these also from the copy of the backup that step 2
+  of "Write copied rows into a backup" makes, once its rows are written. Then take steps 3 and 5 of "A log without its
+  database".
 - *There is neither*, or the program told of no copy and the `.sql` files have no `INSERT`: it had nothing more to give, or no
   time, or no folder that it could write, which its messages say. Take step 2 as for a program that has ended.
 
@@ -955,7 +981,10 @@ other programs that have the database open and keeps the rest out. Then go by th
        of "A log without its database", in place of steps 3 to 5 here.
      - Where that log is not at `L`, go on with the last case.
    - *One copy has everything.* It has where all of this is so:
-     - a program wrote one, and can be told to write another;
+     - a program wrote one, and can be told to write another, or no other program had the database open since it told of its
+       copy. Of one that has ended nothing shows the three numbers: what is at a path below counts as its own only where none
+       of its messages names that file as lost and nobody has started a program with the path since. Where nobody can say,
+       take the case *Anything else*;
      - every other program that has the database open has the same three numbers as that one;
      - nothing is at `F`, or an empty file, or the program's own file where its `-shm` file alone is lost;
      - nothing is at `L`, or the program's own log. Any other, an empty one too, is that of another program;
@@ -1008,7 +1037,8 @@ other programs that have the database open and keeps the rest out. Then go by th
 4. **Write down the owner and the permissions of the lost file, and then end the program.** The third rule asks for them, as
    the copy may be read by its own owner alone. On Linux `sudo ls -l /proc/<pid>/fd` shows which number the file has, and
    `sudo ls -lL /proc/<pid>/fd/<number>` its owner and permissions. The program is not stopped for that. End it by its own way
-   or by `sudo kill <pid>`, and through the supervisor where it has one.
+   or by `sudo kill <pid>`, and through the supervisor where it has one. One that ends as is said above leaves a file
+   `do-not-open-…` in its folders now, also where you ended it.
 5. **Put the copy at `F`**: take step 3 of "A log without its database", and then its step 5, with the copy as the file that
    you have.
 
@@ -1239,14 +1269,17 @@ missing from the moment on that it is open:
   still.
 
 Where rows are missing, or can be, have them say whether it is opened so. Where the path leads to a disk of its own, have who
-runs the machine see that it is mounted before each start, from now on too. Then start a program that uses it, which opens it
-as `.mustExist` where a step names no other way: as `.madeIfMissing` it makes another one where that disk is not there. See
-first that the path it is set to is `F`, or a link to it, also where it was started with another since: beside the file at
-that one the two would part again. From then on, and not before, you may also look at it at `F` with `sqlite3`.
+runs the machine see that it is mounted before each start, from now on too. A program that ended with its files lost or
+damaged, by itself or as you ended it, can have left a file whose name begins with `do-not-open` in each of the folders that
+"Watch the files of an open database" above has it write into, and no start opens the database beside one: move each such file
+away now, out of every folder. Then start a program that uses it, which opens it as `.mustExist` where a step names no other
+way: as `.madeIfMissing` it makes another one where that disk is not there. See first that the path it is set to is `F`, or a
+link to it, also where it was started with another since: beside the file at that one the two would part again. From then on,
+and not before, you may also look at it at `F` with `sqlite3`.
 
-**Where a step says to make a new, empty database, start the program so that it makes one where nothing is**: by the way
-that it has for its first start on a new machine, which in the code of this package is an open as `.madeIfMissing`. Do these
-things for it:
+**Where a step says to make a new, empty database, start the program so that it makes one where nothing is**, once each file
+`do-not-open…` is moved away as is said above: by the way that it has for its first start on a new machine, which in the code
+of this package is an open as `.madeIfMissing`. Do these things for it:
 
 - See that nothing is at `F`. Move an empty file there to a new folder too, but only where `sudo lsof 'F'` names no program:
   one that has it open can be making a database in it now, and that one is the database then.
@@ -1862,15 +1895,15 @@ without one. Then ask it for its rows as any other.
      can give no row and no error.
 5. **Note the keys that gave no row, and those that gave zeros in the place of a part of a long value.** The program can have
    that part in its memory, and SQLite reads it from the file all the same: step 7 has it read from the memory.
-   `grep '0\{200\}'` prints these statements out of the answers. A blob can have such zeros by right, and is asked for again too.
-   **Of a file that was written over, note also each key whose row has more bytes than one page holds of it, whatever it
-   gave**: what was written over a part of it stands in the answer in place of that part, with no error and no zeros. By the
-   `PRAGMA page_size` of step 2 that is 35 bytes less than a page, and in a table WITHOUT ROWID `(page - 12) * 64 / 255 - 23`
-   without what comes after the point: 4061 and 1002 for the usual pages of 4096, and 477 and 102 for the smallest, of 512. A
-   read that failed says nothing of its row. `.recover`, which the error can name, reads the files and not the memory of this
-   program: it is for the time after its end. Where a read by the table's own key gave no row and no error, the row was
-   deleted, or the file was written over and what stands there now lacks it: after steps 6 and 7 ask the owner of the data
-   which.
+   `grep '0\{200\}'` prints these statements out of the answers, and `grep '0\{120\}'` where the pages have 512 bytes. A blob
+   can have such zeros by right, and is asked for again too. **Of a file that was written over, note also each key whose row
+   has more bytes than one page holds of it, whatever it gave**: what was written over a part of it stands in the answer in
+   place of that part, with no error and no zeros. By the `PRAGMA page_size` of step 2 that is 35 bytes less than a page, and
+   in a table WITHOUT ROWID `(page - 12) * 64 / 255 - 23` without what comes after the point: 4061 and 1002 for the usual
+   pages of 4096, and 477 and 102 for the smallest, of 512. A read that failed says nothing of its row. `.recover`, which the
+   error can name, reads the files and not the memory of this program: it is for the time after its end. Where a read by the
+   table's own key gave no row and no error, the row was deleted, or the file was written over and what stands there now lacks
+   it: after steps 6 and 7 ask the owner of the data which.
 6. **With this package, ask each of the four readers too, and not before each key was read in a `write`.** A program that
    mostly reads has its rows in their memory, and not in that of the connection that writes. This is for a file or a log
    that was emptied, cut or written over, or a log that programs with different `-shm` files wrote into.
@@ -1929,15 +1962,17 @@ without one. Then ask it for its rows as any other.
    owner of the data each**, who says which row stays. Of a key that step 5 has noted for its length, show the answer of step 7
    first, and tell them that each other one can have a part of another row in it. Where only step 6 gave a row, run that one.
 
-   **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the
-   rows alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row
-   that the backup has needs no question. Ask them now too what step 2 there begins with, which programs wrote. Leave the
-   program running until they have answered, however long that is, as what it still has can be asked for only while it runs.
-   Ask it for each row that they name and that you have not asked for yet, as in the steps 3 to 6 and then 7. Where it answers
-   "file is not a database" to each by now, it gives nothing more. Where you were to ask for no copy before this step, have it
-   write one after that, and not earlier, to a new path. Such a copy takes the place of no row that you read: where it has
-   another value for one, show the owner both. Where it has no way to, or that fails, or gives without an error no more than
-   the backup has, the rows that you read are all that it gives.
+   **Then ask the owner which rows are missing in all that the program gave, or have zeros still**, by a database of the rows
+   alone as step 1 of "Write copied rows into a backup" below makes it, without the rows that differ. A missing row that the
+   backup has needs no question. Of a file that was written over, show them too each row for which every answer is what the
+   backup has: it can have been changed since the backup, and the older one be what stands in the file now, with no error and
+   in no comparison. Ask them now too what step 2 there begins with, which programs wrote. Leave the program running until
+   they have answered, however long that is, as what it still has can be asked for only while it runs. Ask it for each row
+   that they name and that you have not asked for yet, as in the steps 3 to 6 and then 7. Where it answers "file is not a
+   database" to each by now, it gives nothing more. Where you were to ask for no copy before this step, have it write one
+   after that, and not earlier, to a new path. Such a copy takes the place of no row that you read: where it has another value
+   for one, show the owner both. Where it has no way to, or that fails, or gives without an error no more than the backup has,
+   the rows that you read are all that it gives.
 
    **Then end the program**: what it writes after your reads is lost. Where you took a deleted log out of it before, do not
    end it yet: take that log out once more, in the same way and to another new folder, as the program may have written since,
@@ -2252,13 +2287,19 @@ each have rows" below.
    to step 3. The backup is here also the file that the step which sent you names as one, whether or not the owner has
    another. Only where there is neither, the last paragraph of this step holds in place of all this.
 
-   **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit
-   its file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing
-   page as zeros, or what was written over it. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the
-   usual pages of 4096), a part of a long text or blob, and the columns after it, can then be wrong without an error, and
-   `PRAGMA integrity_check` says `ok`. So what was read never takes the place of a row of the backup by itself. This names
-   the rows of a table `"t"` with the key `"id"` that have such zeros in the column `"x"`, where a blob can have them by
-   right, and nothing names those with other wrong bytes:
+   **In every other case, of a file or a log that was emptied, cut, written over or damaged, or of a log that does not fit its
+   file, add to a copy of the backup the rows that it lacks, and change no other row there.** SQLite can read a missing page
+   as zeros, or what was written over it. In a row of more than 4061 bytes, or 1002 in a table WITHOUT ROWID (with the usual
+   pages of 4096), a part of a long text or blob, and the columns after it, can then be wrong without an error, and
+   `PRAGMA integrity_check` says `ok`. So what was read never takes the place of a row of the backup by itself. This names the
+   rows of a table `"t"` with the key `"id"` that have such zeros in the column `"x"`, where a blob can have them by right,
+   and nothing names those with other wrong bytes. The 500 is for pages of 4096 and more. For smaller ones write
+   `(page - 12) * 32 / 255` in its place, without what comes after the point: 255 for 2048, 126 for 1024 and 62 for 512. Where
+   a lost page had the values of several columns the zeros are shared among them, and neither this nor the `grep` need name
+   the row: look then also for each text with a zero byte in it, by `instr(CAST("x" AS BLOB), zeroblob(1))`, or by
+   `zeroblob(3)` where the `PRAGMA encoding` is a UTF-16, as every plain text has single ones there. A lost number is read as
+   0, which nothing tells from a real 0: show the owner each row that has a 0 in any column and is longer than one page holds
+   of it:
 
    ```sql
    SELECT "id" FROM "t" WHERE instr(CAST("x" AS BLOB), zeroblob(500));

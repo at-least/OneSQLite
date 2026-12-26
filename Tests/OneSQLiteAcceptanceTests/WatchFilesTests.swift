@@ -328,7 +328,8 @@ import Testing
       if hasTheCopyAll, await writeACopy() { exit(75) }
       do {
         try await giveRows()
-        await tellAPerson("The rows that it still gave are in the files that begin with \(name).")
+        await tellAPerson(
+          "The rows that it still gave, if any, are in the files that begin with \(name).")
       } catch { await tellAPerson("Not all rows were given: \(error)") }
       if !hasTheCopyAll { _ = await writeACopy() }
       exit(75)
