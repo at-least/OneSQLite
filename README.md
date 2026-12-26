@@ -302,7 +302,7 @@ import OneSQLite
 
 enum Trouble {
   case filesChangedDuringTheOpen, lost, noDatabase, damaged, indexDoesNotFit, heldByAnother, disk
-  case other
+  case notOpened, other
 }
 
 /// The first kind that is so, in this order: an open whose files changed can have the code of another kind beside that.
@@ -320,25 +320,31 @@ func trouble(of error: SQLiteError) -> Trouble {
     case 5, 15: return .heldByAnother
     // may not be written, failed as it was read or written, and full
     case 8, 10, 13: return .disk
-    default: return .other
+    default:
+      if case .cannotOpen = error { return .notOpened }
+      return .other
     }
   default: return .other
   }
 }
 ```
 
-- `.filesChangedDuringTheOpen`, `.lost`, `.noDatabase` and `.damaged`: rows can be lost by a wrong step now, and a database that is
-  open can lose its files with no error at all, which `db.lostFiles()` tells. **Where the database cannot be made again from
-  elsewhere, the app's words never tell the person to delete anything, to install the app anew or to start it again before the
-  steps were taken** that the error's words link to. They say that the data cannot be opened now, that nothing is to be deleted,
-  and whom to ask, who then reads the log.
-- *A store that can be made again*, as a cache, needs no steps for these four: the program makes it anew by itself, at a new path,
+- `.filesChangedDuringTheOpen`, `.lost`, `.noDatabase`, `.damaged` and `.notOpened`, **and every `SQLiteError.cannotOpen`
+  whatever its kind**: rows can be lost by a wrong step now, and a database that is open can lose its files with no error at
+  all, which `db.lostFiles()` tells. **Where the database cannot be made again from elsewhere, the app's words never tell the
+  person to delete anything, to install the app anew or to start it again before the steps were taken** that the error's words
+  name or link to. They say that the data cannot be opened now, that nothing is to be deleted, and whom to ask, who then reads
+  the log.
+- *A store that can be made again*, as a cache, needs no steps for these: the program makes it anew by itself, at a new path,
   where no file and no log of the old one is and no other program has it open, and the person needs no word of it.
+- `.notOpened`: the path, the folder, a file beside the database or the system refused the open, as the log says: a folder
+  that is not there, a file that this program may not write, too many open files, no thread. The database can be there all the
+  same, and another program can have it open.
 - `.indexDoesNotFit`: the search does not work, and the rows may all be there. The error's words say how to find that out.
-- `.heldByAnother`: another connection, of this program or another one, has the database. The person may try again.
+- `.heldByAnother`: another connection, of this program or another one, has the database. The person may try again, also where
+  an open was refused so: the app opens it once more, and is not started again.
 - `.disk`: the disk is full, fails, or may not be written. It is told so, and tried again once that is mended.
-- `.other`: most are a mistake in the program, which nobody mends by trying again. Of an open it is the path or the system, as the
-  log says: a folder that is not there, a file that this program may not write, too many open files, no thread.
+- `.other`: most are a mistake in the program, which nobody mends by trying again.
 
 ## Remove a text from the file and its log
 

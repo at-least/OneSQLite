@@ -4,36 +4,10 @@ import OneSQLiteTesting
 import TestSupport
 import Testing
 
-/// README's "Show an error to a person": its function, over errors that the package throws.
+/// README's "Show an error to a person": its function, over errors that the package throws. TroubleOfCodesTests, in the other suite, has
+/// the codes that no test here makes SQLite give.
 @Suite struct TroubleTests {
-  enum Trouble {
-    case filesChangedDuringTheOpen, lost, noDatabase, damaged, indexDoesNotFit, heldByAnother, disk
-    case other
-  }
-
-  /// The first kind that is so, in this order: an open whose files changed can have the code of another kind beside that.
-  func trouble(of error: SQLiteError) -> Trouble {
-    switch error {
-    case .noFile, .emptyFile, .logWithoutDatabase: return .lost
-    case .busy: return .heldByAnother
-    case .cannotOpen(_, _, let failure), .failed(let failure), .cannotWriteCopy(_, let failure):
-      if failure.filesChangedDuringTheOpen { return .filesChangedDuringTheOpen }
-      if failure.isNotADatabase { return .noDatabase }
-      if failure.extendedCode == 267 { return .indexDoesNotFit }
-      // 522: the log or the file is shorter than it has to be, as where something deleted, moved or cut it
-      if failure.isCorrupt || failure.extendedCode == 522 { return .damaged }
-      switch failure.code {
-      case 5, 15: return .heldByAnother
-      // may not be written, failed as it was read or written, and full
-      case 8, 10, 13: return .disk
-      default: return .other
-      }
-    default: return .other
-    }
-  }
-
-  private func trouble(ofTheOpenOf path: String, _ file: SQLiteFile = .mustExist) throws -> Trouble
-  {
+  private func kind(ofTheOpenOf path: String, _ file: SQLiteFile = .mustExist) throws -> Trouble {
     let refused = try #require(throws: SQLiteError.self) {
       _ = try SQLiteDatabase(path: path, file: file, busyTimeout: .milliseconds(20))
     }
@@ -43,23 +17,28 @@ import Testing
   @Test func eachKindOfARefusedOpenIsToldApart() async throws {
     try await withScratch { folder in
       func at(_ name: String) -> String { folder.appending(path: name).path }
-      #expect(try trouble(ofTheOpenOf: at("missing.db")) == .lost)
+      #expect(try kind(ofTheOpenOf: at("missing.db")) == .lost)
       try Data().write(to: folder.appending(path: "empty.db"))
-      #expect(try trouble(ofTheOpenOf: at("empty.db")) == .lost)
+      #expect(try kind(ofTheOpenOf: at("empty.db")) == .lost)
       try Data("a log".utf8).write(to: folder.appending(path: "empty.db-wal"))
-      #expect(try trouble(ofTheOpenOf: at("empty.db"), .madeIfMissing) == .lost)
+      #expect(try kind(ofTheOpenOf: at("empty.db"), .madeIfMissing) == .lost)
       try Data("words, and no database".utf8).write(to: folder.appending(path: "words.db"))
-      #expect(try trouble(ofTheOpenOf: at("words.db")) == .noDatabase)
-      #expect(try trouble(ofTheOpenOf: folder.path) == .other)
+      #expect(try kind(ofTheOpenOf: at("words.db")) == .noDatabase)
+      #expect(try kind(ofTheOpenOf: folder.path) == .notOpened)
+      #expect(try kind(ofTheOpenOf: at("none/test.db"), .madeIfMissing) == .notOpened)
 
       let db = try await freshDatabase(folder)
       await db.close()
       for file in [SQLiteFileBeside.log, .sharedMemory] {
         let met = try await losing(file, duringTheOpenOf: at("test.db")) {
-          try trouble(ofTheOpenOf: at("test.db"))
+          try kind(ofTheOpenOf: at("test.db"))
         }
         #expect(met == .filesChangedDuringTheOpen, "without \(file)")
       }
+      await (try SQLiteDatabase(path: at("shut.db"), file: .mustBeNew)).close()
+      try FileManager.default.createDirectory(
+        atPath: at("shut.db-wal"), withIntermediateDirectories: false)
+      #expect(try kind(ofTheOpenOf: at("shut.db")) == .notOpened)
     }
   }
 
@@ -106,6 +85,24 @@ import Testing
 
   // iOS starts no other program, and so has no exit test.
   #if !os(iOS)
+    /// In a process of its own, as it changes the working folder. A program with the database open can have its rows still, and the
+    /// words of the error forbid to end one: so the person is not told to start the app again, as of a mistake in the program.
+    @Test func aRelativePathWhereTheWorkingFolderWasDeletedIsAnOpenThatWasRefused() async {
+      await #expect(processExitsWith: .success) {
+        try await withScratch { folder in
+          let app = folder.appending(path: "app")
+          try FileManager.default.createDirectory(at: app, withIntermediateDirectories: false)
+          try #require(FileManager.default.changeCurrentDirectoryPath(app.path))
+          try FileManager.default.removeItem(at: app)
+          let refused = try #require(throws: SQLiteError.self) {
+            _ = try SQLiteDatabase(path: "app.db", file: .mustExist)
+          }
+          #expect(refused.description.contains("end no program that may still have it open"))
+          #expect(trouble(of: refused) == .notOpened)
+        }
+      }
+    }
+
     /// In a process of its own, whose files may have no more than 64 KiB, as on a disk that takes no more.
     @Test func aDiskThatTakesNoMoreIsToldApart() async throws {
       try await withScratch { folder in
@@ -126,20 +123,22 @@ import Testing
             }
           }
           let error = try #require(refused)
-          try #require(TroubleTests().trouble(of: error) == .disk, "\(error)")
+          try #require(trouble(of: error) == .disk, "\(error)")
         }
       }
     }
   #endif
 
-  @Test func theFunctionOfREADMEIsTheOneTestedHere() throws {
+  @Test(arguments: ["enum Trouble {", "/// The first kind that is so, in this order"])
+  func theFunctionOfREADMEIsTheOneTestedHere(_ firstWords: String) throws {
     let readme = try String(contentsOf: packageRoot.appending(path: "README.md"), encoding: .utf8)
-    let firstWords = "/// The first kind that is so, in this order"
+    let tested = try String(
+      contentsOf: packageRoot.appending(path: "Tests/TestSupport/Trouble.swift"), encoding: .utf8
+    ).replacing("public ", with: "")
     #expect(
       try function(in: readme, beginningWith: firstWords)
-        == function(
-          in: String(contentsOfFile: #filePath, encoding: .utf8), beginningWith: firstWords),
-      "README's function under \"Show an error to a person\" is not the one of this file: write there what stands here"
+        == function(in: tested, beginningWith: firstWords),
+      "README's function under \"Show an error to a person\" is not the one of Tests/TestSupport/Trouble.swift: write there what stands here"
     )
   }
 }
