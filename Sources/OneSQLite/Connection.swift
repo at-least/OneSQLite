@@ -1788,19 +1788,39 @@ struct ReadLimit: Sendable {
   /// Nil where the file is empty, or shorter than its own first page says, as far as SQLite tells it where the log has no write:
   /// of an empty file it finds no page, and it refuses a shorter one as corrupt. Where the log has a write, it says how many
   /// pages there are, and SQLite does not look at the file, but for its first page: where that is in no log and this connection
-  /// does not have it, SQLite reads zeros and says that they are no database's.
+  /// does not have it, SQLite reads zeros and says that they are no database's. A first page that tells of more pages than such a
+  /// log is damaged, and that is thrown. With no write in the log one so damaged cannot be told from that of a file that was cut.
   private func pagesOfTheDatabase() throws(SQLiteError) -> Int64? {
-    do throws(SQLiteError) {
-      let pages = try wholeNumber("PRAGMA page_count")
-      return pages == 0 ? nil : pages
-    } catch {
-      switch Self.failure(of: error).code {
-      case SQLITE_CORRUPT: return nil
-      case SQLITE_NOTADB where try sizeOfItsFile(during: .writeCopy) < Self.bytesOfAHeader:
-        return nil
-      default: throw error
-      }
+    let (code, pages) = pagesAsSQLiteCountsThem()
+    switch code {
+    case SQLITE_OK: return pages == 0 ? nil : Int64(pages)
+    case let code where code & 0xff == SQLITE_CORRUPT:
+      if let log = framesReadInTheLog, log.upperBound > 0 { break }
+      return nil
+    case SQLITE_NOTADB where try sizeOfItsFile(during: .writeCopy) < Self.bytesOfAHeader:
+      return nil
+    default: break
     }
+    throw refusalOfTheFile(code, during: .writeCopy)
+  }
+
+  /// What `PRAGMA page_count` answers, without the read of the schema that SQLite makes for it: by that a damaged schema is told as
+  /// SQLITE_CORRUPT too, and a file of its whole length would be taken for one that was cut. SQLite counts them so as a backup
+  /// begins, here into memory and of no page.
+  private func pagesAsSQLiteCountsThem() -> (code: Int32, pages: Int32) {
+    var memory: OpaquePointer?
+    let opened = unsafe sqlite3_open_v2(
+      ":memory:", &memory, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE, nil)
+    defer { unsafe sqlite3_close_v2(memory) }
+    guard opened == SQLITE_OK else { return (opened, 0) }
+    guard let backup = unsafe sqlite3_backup_init(memory, "main", handle, "main") else {
+      return (unsafe sqlite3_extended_errcode(memory), 0)
+    }
+    let code = unsafe sqlite3_backup_step(backup, 0)
+    let pages = unsafe sqlite3_backup_pagecount(backup)
+    unsafe sqlite3_backup_finish(backup)
+    // SQLITE_DONE of a database with no page, of which nothing is left to copy
+    return (code == SQLITE_DONE ? SQLITE_OK : code, pages)
   }
 
   /// Of a database's file, at the beginning of its first page (https://sqlite.org/fileformat.html, 1.3).
@@ -1828,9 +1848,6 @@ struct ReadLimit: Sendable {
     let ofTheLocks = 0x4000_0000 / pageSize + 1
     let whole = size / pageSize
     guard whole < pages, let log else { return false }
-    // one that another program made so has pages, among the free ones too, that say where the others belong: a copy does not need
-    // them, and no count of free ones has them
-    guard try wholeNumber("PRAGMA auto_vacuum") == 0 else { return false }
     let gone = whole + 1...pages
     let needed = Int64(gone.count) - (gone.contains(ofTheLocks) ? 1 : 0)
     let free = try wholeNumber("PRAGMA freelist_count")
@@ -1839,6 +1856,14 @@ struct ReadLimit: Sendable {
       needed - Int64(log.count) > free
         || needed - pagesOfTheLog(log, among: gone, ofBytes: pageSize) > free
     else { return false }
+    // one that another program made so has pages, among the free ones too, that say where the others belong: a copy does not need
+    // them, and no count of free ones has them
+    do throws(SQLiteError) {
+      guard try wholeNumber("PRAGMA auto_vacuum") == 0 else { return false }
+    } catch {
+      // for this one SQLite reads the schema, which can be on the pages that are gone
+      guard Self.failure(of: error).code == SQLITE_CORRUPT else { throw error }
+    }
     let sizeAfter = try sizeOfItsFile(during: .writeCopy)
     return framesReadInTheLog == log && sizeAfter == size
   }

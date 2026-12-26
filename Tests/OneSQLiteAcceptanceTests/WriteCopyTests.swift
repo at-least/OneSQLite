@@ -369,6 +369,107 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
     }
   }
 
+  /// What becomes of a file whose schema has several pages.
+  private enum SchemaLost: String, CaseIterable, CustomTestStringConvertible {
+    case firstPageDamaged = "its first page is damaged, but for the header"
+    case countOfPagesDamaged = "its first page tells of more pages than there are"
+    case laterPageDamaged = "a later page of the schema is damaged"
+    case cut = "it is cut, and a page of the schema is gone"
+    case emptied = "it is emptied"
+    var testDescription: String { rawValue }
+    var isDamage: Bool { self != .cut && self != .emptied }
+  }
+
+  private enum InTheLog: String, CaseIterable, CustomTestStringConvertible {
+    case nothing = "no write in the log"
+    case aWrite = "a write in the log"
+    case pagesPastTheEnd = "pages in the log that the file has no room for yet"
+    var testDescription: String { rawValue }
+  }
+
+  /// Not among them: a first page that is damaged where the log has pages past the end of the file, as the log has the first page too
+  /// then and no read meets the damage; and one that tells of more pages than there are with no write in the log, as that is a file
+  /// that was cut, for all that can be seen.
+  private static let schemasLost: [(SchemaLost, InTheLog)] =
+    [.laterPageDamaged, .cut, .emptied].flatMap { lost in InTheLog.allCases.map { (lost, $0) } }
+    + [
+      (.firstPageDamaged, .nothing), (.firstPageDamaged, .aWrite), (.countOfPagesDamaged, .aWrite),
+    ]
+
+  /// By damage the rows are read out of the file, and by a cut out of this program: README has other steps for each.
+  @Test(arguments: schemasLost)
+  private func aCopyTellsDamageOfTheSchemaAsDamageAndAFileThatWasCutAsCut(
+    _ lost: SchemaLost, _ inTheLog: InTheLog
+  ) async throws {
+    try await withScratch { folder in
+      let made = try await freshDatabase(folder)
+      try await made.write { tx in
+        for n in 0..<60 {
+          let name = "table \(n) " + String(repeating: "n", count: 200)
+          try tx.execute("CREATE TABLE \(identifier: name) (\"x\" INTEGER NOT NULL) STRICT")
+        }
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      }
+      await made.close()
+      let path = folder.appending(path: "test.db").path
+      let whole = [UInt8](try Data(contentsOf: URL(filePath: path)))
+      // https://sqlite.org/fileformat.html, 1.6: an inner page has its last child's number 8 bytes into its header
+      try #require(whole[100] == 5, "the schema has one page alone")
+      let last = whole[108..<112].reduce(0) { $0 << 8 | Int($1) }
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
+      switch inTheLog {
+      case .nothing: break
+      case .aWrite: try await db.write { tx in try tx.execute("UPDATE \"t\" SET \"x\" = 2") }
+      case .pagesPastTheEnd:
+        try await db.write { tx in
+          try tx.execute(
+            "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 5000) INSERT INTO \"t\" SELECT \"n\" FROM \"c\""
+          )
+        }
+      }
+      let file = try FileHandle(forUpdating: URL(filePath: path))
+      func write(_ bytes: [UInt8], at offset: Int) throws {
+        try file.seek(toOffset: UInt64(offset))
+        try file.write(contentsOf: Data(bytes))
+      }
+      switch lost {
+      case .firstPageDamaged: try write([UInt8](repeating: 0xFF, count: 3996), at: 100)
+      case .countOfPagesDamaged: try write([0, 1, 0, 0], at: 28)
+      case .laterPageDamaged:
+        try write([UInt8](repeating: 0xFF, count: 4096), at: (last - 1) * 4096)
+      case .cut: try file.truncate(atOffset: UInt64((last - 1) * 4096))
+      case .emptied: try file.truncate(atOffset: 0)
+      }
+      try file.close()
+      let copy = folder.appending(path: "copy.db").path
+      // by each reader, and by one that has met the damage before
+      for number in 1...(2 * db.readerCount) {
+        let refused = await #expect(throws: SQLiteError.self) { try await db.writeCopy(to: copy) }
+        guard case .cannotWriteCopy(copy, let failure) = refused else {
+          Issue.record(
+            "writeCopy number \(number) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotWriteCopy with the copy's path"
+          )
+          return
+        }
+        #expect(failure.isCorrupt == lost.isDamage, "writeCopy number \(number) threw \(failure)")
+        #expect(failure.extendedCode == (lost.isDamage ? 11 : 522))
+        #expect(filesOf(copy) == [])
+      }
+      if lost.isDamage {
+        let read = await #expect(throws: SQLiteError.self) {
+          _ = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") as Int }
+        }
+        guard case .failed(let failure) = read, failure.isCorrupt else {
+          Issue.record(
+            "a read of the same database threw \(read.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with isCorrupt"
+          )
+          return
+        }
+      }
+      await db.close()
+    }
+  }
+
   private enum There: String, CaseIterable, CustomTestStringConvertible {
     case bytes = "a file with bytes"
     case empty = "an empty file"
