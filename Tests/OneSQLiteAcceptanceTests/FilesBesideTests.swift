@@ -296,6 +296,37 @@ func ownUser() -> String {
     }
   }
 
+  /// SQLite takes an empty file for none, so it does not delete it first, and opens it to write after the file has its first pages.
+  @Test(arguments: ["-wal", "-journal"], [false, true])
+  func anEmptyFileThatMayOnlyBeReadBesideNoDatabaseYetRefusesTheOpenAndNothingIsMade(
+    _ end: String, isAnEmptyFileThere: Bool
+  ) async throws {
+    if geteuid() == 0 { return }
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/app.db"
+      if isAnEmptyFileThere { try Data().write(to: URL(filePath: path)) }
+      try Data().write(to: URL(filePath: path + end))
+      try mayOnlyRead(path + end)
+      let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
+      #expect(
+        refused?.description.contains(
+          "What hinders it: this process may read `\(path)\(end)` and not write it") == true,
+        "it says: \(String(describing: refused))")
+      let newOne = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      #expect(newOne == (isAnEmptyFileThere ? .fileExists(path: path) : refused))
+      #expect(
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
+      if isAnEmptyFileThere {
+        #expect(try Data(contentsOf: URL(filePath: path)).isEmpty, "the file was written to")
+      }
+    }
+  }
+
   /// With both files there none has to be made. The superuser may write in the folder all the same.
   @Test func aFolderThatMayNotBeWrittenIsNoHindranceWhereAllThreeFilesAreThere() async throws {
     try await withScratch { folder in

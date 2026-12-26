@@ -82,8 +82,8 @@ package enum FileLayer {
   enum Holding {
     case databaseInWAL
     case databaseNotInWAL
-    /// Nothing, or what a first start that was cut short leaves: SQLite deletes a log and a journal beside it, or takes the file back by
-    /// the journal.
+    /// Nothing, or what a first start that was cut short leaves: SQLite deletes a log and a journal with bytes beside it, or takes the
+    /// file back by the journal.
     case noDatabaseYet
   }
 
@@ -95,14 +95,17 @@ package enum FileLayer {
   /// With it, of a database that is not in WAL, the rights to all three: SQLite puts the database into WAL and opens
   /// the log and the `-shm` file after that, so it was refused once its file was changed, and the program that had it open could write
   /// nothing more. Of a journal that may only be read SQLite said "disk I/O error" there, and deleted one that held nothing. Where no
-  /// database is yet the `-shm` file alone is as it was by the time that SQLite opens it.
+  /// database is yet, the rights to the `-shm` file, and to a log and a journal that are empty: SQLite takes these for none there, so it
+  /// deletes neither, and opens them once it has written to the database's file.
   static func whatHindersTheFirstStatement(beside resolved: [CChar], holding: Holding) -> String? {
     let isInWAL = holding == .databaseInWAL
     let hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
       let file = path(suffix, beside: resolved)
       var found = stat()
       guard unsafe lstat(file, &found) == 0 else { return nil }
-      let isRightNeeded = holding == .databaseNotInWAL || !isInWAL && suffix == "-shm"
+      let isRightNeeded =
+        holding == .databaseNotInWAL
+        || !isInWAL && (suffix == "-shm" || found.st_size == 0)
       let isAsked =
         found.st_mode & S_IFMT == S_IFLNK ? !isInWAL : isRightNeeded || whatIsNoFile(found) != nil
       return isAsked ? hindrance(at: file, found) : nil
