@@ -762,7 +762,7 @@ struct ReadLimit: Sendable {
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
+    try Self.refuseNonFilePath(path, file: file, busyTimeout: busyTimeout)
     // before SQLite opens it: its open of a pipe that this process may only read waits until another program writes to it, of
     // another pipe it fails as at a broken disk, and a device opens as an empty file. By the path that SQLite makes of the
     // caller's first, as by the caller's the system may find nothing where SQLite opens something: SQLite drops a `/` at the end,
@@ -783,11 +783,11 @@ struct ReadLimit: Sendable {
   }
 
   convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
-    try Self.refuseNonFilePath(path, busyTimeout: busyTimeout)
+    try Self.refuseNonFilePath(path, file: .mustExist, busyTimeout: busyTimeout)
     try self.init(path: path, writer: false, file: .mustExist, busyTimeout: busyTimeout)
   }
 
-  private static func refuseNonFilePath(_ path: String, busyTimeout: Duration)
+  private static func refuseNonFilePath(_ path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
     if let words = wordsOfNoFile(path) {
@@ -801,8 +801,17 @@ struct ReadLimit: Sendable {
     }
     // before a file is made that no open would take
     if let words = FileLayer.wordsOfAPathTooLong(path) {
+      if file == .mustBeNew { try refuseWhateverIsThere(at: path) }
       throw Self.refusedAsTooLong(path, log: nil, saying: words, busyTimeout: busyTimeout)
     }
+  }
+
+  /// As .mustBeNew, before what refuses a new file for its path: with anything there that is not what stands in the way of one.
+  private static func refuseWhateverIsThere(at path: String) throws(SQLiteError) {
+    var found = stat()
+    guard unsafe lstat(path, &found) == 0 else { return }
+    try refuseLogWithoutDatabase(at: path)
+    throw .fileExists(path: path)
   }
 
   /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log. So it
@@ -815,6 +824,7 @@ struct ReadLimit: Sendable {
       !FileLayer.holdsSomething(at: resolved),
       let words = FileLayer.wordsOfANameTooLong(path), let why = FileLayer.whyANameIsTooLong(path)
     else { return }
+    if file == .mustBeNew { try refuseWhateverIsThere(at: path) }
     let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved))
     var found = stat()
     let isEmptyFileThere =

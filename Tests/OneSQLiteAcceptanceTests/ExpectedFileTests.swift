@@ -191,15 +191,15 @@ private func notADatabase(_ file: String) -> String {
   /// No database can be made there, and the words are not to have the file deleted, a program ended, or the file renamed before the
   /// steps are taken: a program that opens it by the new name writes one file beside a program that has it open still, each with
   /// a log of its own. So what the length asks for comes last.
-  @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew], [248, 251, 255])
+  @Test(arguments: [248, 251, 255])
   func anEmptyFileWithALongNameIsRefusedForTheNameWithTheStepsOfAnEmptyFileWhereOneIsToBeMade(
-    _ file: SQLiteFile, _ length: Int
+    _ length: Int
   ) async throws {
     try await withScratch { folder in
       let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
       try Data().write(to: URL(filePath: path))
       let refused = #expect(throws: SQLiteError.self) {
-        _ = try SQLiteDatabase(path: path, file: file)
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
       #expect(
         refused?.description
@@ -593,6 +593,48 @@ private func notADatabase(_ file: String) -> String {
         _ = try SQLiteDatabase(path: path(name), file: .mustBeNew)
       }
       #expect(try fileManager.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
+  }
+
+  /// Such a name has no room for the files beside it, and such a path is longer than SQLite takes: a new file is refused for that alone.
+  /// `isALink`: what is there is a short name that leads to a missing file of that name or path. Otherwise it is an empty file of it.
+  @Test(arguments: [false, true], ["a long name", "a long path"])
+  func aFileThatMustBeNewIsRefusedAsOneThatIsThereWhateverTheLength(_ isALink: Bool, _ what: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let long =
+        what == "a long name"
+        ? try realPath(folder) + "/" + String(repeating: "n", count: 248)
+        : try path(of: 505, in: folder)
+      let path = isALink ? folder.appending(path: "link").path : long
+      if isALink {
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: long)
+      } else {
+        try Data().write(to: URL(filePath: path))
+      }
+      let before = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+      #expect(throws: SQLiteError.fileExists(path: path)) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      let after = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+      #expect(after == before)
+    }
+  }
+
+  /// The log of a name of 248 bytes has room, and can have the last writes of a database.
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew])
+  func anEmptyFileWithALongNameBesideALogWithBytesIsALogWithoutItsDatabase(_ file: SQLiteFile)
+    async throws
+  {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: 248)
+      try Data().write(to: URL(filePath: path))
+      try Data("a log".utf8).write(to: URL(filePath: path + "-wal"))
+      #expect(throws: SQLiteError.logWithoutDatabase(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data("a log".utf8))
     }
   }
 
