@@ -28,4 +28,42 @@ import Testing
       }
     }
   }
+
+  /// The open is refused by every value as at the moment of `losing`, whose documentation leads here: a program's test that could
+  /// have the file go before the writer has noted it would see nothing that `losing` does not show it.
+  @Test(arguments: ["-wal", "-shm"])
+  func aFileThatGoesBeforeTheWriterHasNotedItRefusesTheOpenByTheSameErrorAsLosing(_ end: String)
+    async
+  {
+    await #expect(processExitsWith: .success) { [end] in
+      try await withScratch { folder in
+        try requireVFSByFileName()
+        let name = VFSByFileName.actedOnOnceItsSharedMemoryIsOpen
+        let path = try await killedDatabase(name, holding: 1, in: folder)
+        VFSByFileName.once(in: folder) {
+          unsafe unlink(path + end) == 0 ? SQLITE_OK : SQLITE_IOERR
+        }
+        let before = try #require(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }
+        for file in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+          try FileManager.default.removeItem(atPath: folder.appending(path: file).path)
+        }
+        _ = try await killedDatabase(name, holding: 1, in: folder)
+        let atTheMomentOfLosing = try await #require(throws: SQLiteError.self) {
+          try await losing(end == "-wal" ? .log : .sharedMemory, duringTheOpenOf: path) {
+            _ = try SQLiteDatabase(path: path, file: .mustExist)
+          }
+        }
+        #expect(before == atTheMomentOfLosing)
+        #expect(before.description == atTheMomentOfLosing.description)
+        guard case .cannotOpen(_, _, let failure) = before else {
+          Issue.record("want SQLiteError.cannotOpen, found: \(before)")
+          return
+        }
+        #expect(failure.filesChangedDuringTheOpen)
+        #expect((failure.lostLog != nil) == (end == "-wal"))
+      }
+    }
+  }
 }
