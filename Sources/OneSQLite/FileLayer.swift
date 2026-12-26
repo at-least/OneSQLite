@@ -81,19 +81,29 @@ package enum FileLayer {
   /// is a file, a link or not there. Asked before SQLite opens any of them, as it does not refuse each of these: a folder at `-shm` it
   /// takes for a file that may not be written, a pipe at `-wal` for an empty log, which its last close then deletes, and of a folder at
   /// `-journal` it says "disk I/O error" alone. Its open of a pipe at `-journal` waits until another program writes to it.
-  static func whatIsNoFile(beside resolved: [CChar]) -> String? {
+  ///
+  /// With it, of a database that is not in WAL, a journal that this process may not read and write: SQLite writes one as it puts the
+  /// database into WAL, and there it said "disk I/O error" and deleted one that held nothing.
+  static func whatHindersTheFirstStatement(beside resolved: [CChar], isInWAL: Bool) -> String? {
     let hindered = ["-wal", "-shm", "-journal"].compactMap { suffix -> String? in
       let file = path(suffix, beside: resolved)
       var found = stat()
       guard unsafe lstat(file, &found) == 0, found.st_mode & S_IFMT != S_IFLNK,
-        whatIsNoFile(found) != nil
+        whatIsNoFile(found) != nil || suffix == "-journal" && !isInWAL
       else { return nil }
       return hindrance(at: file, found)
     }
     return hindered.isEmpty ? nil : hindered.joined(separator: "; ")
   }
 
-  /// What hinders SQLite to open what is at `file`, a path beside a database's own file, for reading and writing, and what to do
+  /// `hindrance(at:_:)` of a database's own file, by the path that SQLite makes of it: nil too where the system does not say what is
+  /// there.
+  static func hindrance(atTheDatabase resolved: [CChar]) -> String? {
+    var found = stat()
+    return unsafe lstat(resolved, &found) == 0 ? hindrance(at: resolved, found) : nil
+  }
+
+  /// What hinders SQLite to open what is at `file`, a database's own or a path beside it, for reading and writing, and what to do
   /// about it. Nil where nothing does. `found`: what the system says of it, of a link and not of its target. By questions alone: a
   /// file opened and closed here would take the locks of this process from it.
   private static func hindrance(at file: [CChar], _ found: stat) -> String? {
@@ -107,10 +117,10 @@ package enum FileLayer {
     }
     if let reason = refusal(of: R_OK, at: file) {
       return
-        "this process may not read \(name) (\(unsafe String(cString: strerror(reason)))): give it the right to read and write that file"
+        "this process may not read \(name) (\(unsafe String(cString: strerror(reason)))): \(wayToUse(found, refusedFor: reason, to: "read and write"))"
     }
     return refusal(of: W_OK, at: file).map {
-      "this process may read \(name) and not write it (\(unsafe String(cString: strerror($0)))): \(wayToWrite(found, refusedFor: $0))"
+      "this process may read \(name) and not write it (\(unsafe String(cString: strerror($0)))): \(wayToUse(found, refusedFor: $0, to: "write"))"
     }
   }
 
@@ -119,19 +129,15 @@ package enum FileLayer {
     unsafe faccessat(AT_FDCWD, path, use, AT_EACCESS) == 0 ? nil : errno
   }
 
-  /// Who may write the file, and what is to change so that this process may.
-  static func wayToWrite(_ found: stat, refusedFor reason: Int32) -> String {
+  /// Who may use the file, and what is to change so that this process may, `use` being what it lacks the right to.
+  static func wayToUse(_ found: stat, refusedFor reason: Int32, to use: String) -> String {
     if reason == EROFS { return wayToWriteOnADiskForReadingAlone }
     let mode = String(found.st_mode & 0o7777, radix: 8)
     return
-      "it belongs to the user \(user(found.st_uid)) and has the permissions 0\(mode), and this process runs as the user \(user(geteuid())): give this process the right to write it"
+      "it belongs to the user \(user(found.st_uid)) and has the permissions 0\(mode), and this process runs as the user \(user(geteuid())): give this process the right to \(use) it"
   }
 
-  static func isOnADiskForReadingAlone(_ file: [CChar]) -> Bool {
-    refusal(of: W_OK, at: file) == EROFS
-  }
-
-  static let wayToWriteOnADiskForReadingAlone =
+  private static let wayToWriteOnADiskForReadingAlone =
     "its disk is mounted for reading alone: have it mounted so that files on it can be written"
 
   /// The number, and the name before it where the system has one.

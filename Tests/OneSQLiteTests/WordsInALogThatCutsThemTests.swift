@@ -25,7 +25,7 @@ import Testing
     case fileReplaced, fileGone, fileAwayForATime, linkToAnotherFile, linkToNoFile
     case logLost, logLostAndLinkToAnotherFile, logAwayForATime, sharedMemoryLost
     case logLostAndNoThread, logLostAndALock, logLostAndTheIndexHeld, logLostAndNotCopied
-    case logLostAndCopiedInPart
+    case logLostAndCopiedInPart, logLostAndAFileBesideHinders
     var testDescription: String { rawValue }
 
     /// What is not to be done before the steps say so.
@@ -69,7 +69,8 @@ import Testing
         ]
       case .fileReplaced, .fileGone, .fileAwayForATime, .linkToAnotherFile, .linkToNoFile, .logLost,
         .logLostAndLinkToAnotherFile, .logAwayForATime, .sharedMemoryLost, .logLostAndNoThread,
-        .logLostAndALock, .logLostAndTheIndexHeld, .logLostAndNotCopied, .logLostAndCopiedInPart:
+        .logLostAndALock, .logLostAndTheIndexHeld, .logLostAndNotCopied, .logLostAndCopiedInPart,
+        .logLostAndAFileBesideHinders:
         [
           "let no program open the path", "end none that has the database open",
           "move nothing there",
@@ -247,6 +248,10 @@ import Testing
         failure.adding(SQLiteLostLog(path: path + "-wal", writes: .copied)))
     case .logLostAndALock: return losingItsLog(SQLITE_BUSY, "database is locked")
     case .logLostAndTheIndexHeld: return losingItsLog(SQLITE_PROTOCOL, "locking protocol")
+    case .logLostAndAFileBesideHinders:
+      return atTheOpen(
+        failure(SQLITE_CANTOPEN, Self.longWords, .open, at: path).withWordsThatSayWhatToDo()
+          .adding(SQLiteLostLog(path: path + "-wal", writes: .copied)))
     case .logLostAndNotCopied:
       return losingItsLog(
         SQLITE_CANTOPEN, Self.longWords, .open,

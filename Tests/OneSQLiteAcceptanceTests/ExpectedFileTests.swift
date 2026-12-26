@@ -226,7 +226,7 @@ private func notADatabase(_ file: String) -> String {
       case .link:
         "a link is at `\(log)`, and SQLite follows none there: the file itself has to be at that path"
       case .mayNotBeRead:
-        "this process may not read `\(log)` (Permission denied): give it the right to read and write that file"
+        "this process may not read `\(log)` (Permission denied): it belongs to the user \(ownUser()) and has the permissions 00, and this process runs as the user \(ownUser()): give this process the right to read and write it"
       }
     }
 

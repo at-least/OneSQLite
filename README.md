@@ -77,9 +77,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A database that this process may read and can write nothing to is refused by every kind of open, as `.cannotOpen`, so that no
   program says that it is up and then fails at each write. A write needs the log (`-wal`) and the `-shm` file as well as the
   database's own: it is refused where one of the three may only be read, and where a folder or a pipe is at the path of the
-  log or of the `-shm` file. So is a database with a folder or a pipe at the path of its journal (`-journal`), or with a
-  journal there that this process may not read and write: it can be what brings a database back that was not in WAL when its
-  program was killed, and is to be kept. The words name the file, whose it is and its permissions, or what stands there. The open changes no
+  log or of the `-shm` file. So is a database with a folder or a pipe at the path of its journal (`-journal`), and one that is
+  not in WAL with a journal there that this process may not read and write: that can be what brings the database back whose
+  program was killed in a write, and is to be kept. The words name the file, whose it is and its permissions, or what stands there. The open changes no
   row and deletes nothing. A folder that this process may not write is no hindrance while all three files are there, and is
   one where the log or the `-shm` file has to be made. That another program is writing at that moment is none either, and the
   open does not wait for it.

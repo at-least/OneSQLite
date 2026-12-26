@@ -3,6 +3,13 @@ import OneSQLite
 import TestSupport
 import Testing
 
+/// The user of this process, whose files a test makes, as the words of a refusal have it: with a name where the system knows one.
+func ownUser() -> String {
+  unsafe getpwuid(geteuid()).map {
+    "`\(unsafe String(cString: $0.pointee.pw_name))` (\(geteuid()))"
+  } ?? "\(geteuid())"
+}
+
 /// What stands beside the database's own file, where that one is there, sound, and may be written: SQLite needs the log (`-wal`)
 /// and the `-shm` file for each write.
 @Suite struct FilesBesideTests {
@@ -50,13 +57,6 @@ import Testing
 
   private func mayOnlyRead(_ file: String) throws { try #require(unsafe chmod(file, 0o444) == 0) }
 
-  /// Of this process's own file. The words have the name of the user where the system knows one.
-  private func ownerAndUser() throws -> (owner: String, user: String) {
-    let user = unsafe getpwuid(geteuid()).map { unsafe String(cString: $0.pointee.pw_name) }
-    let words = user.map { "`\($0)` (\(geteuid()))" } ?? "\(geteuid())"
-    return (words, words)
-  }
-
   /// A server started, said that it was up, and failed each request that wrote.
   @Test(arguments: ["-wal", "-shm"], [SQLiteFile.mustExist, .madeIfMissing])
   func aFileBesideTheDatabaseThatMayOnlyBeReadRefusesTheOpenAndNoRowIsTouched(
@@ -73,10 +73,9 @@ import Testing
         return
       }
       let (refused, failure) = try refusal(ofTheOpenOf: made.path, file)
-      let (owner, user) = try ownerAndUser()
       #expect(
         refused.description
-          == "cannot open `\(made.path)`: this process may read the database and can write nothing to it. The database's own file and the rows in its log are as they were. Do not delete the -wal for this, as it can have rows that are in no other file: this process may read `\(made.path)\(end)` and not write it (Permission denied): it belongs to the user \(owner) and has the permissions 0444, and this process runs as the user \(user): give this process the right to write it"
+          == "cannot open `\(made.path)`: this process may read the database and can write nothing to it. No row was changed, in the database's own file or in its log. Do not delete the -wal for this, as it can have rows that are in no other file: this process may read `\(made.path)\(end)` and not write it (Permission denied): it belongs to the user \(ownUser()) and has the permissions 0444, and this process runs as the user \(ownUser()): give this process the right to write it"
       )
       #expect(trouble(of: refused) == .notOpened)
       #expect(!failure.filesChangedDuringTheOpen)
@@ -128,8 +127,29 @@ import Testing
         let words = try refusal(ofTheOpenOf: made.path).error.description
         #expect(
           words
-            == "cannot open `\(made.path)`: this process may read the file but not write it: make the file writable"
+            == "cannot open `\(made.path)`: this process may read `\(made.path)` and not write it (Permission denied): it belongs to the user \(ownUser()) and has the permissions 0444, and this process runs as the user \(ownUser()): give this process the right to write it"
         )
+        #expect(try made.names() == ["app.db"])
+      }
+      try #require(unsafe chmod(made.path, 0o644) == 0)
+      #expect(try await rows(ofDatabaseAt: made.path) == [7])
+    }
+  }
+
+  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing])
+  func aDatabaseThatMayNotBeReadIsToldWithWhoseItIsAndItsPermissions(_ file: SQLiteFile)
+    async throws
+  {
+    try await withScratch { folder in
+      let made = try await made(isRowInTheLog: false, in: folder)
+      try #require(unsafe chmod(made.path, 0) == 0)
+      if geteuid() != 0 {
+        let (refused, failure) = try refusal(ofTheOpenOf: made.path, file)
+        #expect(
+          refused.description
+            == "SQLite cannot open `\(made.path)` (14): unable to open database file: this process may not read `\(made.path)` (Permission denied): it belongs to the user \(ownUser()) and has the permissions 00, and this process runs as the user \(ownUser()): give this process the right to read and write it"
+        )
+        #expect(failure.code == 14)
         #expect(try made.names() == ["app.db"])
       }
       try #require(unsafe chmod(made.path, 0o644) == 0)

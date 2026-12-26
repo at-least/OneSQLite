@@ -93,7 +93,7 @@ private let refusedForTheLog = everyKind.flatMap { file in
         ) { _ = try SQLiteDatabase(path: path, file: file) }
         #expect(
           refused?.description
-            == "no database is at `\(path)`: the file is missing or empty, and the log (-wal) beside it may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy the log, whose path is the last here, to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order; the path they call F is `\(path)`, and the path they call L is `\(path)-wal`"
+            == "no database is at `\(path)`: the file is missing or empty, and the log (-wal) beside it, or beside the target where a link is there, may hold the last writes of the one that was there, so the open left the log as it was. A wrong step now loses rows. Delete nothing, let no program start that opens this path, end none that may still have that database open, look at it with no other tool (sqlite3 would delete the log), and copy the log, whose path is the last here, to a new folder. Then go by the steps of https://github.com/at-least/one-sqlite#a-log-without-its-database in their order; the path they call F is `\(path)`, and the path they call L is `\(path)-wal`"
         )
         let after = try filesBeside(path)
         #expect(

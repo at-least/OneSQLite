@@ -1242,16 +1242,18 @@ struct ReadLimit: Sendable {
     // SQLite opens a file it may not write for reading alone, and says so only at the first write. Asked before it makes a log or a
     // `-shm` file beside it: they get the permissions of the file, and would refuse the next open once this one was mended
     guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
-      let way =
-        FileLayer.isOnADiskForReadingAlone(pathOfItsFile)
-        ? FileLayer.wayToWriteOnADiskForReadingAlone : "make the file writable"
+      // by now nothing may hinder it any more
+      let why =
+        FileLayer.hindrance(atTheDatabase: pathOfItsFile)
+        ?? "this process could read the file and not write it as SQLite opened it: open it again"
       throw Self.refusedToOpen(
-        path, log: ownLog,
-        saying: "this process may read the file but not write it: \(way)",
+        path, log: ownLog, saying: Words(why),
         busyTimeout: busyWait.timeout)
     }
     // before SQLite opens the log and the `-shm` file, which it does in the next statement
-    if let why = FileLayer.whatIsNoFile(beside: pathOfItsFile) {
+    if let why = FileLayer.whatHindersTheFirstStatement(
+      beside: pathOfItsFile, isInWAL: try isInWALOrNoDatabaseYet)
+    {
       throw refusedForWhatIsBeside(path, why: why)
     }
     // no pages in a file that had bytes: a first start was cut short, and SQLite has taken the file back to empty by its journal
@@ -1265,6 +1267,17 @@ struct ReadLimit: Sendable {
 
   /// https://sqlite.org/fileformat.html, 1.3.1: the same in every database, whatever is written to it later.
   private static let startOfADatabase = Array("SQLite format 3\0".utf8)
+
+  /// By the byte at 18 of the file, the version that a program needs to write it, which is 2 of a database in WAL
+  /// (https://sqlite.org/fileformat.html, 1.3.3). True of a file without the first page of a database too, as a first start that was
+  /// cut short leaves it: SQLite deletes the journal beside it, or takes the file back by it.
+  private var isInWALOrNoDatabaseYet: Bool {
+    get throws(SQLiteError) {
+      let start = try firstBytes(19)
+      return start.prefix(Self.startOfADatabase.count) != Self.startOfADatabase[...]
+        || start[18] == 2
+    }
+  }
 
   /// On a FAT or exFAT volume on an Apple system SQLite writes this byte into an empty file as it opens it (`findInodeInfo`),
   /// and on every system it takes a file of one byte for an empty one (`unixFileSize`).
@@ -1346,11 +1359,16 @@ struct ReadLimit: Sendable {
         && (reason == ENOTDIR || FileLayer.resolved(path) != nil)
       if isMissing { throw Self.refusedAsNoFile(path) }
       let log = Self.log(ofDatabaseAt: path)
-      throw .cannotOpen(
-        path: path, log: log,
-        SQLiteFailure(
-          code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
-          busyTimeout: busyTimeout, log: log))
+      let failure = SQLiteFailure(
+        code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open,
+        busyTimeout: busyTimeout, log: log)
+      if reason == EACCES || reason == EPERM,
+        let why = FileLayer.resolved(path).flatMap(FileLayer.hindrance(atTheDatabase:))
+      {
+        throw .cannotOpen(
+          path: path, log: log, failure.adding(": \(why)").withWordsThatSayWhatToDo())
+      }
+      throw .cannotOpen(path: path, log: log, failure)
     }
     unsafe handle = unsafe opened
     noteItsFile()
@@ -1413,7 +1431,7 @@ struct ReadLimit: Sendable {
       throw Self.refusedToOpen(
         path, log: ownLog,
         saying:
-          "this process may read the database and can write nothing to it. The database's own file and the rows in its log are as they were. Do not delete the -wal for this, as it can have rows that are in no other file: \(FileLayer.whyNoneIsWritten(beside: pathOfItsFile))",
+          "this process may read the database and can write nothing to it. No row was changed, in the database's own file or in its log. Do not delete the -wal for this, as it can have rows that are in no other file: \(FileLayer.whyNoneIsWritten(beside: pathOfItsFile))",
         busyTimeout: busyTimeout)
     }
     rollbackIfOpen()

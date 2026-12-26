@@ -12,7 +12,7 @@ import Testing
     var found = stat()
     found.st_uid = 0
     found.st_mode = S_IFREG | 0o640
-    let words = FileLayer.wayToWrite(found, refusedFor: EACCES)
+    let words = FileLayer.wayToUse(found, refusedFor: EACCES, to: "write")
     #expect(
       words.hasPrefix(
         "it belongs to the user `root` (0) and has the permissions 0640, and this process runs as the user "
@@ -24,14 +24,14 @@ import Testing
     var found = stat()
     found.st_uid = 3_999_999_999
     found.st_mode = S_IFREG | 0o600
-    let words = FileLayer.wayToWrite(found, refusedFor: EACCES)
+    let words = FileLayer.wayToUse(found, refusedFor: EACCES, to: "write")
     #expect(words.hasPrefix("it belongs to the user 3999999999 and has"), "it says: \(words)")
   }
 
   /// No permission mends it, whoever's the file is.
   @Test func aFileOnADiskThatIsMountedForReadingAloneIsToldForItsDisk() {
     #expect(
-      FileLayer.wayToWrite(stat(), refusedFor: EROFS)
+      FileLayer.wayToUse(stat(), refusedFor: EROFS, to: "write")
         == "its disk is mounted for reading alone: have it mounted so that files on it can be written"
     )
   }
@@ -89,7 +89,7 @@ import Testing
         #expect(
           words.contains(
             mode == 0
-              ? "this process may not read `\(journal)` (Permission denied): give it the right to read and write that file"
+              ? "this process may not read `\(journal)` (Permission denied): it belongs to the user "
               : "this process may read `\(journal)` and not write it (Permission denied): it belongs to the user "
           ), "it says: \(words)")
       }
@@ -97,6 +97,71 @@ import Testing
       #expect(FileManager.default.contents(atPath: path) == file)
       #expect(FileManager.default.contents(atPath: journal) == before)
       #expect(try await sums(ofDatabaseAt: path) == [1000], "each row as before the write")
+    }
+  }
+
+  /// As a program leaves one in the journal modes TRUNCATE and PERSIST. It holds nothing, but SQLite writes there as it puts the
+  /// database into WAL: it said "disk I/O error", and deleted the journal.
+  @Test(arguments: [0, 512])
+  func aJournalThatHoldsNothingAndMayOnlyBeReadIsNamedAndKept(_ zeros: Int) async throws {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/app.db"
+      let other = try unsafe otherConnection(
+        path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+        running: "CREATE TABLE \"t\" (\"x\" INTEGER); INSERT INTO \"t\" VALUES (7)")
+      unsafe sqlite3_close_v2(other)
+      try Data(count: zeros).write(to: URL(filePath: path + "-journal"))
+      try #require(unsafe chmod(path + "-journal", 0o444) == 0)
+      let file = FileManager.default.contents(atPath: path)
+      if geteuid() != 0 {
+        let words = try #require(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }.description
+        #expect(
+          words.contains("this process may read `\(path)-journal` and not write it"),
+          "it says: \(words)")
+        #expect(FileManager.default.contents(atPath: path + "-journal") == Data(count: zeros))
+        #expect(FileManager.default.contents(atPath: path) == file)
+      }
+      try #require(unsafe chmod(path + "-journal", 0o600) == 0)
+      #expect(try await sums(ofDatabaseAt: path) == [7])
+    }
+  }
+
+  /// A database in WAL needs no journal, and one that holds nothing has never kept it from being opened.
+  @Test func suchAJournalBesideADatabaseInWALHindersNothing() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      await db.close()
+      let path = folder.appending(path: "test.db").path
+      try Data().write(to: URL(filePath: path + "-journal"))
+      try #require(unsafe chmod(path + "-journal", 0o444) == 0)
+      #expect(try await sums(ofDatabaseAt: path) == [7])
+    }
+  }
+
+  /// The open puts it into WAL before it finds the `-shm` file, so its own file is not as it was, and the words say so of the rows
+  /// alone.
+  @Test func aDatabaseThatWasNotInWALIsRefusedForItsSharedMemoryWithEachRowAsItWas() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "app.db").path
+      let other = try unsafe otherConnection(
+        path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+        running: "CREATE TABLE \"t\" (\"x\" INTEGER); INSERT INTO \"t\" VALUES (7)")
+      unsafe sqlite3_close_v2(other)
+      try Data(count: 32768).write(to: URL(filePath: path + "-shm"))
+      try #require(unsafe chmod(path + "-shm", 0o444) == 0)
+      if geteuid() != 0 {
+        let words = try #require(throws: SQLiteError.self) {
+          _ = try SQLiteDatabase(path: path, file: .mustExist)
+        }.description
+        #expect(
+          words.contains("No row was changed, in the database's own file or in its log."),
+          "it says: \(words)")
+      }
+      try #require(unsafe chmod(path + "-shm", 0o600) == 0)
+      #expect(try await sums(ofDatabaseAt: path) == [7])
     }
   }
 
