@@ -254,26 +254,23 @@ import Testing
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
       try await db.emptyWriteAheadLog()
 
-      let latches = (1..<db.readerCount).map { _ in Latch() }
-      let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
-      for latch in latches { try await latch.waitEntered() }
-      let row: SQL = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
-      #expect(try await db.read { tx in try tx.values(row) as [String] } == ["7"])
-      let file = try FileHandle(forWritingTo: URL(filePath: path))
-      try file.truncate(atOffset: 0)
-      try file.write(contentsOf: Data(contentsOf: backup))
-      try file.close()
-      switch before {
-      case .nothing: break
-      case .aCopy: try await db.writeCopy(to: folder.appending(path: "copy").path)
-      case .manyOtherRows:
-        let count = try await db.read { tx in try tx.rows("SELECT \"note\" FROM \"long\"").count }
-        #expect(count == 1000)
+      try await withReadersHeld(db.readerCount - 1, of: db) {
+        let row: SQL = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
+        #expect(try await db.read { tx in try tx.values(row) as [String] } == ["7"])
+        let file = try FileHandle(forWritingTo: URL(filePath: path))
+        try file.truncate(atOffset: 0)
+        try file.write(contentsOf: Data(contentsOf: backup))
+        try file.close()
+        switch before {
+        case .nothing: break
+        case .aCopy: try await db.writeCopy(to: folder.appending(path: "copy").path)
+        case .manyOtherRows:
+          let count = try await db.read { tx in try tx.rows("SELECT \"note\" FROM \"long\"").count }
+          #expect(count == 1000)
+        }
+        let given = try await db.read { tx in try tx.values(row) as [String] }
+        #expect(given == (before == .nothing ? ["7"] : []))
       }
-      let given = try await db.read { tx in try tx.values(row) as [String] }
-      #expect(given == (before == .nothing ? ["7"] : []))
-      for latch in latches { latch.release() }
-      for other in others { try await other.value }
     }
   }
 
@@ -282,12 +279,9 @@ import Testing
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       let statement = "SELECT CAST(\"x\" AS TEXT) FROM \"t\""
-      let latch = Latch()
-      let other = Task { try await db.read { _ in try latch.hold() } }
-      try await latch.waitEntered()
-      #expect(await Program().askEachReader(of: db, statement) == ["1", Self.notAll])
-      latch.release()
-      try await other.value
+      try await withReadersHeld(1, of: db) {
+        #expect(await Program().askEachReader(of: db, statement) == ["1", Self.notAll])
+      }
       #expect(try await answerOfAllReaders(of: db, to: statement) == ["1"])
     }
   }
@@ -300,27 +294,19 @@ import Testing
     -> SQLiteDatabase
   {
     let db = try await freshDatabase(folder)
-    let latches = (having..<db.readerCount).map { _ in Latch() }
-    let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
-    for latch in latches { try await latch.waitEntered() }
-    try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
-    // at once, so that each is another reader's
-    let ofTheRow = (0..<having).map { _ in Latch() }
-    let reads = ofTheRow.map { latch in
-      Task {
-        try await db.read { tx in
+    try await withReadersHeld(db.readerCount - having, of: db) {
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
+      // at once, so that each is another reader's
+      try await withReadersHeld(
+        having, of: db,
+        eachAfter: { tx in
           let read = try tx.values(SQL(trusted: Self.row)) as [String]
-          try latch.hold()
-          return read
+          try #require(read == ["7"])
         }
-      }
+      ) {}
+      let log = folder.appending(path: "test.db-wal").path
+      try #require(unsafe truncate(log, 0) == 0)
     }
-    try await Latch.releaseOnceAllAreHeld(ofTheRow)
-    for read in reads { try #require(try await read.value == ["7"]) }
-    let log = folder.appending(path: "test.db-wal").path
-    try #require(unsafe truncate(log, 0) == 0)
-    for latch in latches { latch.release() }
-    for other in others { try await other.value }
     return db
   }
 

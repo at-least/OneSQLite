@@ -399,3 +399,43 @@ public func onEveryReader<T: Sendable>(
   for read in reads { values.append(try await read.value) }
   return values
 }
+
+/// Runs `body` while `count` readers of `db` are held, each by a read of its own that has done `first`. Whichever way it ends, also
+/// where a reader never came to be held, they are let go and their reads have ended before this returns or throws, so that a
+/// caller may delete the folder. An error of `body` goes before one of theirs.
+public func withReadersHeld<T>(
+  _ count: Int, of db: SQLiteDatabase,
+  eachAfter first: @escaping @Sendable (SQLiteReadTx) throws -> Void = { _ in },
+  file: String = #fileID, line: Int = #line, _ body: () async throws -> T
+) async throws -> T {
+  let latches = (0..<count).map { _ in Latch() }
+  let reads = latches.map { latch in
+    Task {
+      try await db.read { tx in
+        try first(tx)
+        try latch.hold(file: file, line: line)
+      }
+    }
+  }
+  func letGo() async -> [any Error] {
+    for latch in latches { latch.release() }
+    var errors: [any Error] = []
+    for read in reads {
+      if case .failure(let error) = await read.result { errors.append(error) }
+    }
+    return errors
+  }
+  do {
+    for latch in latches { try await latch.waitEntered(file: file, line: line) }
+  } catch {
+    // that of `first`, where it threw, says why its reader was never held
+    throw await letGo().first ?? error
+  }
+  let value: T
+  do { value = try await body() } catch {
+    _ = await letGo()
+    throw error
+  }
+  if let error = await letGo().first { throw error }
+  return value
+}

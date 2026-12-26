@@ -205,7 +205,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       case .emptiedOnceTheLogWasCopied: try await db.vacuum()
       case .emptiedAndWrittenOver: break
       }
-      try await withOneReaderFree(of: db) {
+      try await withReadersHeld(db.readerCount - 1, of: db) {
         let row: SQL = "SELECT \"note\" FROM \"last\""
         #expect(try await db.read { tx in try tx.values(row) } == ["the row"])
 
@@ -227,19 +227,6 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
     }
   }
 
-  /// The other readers are held while `body` runs, so that one of them alone answers each read and each copy.
-  private func withOneReaderFree(of db: SQLiteDatabase, _ body: () async throws -> Void)
-    async throws
-  {
-    let latches = (1..<db.readerCount).map { _ in Latch() }
-    let others = latches.map { latch in Task { try await db.read { _ in try latch.hold() } } }
-    defer { for latch in latches { latch.release() } }
-    for latch in latches { try await latch.waitEntered() }
-    try await body()
-    for latch in latches { latch.release() }
-    for other in others { try await other.value }
-  }
-
   /// In its place: the file keeps its number, and has no bytes for the moment between the cut and the write, as by `cp`.
   private func writeOver(_ path: String, with bytes: Data, meanwhile act: () async throws -> Void)
     async throws
@@ -259,7 +246,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       try await db.emptyWriteAheadLog()
       let whole = try Data(contentsOf: URL(filePath: path))
       let copy = folder.appending(path: "copy.db").path
-      try await withOneReaderFree(of: db) {
+      try await withReadersHeld(db.readerCount - 1, of: db) {
         try await writeOver(path, with: whole) {
           _ = try? await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"t\"") as Int }
         }
@@ -295,7 +282,7 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
       await db.close()
       let again = try SQLiteDatabase(path: path, file: .mustExist)
       let row: SQL = "SELECT \"note\" FROM \"last\""
-      try await withOneReaderFree(of: again) {
+      try await withReadersHeld(again.readerCount - 1, of: again) {
         #expect(try await again.read { tx in try tx.values(row) } == ["the row"])
         try await writeOver(path, with: shorter) {}
         let refused = await #expect(throws: SQLiteError.self) {
