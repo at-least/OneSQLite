@@ -758,13 +758,15 @@ private enum Cut: String, CaseIterable, CustomTestStringConvertible {
           #expect(FileManager.default.changeCurrentDirectoryPath(app.path))
           try FileManager.default.removeItem(at: app)
           try make()
-          let refused = await #expect(throws: SQLiteError.self) {
-            try await db.writeCopy(to: "copy.db")
+          for relative in ["copy.db", "backups/copy.db", "../copy.db"] {
+            let refused = await #expect(throws: SQLiteError.self) {
+              try await db.writeCopy(to: relative)
+            }
+            #expect(
+              refused?.description
+                == "no copy of the database was written to `\(relative)` (21): the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path"
+            )
           }
-          #expect(
-            refused?.description
-              == "no copy of the database was written to `copy.db` (21): the path is relative, and the folder that this process runs in was deleted, so the path leads to no file, also where another folder has that name now: give an absolute path"
-          )
           let copy = app.path + "/copy.db"
           try await db.writeCopy(to: copy)
           await db.close()

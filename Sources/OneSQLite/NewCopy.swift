@@ -42,6 +42,10 @@ struct NewCopy: ~Copyable {
 
   /// `path` names a file: `Connection.wordsOfNoFile(_:)` found nothing to say of it.
   static func make(at path: String) throws(Refusal) -> NewCopy {
+    // first: whatever else is asked of such a path, the system answers of no folder that the caller knows
+    if FileLayer.isRelativeToADeletedFolder(path) {
+      throw Refusal("\(FileLayer.wordsOfADeletedFolder): give an absolute path")
+    }
     // SQLite would delete a log or a journal that is there, and it may be a lost database's
     for end in ["", "-journal", "-wal", "-shm"] where isTaken(path + end) {
       throw .taken(path + end)
@@ -52,9 +56,6 @@ struct NewCopy: ~Copyable {
       throw Refusal("the folder `\(folderPath)` cannot be opened", errno: errno)
     }
     do throws(Refusal) {
-      if FileLayer.isRelativeToADeletedFolder(path) {
-        throw Refusal("\(FileLayer.wordsOfADeletedFolder): give an absolute path")
-      }
       // before a file is made into which SQLite would write no copy
       if let words = FileLayer.wordsOfAPathTooLong(path) ?? FileLayer.wordsOfANameTooLong(path) {
         throw Refusal(words)
