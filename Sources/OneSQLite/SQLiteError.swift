@@ -149,6 +149,9 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// it. Nil where SQLite makes the name of no file of the path that was to be opened.
   private let log: String?
 
+  /// Whether the words of an open that was refused say what to do by themselves, so that none is added by the code.
+  fileprivate private(set) var sayWhatToDo = false
+
   /// `busyTimeout` is the connection's wait, whatever the code, so that none of the code SQLITE_BUSY is made without it.
   init(
     code: Int32, extendedCode: Int32, message: String, sql: String, step: SQLiteStep,
@@ -192,6 +195,12 @@ public struct SQLiteFailure: Hashable, Sendable {
   func ofAnOpenWhoseFilesChanged() -> SQLiteFailure {
     var told = self
     told.filesChangedDuringTheOpen = true
+    return told
+  }
+
+  func withWordsThatSayWhatToDo() -> SQLiteFailure {
+    var told = self
+    told.sayWhatToDo = true
     return told
   }
 
@@ -590,7 +599,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .fileExists(let path):
       "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist); a link counts as something, and where no file is at its target, give the path of the target"
     case .cannotOpen(let path, _, let failure):
-      if failure.step == .openCheck {
+      if failure.sayWhatToDo {
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message)"
+      } else if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.lostLog != nil {
         // the message ends in what is safe for the rows of that log, which the code's own way out, as to end a program, can lose

@@ -66,6 +66,64 @@ package enum FileLayer {
     }
   }
 
+  /// Why SQLite could not open or make a file beside the database's own at `resolved`, which it has open, and what to do about it.
+  /// SQLite does not say which file it was, so what hinders each is looked for, by questions alone: a file opened and closed here
+  /// would take the locks of this process from it. `reason` is the system's, or 0.
+  static func whyNoneIsOpened(beside resolved: [CChar], reason: Int32) -> String {
+    if reason == EMFILE {
+      return
+        "this process has as many files open as it may: have it close some, or give it a higher limit (ulimit -n)"
+    }
+    if reason == ENFILE {
+      return "all programs together have as many files open as the system takes: end some of them"
+    }
+    var hindered: [String] = []
+    var missing: [String] = []
+    for suffix in ["-wal", "-shm", "-journal"] {
+      let file = path(suffix, beside: resolved)
+      let name = "`\(text(of: file))`"
+      var found = stat()
+      guard unsafe lstat(file, &found) == 0 else {
+        // a database in WAL has no journal, so a missing one is a hindrance only where the log is missing too
+        if errno == ENOENT, suffix != "-journal" || missing.count == 2 { missing.append(name) }
+        continue
+      }
+      switch found.st_mode & S_IFMT {
+      case S_IFDIR:
+        hindered.append(
+          "a folder is at \(name), where SQLite has a file: move the folder to another place")
+      case S_IFLNK:
+        hindered.append(
+          "a link is at \(name), and SQLite follows none there: the file itself has to be at that path"
+        )
+      default:
+        if unsafe faccessat(AT_FDCWD, file, R_OK, AT_EACCESS) != 0 {
+          let why = unsafe String(cString: strerror(errno))
+          hindered.append(
+            "this process may not read \(name) (\(why)): give it the right to read and write that file"
+          )
+        }
+      }
+    }
+    if !missing.isEmpty {
+      let folder =
+        Array(resolved.prefix(through: resolved.lastIndex(of: CChar(UInt8(ascii: "/"))) ?? 0)) + [0]
+      if unsafe faccessat(AT_FDCWD, folder, W_OK | X_OK, AT_EACCESS) != 0 {
+        let why = unsafe String(cString: strerror(errno))
+        hindered.append(
+          "no file is at \(missing.joined(separator: " and at ")), and this process may not make one in that folder (\(why)): give it the right to write in the folder"
+        )
+      }
+    }
+    if !hindered.isEmpty { return hindered.joined(separator: "; ") }
+    let names = ["-wal", "-shm", "-journal"].map { "`\(text(of: path($0, beside: resolved)))`" }
+    // of a file that is missing SQLite's second try, without making it, says so alone, and the reason why none could be made is gone
+    let why =
+      reason == 0 || reason == ENOENT ? "" : " (\(unsafe String(cString: strerror(reason))))"
+    return
+      "SQLite does not tell which it was\(why), and nothing is seen to hinder it by now: look at \(names.joined(separator: ", at ")). What is there has to be a file, no folder and no link, which this process may read and write, and where nothing is, this process has to be allowed to make a file in the folder, on a disk that has room and is not read-only"
+  }
+
   static let shorterNameThatIsEnough = "for which 8 bytes less are always enough"
 
   /// `wordsOfANameTooLong` without the way out, which would be wrong where a file is there that may not be renamed yet.

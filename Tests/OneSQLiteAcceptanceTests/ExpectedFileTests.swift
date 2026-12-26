@@ -214,15 +214,30 @@ private func notADatabase(_ file: String) -> String {
 
   private enum WhyTheLogCannotBeOpened: String, CaseIterable, CustomTestStringConvertible {
     case folder = "a folder is there"
+    case link = "a link is there"
     case mayNotBeRead = "this process may not read it"
     var testDescription: String { rawValue }
 
-    var reason: String { self == .folder ? "Is a directory" : "Permission denied" }
+    /// What the open says of `log`.
+    func words(of log: String) -> String {
+      switch self {
+      case .folder:
+        "a folder is at `\(log)`, where SQLite has a file: move the folder to another place"
+      case .link:
+        "a link is at `\(log)`, and SQLite follows none there: the file itself has to be at that path"
+      case .mayNotBeRead:
+        "this process may not read `\(log)` (Permission denied): give it the right to read and write that file"
+      }
+    }
 
     func befall(_ log: String) throws {
       switch self {
       case .folder:
         try FileManager.default.createDirectory(atPath: log, withIntermediateDirectories: false)
+      case .link:
+        try Data().write(
+          to: URL(filePath: log).deletingLastPathComponent().appending(path: "other"))
+        try FileManager.default.createSymbolicLink(atPath: log, withDestinationPath: "other")
       case .mayNotBeRead:
         try Data("a log".utf8).write(to: URL(filePath: log))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: log)
@@ -230,9 +245,15 @@ private func notADatabase(_ file: String) -> String {
     }
   }
 
+  /// The words of a refused open where a file beside the database could not be opened: `why`, and what is safe. None is of the
+  /// database's own file, which is there and sound: no advice for one that is missing or no database comes after them.
+  private static func wordsOfAnOpen(of path: String, refusedAs why: String) -> String {
+    "SQLite cannot open `\(path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it: \(why). Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file"
+  }
+
   /// A name of 251 bytes has room for the log, and none for a journal, of which a database in WAL mode has no need.
   @Test(arguments: WhyTheLogCannotBeOpened.allCases, [7, 248, 251])
-  private func aLogThatCannotBeOpenedIsToldByTheSystemsReasonWhateverTheLengthOfTheName(
+  private func aLogThatCannotBeOpenedIsNamedWithWhatHindersItWhateverTheLengthOfTheName(
     _ why: WhyTheLogCannotBeOpened, _ length: Int
   ) async throws {
     try await withScratch { folder in
@@ -245,7 +266,7 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made: \(why.reason); put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == Self.wordsOfAnOpen(of: path, refusedAs: why.words(of: path + "-wal"))
       )
       guard case .cannotOpen(path, let log, let failure) = refused else {
         Issue.record(
@@ -287,7 +308,11 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(
         refused?.description
-          == "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made, and SQLite does not tell why: this process may not be allowed to write in the folder, or its disk may be read-only or full; put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+          == Self.wordsOfAnOpen(
+            of: path,
+            refusedAs:
+              "no file is at `\(path)-shm`, and this process may not make one in that folder (Permission denied): give it the right to write in the folder"
+          )
       )
     }
   }
@@ -321,9 +346,12 @@ private func notADatabase(_ file: String) -> String {
           limit.rlim_cur = before
           try #require(unsafe setrlimit(files, &limit) == 0)
           #expect(
-            refused?.description.hasPrefix(
-              "SQLite cannot open `\(path)` (14): unable to open database file: the database's own file is there, and SQLite has it open, and a file beside it, with -wal, -shm or -journal after its name, could not be opened or made: Too many open files; "
-            ) == true, "it says: \(refused.map { "\($0)" } ?? "no SQLiteError")")
+            refused?.description
+              == Self.wordsOfAnOpen(
+                of: path,
+                refusedAs:
+                  "this process has as many files open as it may: have it close some, or give it a higher limit (ulimit -n)"
+              ))
         }
       }
     }
