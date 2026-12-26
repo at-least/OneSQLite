@@ -5,6 +5,7 @@ Branch: trunk
 Changes: ext/fts5/fts5_main.c
 Bug: https://sqlite.org/bugs/forumpost/84df900bc8
 CVE: CVE-2026-154741
+Goes-With: README.md, the end of the sentence on the column with the index's own name: where SQLite 3.55.0 as released gives a number (a fix that is carried, "Update SQLite" below)
 
 SQLite's words:
   Use sqlite3_result_pointer() and sqlite3_value_pointer() to pass cursor pointers to fts5 auxiliary
