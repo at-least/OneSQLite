@@ -806,12 +806,13 @@ struct ReadLimit: Sendable {
   }
 
   /// Before a file is made that no open would take. Where one with bytes is, the open goes on: it may have room for its log. So it
-  /// does where an empty one is and a database must exist, which makes none: `refuseNonDatabase` says of it that a program may have
-  /// its rows still.
+  /// does where a database must exist, which makes none: `SQLiteError.emptyFile` and `SQLiteError.noFile` say then that a program
+  /// may have its rows still, which the length of the name does not.
   private static func refuseNameTooLongForANewFile(
     _ path: String, file: SQLiteFile, busyTimeout: Duration
   ) throws(SQLiteError) {
-    guard let resolved = FileLayer.resolved(path), !FileLayer.holdsSomething(at: resolved),
+    guard file != .mustExist, let resolved = FileLayer.resolved(path),
+      !FileLayer.holdsSomething(at: resolved),
       let words = FileLayer.wordsOfANameTooLong(path), let why = FileLayer.whyANameIsTooLong(path)
     else { return }
     let log = FileLayer.text(of: FileLayer.path("-wal", beside: resolved))
@@ -821,7 +822,6 @@ struct ReadLimit: Sendable {
     guard isEmptyFileThere else {
       throw Self.refusedAsTooLong(path, log: log, saying: words, busyTimeout: busyTimeout)
     }
-    if file == .mustExist { return }
     throw Self.refusedToOpen(
       path, log: log,
       saying:

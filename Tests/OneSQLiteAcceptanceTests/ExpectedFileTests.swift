@@ -140,7 +140,7 @@ private func notADatabase(_ file: String) -> String {
 
   /// The longest name of a new file is one with room for `-journal` in the 255 bytes that the file systems of these machines
   /// take of a name.
-  @Test(arguments: [SQLiteFile.mustExist, .madeIfMissing, .mustBeNew], [248, 255])
+  @Test(arguments: [SQLiteFile.madeIfMissing, .mustBeNew], [248, 255])
   func aNameWithNoRoomForTheFilesBesideItIsRefusedForThatAndNoFileIsMade(
     _ file: SQLiteFile, _ length: Int
   ) async throws {
@@ -155,6 +155,18 @@ private func notADatabase(_ file: String) -> String {
       }
       #expect(refused?.description == wordsOfTheName(path, of: length))
       #expect(try FileManager.default.contentsOfDirectory(atPath: home) == [])
+    }
+  }
+
+  /// A program can still have the database open whose file was deleted, as at any other name.
+  @Test(arguments: [248, 251, 255])
+  func aMissingFileWithALongNameIsToldAsOneWhereADatabaseMustExist(_ length: Int) async throws {
+    try await withScratch { folder in
+      let path = try realPath(folder) + "/" + String(repeating: "n", count: length)
+      #expect(throws: SQLiteError.noFile(path: path, log: path + "-wal")) {
+        _ = try SQLiteDatabase(path: path, file: .mustExist)
+      }
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [])
     }
   }
 
