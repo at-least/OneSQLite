@@ -472,6 +472,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + ofRowsWritten(by: sql)
     case .noRow(let sql):
       "\(quoted(sql)) returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
+        + (SQL.changesRows(sql) ? ofRowsOfATrigger : "")
     case .noValue(let column, let sql, let wanted):
       "column \(quoted(column)) of \(quoted(sql)) is NULL, where tx.oneValue reads a value: where a NULL may come, as max() and sum() give over no rows, read it with tx.value as \(wanted)?, which is nil then, or give the SQL what stands for it (COALESCE(sum(…), 0))"
         + ofRowsWritten(by: sql)
@@ -479,6 +480,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
       "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with a RETURNING of the row's id (RETURNING \"id\", or RETURNING rowid) and read it with tx.value as an Int64?, which gives nil where no row was inserted"
+        + ofRowsOfATrigger
     case .notAnInsert(let sql):
       "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
     case .insertWithoutRowid(let sql, let table):
@@ -764,9 +766,16 @@ func pathsOfTheSteps(log: String) -> String {
 /// the row, and its transaction be committed by then.
 private func ofRowsWritten(by sql: String, isReadInTheBody: Bool = true) -> String {
   SQL.changesRows(sql)
-    ? "; the statement has changed its rows by now: \(isReadInTheBody ? "" : "where the body that ran it has not returned yet, ")let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+    ? "; the statement has changed its rows by now: \(isReadInTheBody ? "" : "where the body that ran it has not returned yet, ")\(rollThemBack)"
     : ""
 }
+
+/// The same of a statement that changes rows and gave none. One that a BEFORE trigger has skipped keeps what that trigger wrote.
+private let ofRowsOfATrigger =
+  "; the statement itself wrote no row, but a trigger of its table can have written some by now: \(rollThemBack)"
+
+private let rollThemBack =
+  "let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
 
 /// Why the keys that a refused statement can break are not known.
 enum ForeignKeysUnread: Hashable {

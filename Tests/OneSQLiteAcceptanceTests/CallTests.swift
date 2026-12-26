@@ -35,8 +35,9 @@ extension StatementTests {
           try tx.insert(ignored)
         }
         #expect(
-          none?.description.hasSuffix(
-            "read it with tx.value as an Int64?, which gives nil where no row was inserted") == true
+          none?.description.contains(
+            "read it with tx.value as an Int64?, which gives nil where no row was inserted; ")
+            == true
         )
         // what the words say to write instead
         let skipped: Int64? = try tx.value(
@@ -918,6 +919,36 @@ extension StatementTests {
       #expect(throws: SQLiteError.self) { let _: String = try written["x"] }
       #expect(throws: SQLiteError.self) { let _: Int64 = try written["y"] }
       #expect(try await rowCountOfT(in: db) == 1)
+    }
+  }
+
+  /// A trigger that notes a row which it then has skipped: a body that catches the error and goes on commits what the trigger wrote.
+  @Test(arguments: ["tx.insert", "tx.oneValue"])
+  func aStatementThatWroteNoRowItselfSaysThatATriggerCanHaveWrittenSome(_ call: String) async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"skipped\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute(
+          "CREATE TRIGGER \"skips\" BEFORE INSERT ON \"t\" BEGIN INSERT INTO \"skipped\" VALUES (new.\"x\"); SELECT RAISE(IGNORE); END"
+        )
+        let insert: SQL = "INSERT INTO \"t\" (\"x\") VALUES (4)"
+        let read: SQL = "\(sql: insert) RETURNING \"x\""
+        let refused =
+          call == "tx.insert"
+          ? #expect(throws: SQLiteError.nothingInserted(sql: insert.text)) { try tx.insert(insert) }
+          : #expect(throws: SQLiteError.noRow(sql: read.text)) { try tx.oneValue(read) as Int64 }
+        #expect(
+          refused?.description.hasSuffix(
+            "; the statement itself wrote no row, but a trigger of its table can have written some by now: let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+          ) == true, "it says: \(refused.map { "\($0)" } ?? "no SQLiteError")")
+      }
+      let skipped: [Int64] = try await db.read { tx in
+        try tx.values("SELECT \"x\" FROM \"skipped\"")
+      }
+      #expect(skipped == [4], "the body caught the error, and what the trigger wrote is committed")
+      await db.close()
     }
   }
 
