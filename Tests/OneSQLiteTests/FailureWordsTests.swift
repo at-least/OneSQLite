@@ -165,4 +165,57 @@ import Testing
         == "SQLite cannot open `P` (15): M; another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     )
   }
+
+  /// What the code alone would have a person do, as to end the program that has the file open, can cost the rows of that log.
+  @Test(arguments: [
+    (Int32(1), Int32(1), ""),
+    (5, 5, ", as another connection held its lock for the whole wait of 10.0 seconds"),
+    (5, 261, ", as another connection held its lock for the whole wait of 10.0 seconds"),
+    (7, 7, ""), (8, 8, ""), (10, 10, ""), (10, 522, ""), (13, 13, ""), (14, 14, ""),
+    (
+      15, 15,
+      ", as another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers"
+    ),
+  ])
+  func anOpenThatLostTheLogEndsInWhatIsSafeForItWhateverTheCode(
+    _ code: Int32, _ extendedCode: Int32, _ reason: String
+  ) {
+    let lostLog = SQLiteLostLog(path: "P-wal", writes: .copied)
+    let failure = SQLiteFailure(
+      code: code, extendedCode: extendedCode, message: "M", sql: "", step: .open,
+      busyTimeout: .seconds(10), log: "P-wal"
+    ).adding(lostLog)
+    #expect(
+      SQLiteError.cannotOpen(path: "P", log: "P-wal", failure).description
+        == "SQLite cannot open `P` (\(extendedCode))\(reason): M; while this open was under way the log beside the file was deleted, or another was put in its place, and this open has copied the writes of the log from before into the file, which is a mix of two databases now where another had been written over it. A wrong step now can lose rows: until the steps say so, let no program open the path, end none that has the database open, and move nothing there. Go by the steps of https://github.com/at-least/one-sqlite#a-file-that-was-replaced-during-the-open in their order; the path they call F is `P`, and the path they call L is `P-wal`"
+    )
+  }
+
+  /// Each error that is thrown once the statement has run and that a caller can meet inside the body.
+  @Test(arguments: [
+    (SQLiteError.notUTF8(column: "c", sql: Self.writing), Self.leaveTheBody),
+    (.severalRows(sql: Self.writing), Self.leaveTheBody),
+    (.noValue(column: "c", sql: Self.writing, wanted: "Int64"), Self.leaveTheBody),
+    (
+      .mismatch(column: "c", sql: Self.writing, wanted: "Int64", found: .null),
+      Self.leaveTheBodyWhereItRuns
+    ),
+    (
+      .mismatch(column: "c", sql: Self.writing, wanted: "Int64", found: .text("x")),
+      Self.leaveTheBodyWhereItRuns
+    ),
+    (
+      .noSuchColumn(column: "c", sql: Self.writing, columns: ["a"]), Self.leaveTheBodyWhereItRuns
+    ),
+    (.ambiguousColumn(column: "c", sql: Self.writing), Self.leaveTheBodyWhereItRuns),
+  ])
+  func anErrorThatComesOnceTheStatementHasWrittenSaysSo(_ error: SQLiteError, _ words: String) {
+    #expect(error.description.hasSuffix(words), "\(error)")
+  }
+
+  private static let writing = "INSERT INTO \"t\" VALUES (NULL) RETURNING \"c\""
+  private static let leaveTheBody =
+    "; the statement has changed its rows by now: let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+  private static let leaveTheBodyWhereItRuns =
+    "; the statement has changed its rows by now: where the body that ran it has not returned yet, let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
 }

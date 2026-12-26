@@ -474,6 +474,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "\(quoted(sql)) returned no row, where tx.oneValue reads one: where none may come, read it with tx.value, which gives nil then; where one must come, look at what left it out (the WHERE, a LIMIT, the rows that the tables hold)"
     case .noValue(let column, let sql, let wanted):
       "column \(quoted(column)) of \(quoted(sql)) is NULL, where tx.oneValue reads a value: where a NULL may come, as max() and sum() give over no rows, read it with tx.value as \(wanted)?, which is nil then, or give the SQL what stands for it (COALESCE(sum(…), 0))"
+        + ofRowsWritten(by: sql)
     case .notOneColumn(let sql, let columns):
       "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value, tx.oneValue or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
@@ -499,12 +500,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : columns.contains(column)
             ? "SQLite compares names by their bytes, and one of these columns differs from the name asked for only in how the same letters are encoded (an é is \\u{e9}, or e and \\u{301}): write the name as the table or the AS has it"
             : "name it with AS")
+        + ofRowsWritten(by: sql, isReadInTheBody: false)
     case .ambiguousColumn(let column, let sql):
       "column \(quoted(column)) appears more than once in the rows of \(quoted(sql)): give each its own name with AS"
+        + ofRowsWritten(by: sql, isReadInTheBody: false)
     case .mismatch(let column, let sql, let wanted, let found):
-      found == .null
+      (found == .null
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
-        : "column \(quoted(column)) of \(quoted(sql)) holds \(found.kind), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
+        : "column \(quoted(column)) of \(quoted(sql)) holds \(found.kind), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)")
+        + ofRowsWritten(by: sql, isReadInTheBody: false)
     case .dateOutOfRange(let date, let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
@@ -545,6 +549,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .cannotOpen(let path, _, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
+      } else if failure.lostLog != nil {
+        // the message ends in what is safe for the rows of that log, which the code's own way out, as to end a program, can lose
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode))\(failure.reasonBesideALostLog): \(failure.message)"
       } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection held its lock\(failure.throughTheWait): end the program that has the file open, or open again"
       } else {
@@ -632,10 +639,22 @@ extension SQLiteFailure {
       "if something emptied, cut or wrote over the file or its -wal while it was open here, or if you do not know, this program may have the rows still: do not end it, put no copy at the path, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database; if nothing did, the file is damaged on its disk: once no program has it open, go by the steps of https://github.com/at-least/one-sqlite#read-the-rows-out-of-a-damaged-file\(pathsOfTheSteps)"
     // SQLite's own tries for a lock of its shared memory, which no busyTimeout shortens or lengthens
     case SQLITE_PROTOCOL:
-      "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers: let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
+      "\(Self.whatHeldTheIndex): let a process that was stopped while it changed the index run on, or end it; end a program that writes the files without SQLite's locks; then call again"
     case SQLITE_IOERR where step != .vacuumCheckpoint:
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open: this program may then have the rows still, so do not end it, and go by the steps of https://github.com/at-least/one-sqlite#watch-the-files-of-an-open-database\(pathsOfTheSteps)"
     default: nil
+    }
+  }
+
+  private static let whatHeldTheIndex =
+    "another process held the log's index (the file's -shm), or kept changing it, through SQLite's own tries of some ten seconds, longer where the system stretches a process's timers"
+
+  /// Of an open that also lost the log: what the code tells beyond SQLite's words, as `, as …`, and not what to do about it.
+  fileprivate var reasonBesideALostLog: String {
+    switch code {
+    case SQLITE_BUSY: ", as another connection held its lock\(throughTheWait)"
+    case SQLITE_PROTOCOL: ", as \(Self.whatHeldTheIndex)"
+    default: ""
     }
   }
 
@@ -741,10 +760,11 @@ func pathsOfTheSteps(log: String) -> String {
 }
 
 /// What the words of a refusal that comes after the statement ran end in where it changes rows. Told by its text, as the error
-/// holds no more of it. `mismatch` does not say it: a row may be read after its transaction was committed.
-private func ofRowsWritten(by sql: String) -> String {
+/// holds no more of it. `isReadInTheBody` is false of an error that the read of a row's column throws: the body can have returned
+/// the row, and its transaction be committed by then.
+private func ofRowsWritten(by sql: String, isReadInTheBody: Bool = true) -> String {
   SQL.changesRows(sql)
-    ? "; the statement has changed its rows by now: let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
+    ? "; the statement has changed its rows by now: \(isReadInTheBody ? "" : "where the body that ran it has not returned yet, ")let this error leave the body, which rolls them back, as a body that catches it and goes on commits them"
     : ""
 }
 

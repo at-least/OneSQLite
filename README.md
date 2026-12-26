@@ -2034,9 +2034,9 @@ At run time, before SQLite runs anything, a call is refused when
   9999.
 
 After the statement ran, a call is refused as below. A statement that writes has changed its rows by then. Where the error
-leaves the body, all is rolled back, and a body that catches it and goes on commits the rows, so let it leave: the words of
-`severalRows` and `notUTF8` say so. A row can also be read after its transaction was committed, where the body returned it.
-Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
+leaves the body, all is rolled back, and a body that catches it and goes on commits the rows, so let it leave: the error's
+words say so of a statement that writes. A row can also be read after its transaction was committed, where the body returned
+it. Then a missing column and a value of another type are told as below too, and nothing is rolled back. It is refused when
 
 - `row`, `value`, `oneValue` or `insert` finds a second row, `oneValue` or `insert` none, or `oneValue` a NULL;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);

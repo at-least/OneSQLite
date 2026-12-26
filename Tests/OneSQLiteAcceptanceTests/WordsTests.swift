@@ -189,6 +189,24 @@ private let checkTheStatement =
     }
   }
 
+  @Test func aNULLThatAWriteReturnsIsToldWithTheRowThatIsWrittenAndACatchCommits() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"n\" (\"x\") VALUES (NULL) RETURNING \"x\""
+      let refused = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"n\" (\"x\" INTEGER) STRICT")
+        return #expect(throws: SQLiteError.self) { try tx.oneValue(sql) as Int64 }
+      }
+      let count: Int64 = try await db.read { tx in try tx.oneValue("SELECT count(*) FROM \"n\"") }
+      #expect(count == 1)
+      #expect(refused == .noValue(column: "x", sql: sql.text, wanted: "Int64"))
+      let words = "\(refused.map { "\($0)" } ?? "")"
+      #expect(
+        words.contains("; the statement has changed its rows by now: let this error leave"),
+        "\(words)")
+    }
+  }
+
   @Test func aValueInTheBodyOfATriggerOrAViewIsToldThatItTakesNone() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
