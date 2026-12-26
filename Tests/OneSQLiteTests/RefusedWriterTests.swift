@@ -71,34 +71,22 @@ import Testing
       #expect(try await rows(ofDatabaseAt: path) == [1])
     }
   }
-  /// The log goes as soon as SQLite has opened it, before anything could note which file it was. A file that may only be read
-  /// takes no copy, and SQLite says so by its own code and words.
-  @Test(arguments: [false, true])
-  func aLogThatIsLostInTheWritersFirstReadIsSavedWhereTheFileMayBeWritten(_ mayBeWritten: Bool)
-    async throws
-  {
+
+  /// The log goes as soon as SQLite has opened it, before anything could note which file it was.
+  @Test func aLogThatIsLostInTheWritersFirstReadIsSaved() async throws {
     try await withScratch { folder in
       try requireVFSByFileName()
       let path = try await killedDatabase(
         VFSByFileName.actedOnOnceItsLogIsOpen, holding: 1, in: folder)
-      if !mayBeWritten {
-        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
-      }
       VFSByFileName.once(in: folder) {
         unsafe unlink(path + "-wal") == 0 ? SQLITE_OK : SQLITE_INTERNAL
       }
       let failure = try failure(ofTheOpenOf: path)
       #expect(failure.code == SQLITE_MISUSE)
-      let saved = try lost(
-        path, mayBeWritten ? .copied : .notCopied(code: 778, message: "disk I/O error"))
+      let saved = try lost(path, .copied)
       #expect(failure.lostLog == saved)
-      #expect(
-        failure.message
-          == (mayBeWritten
-            ? "\(saved)"
-            : "this process may read the file but not write it: make the file writable; \(saved)"))
-      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
-      #expect(try await rows(ofDatabaseAt: path) == (mayBeWritten ? [1] : []))
+      #expect(failure.message == "\(saved)")
+      #expect(try await rows(ofDatabaseAt: path) == [1])
     }
   }
 

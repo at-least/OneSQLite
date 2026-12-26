@@ -73,6 +73,13 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   program is given its new path.
 - A file that has bytes and is no database is refused as `.cannotOpen` too, as `.mustExist` and as `.madeIfMissing`, and is left
   as it is. Its words say what to do at once, and "A file that is no database" below has the steps.
+- A database that this process may read and can write nothing to is refused by every kind of open, as `.cannotOpen`, so that no
+  program says that it is up and then fails at each write. A write needs the log (`-wal`) and the `-shm` file as well as the
+  database's own: it is refused where one of the three may only be read, and where a folder or a pipe is at the path of the
+  log or of the `-shm` file. The words name the file, whose it is and its permissions, or what stands there. The open changes no
+  row and deletes nothing. A folder that this process may not write is no hindrance while all three files are there, and is
+  one where the log or the `-shm` file has to be made. That another program is writing at that moment is none either, and the
+  open does not wait for it.
 - A log (`-wal`) that is not empty beside a missing or an empty file is refused by every kind of open, as
   `SQLiteError.logWithoutDatabase`, and the log is left as it was. A database was there, and the log may hold its last
   writes, which SQLite would delete with the log as it makes a new database at that path. The error carries the log's

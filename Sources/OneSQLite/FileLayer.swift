@@ -66,9 +66,100 @@ package enum FileLayer {
     }
   }
 
+  /// What is at a path where it is no file, and how the words speak of it after that. Nil of a file.
+  static func whatIsNoFile(_ found: stat) -> (there: String, it: String)? {
+    switch found.st_mode & S_IFMT {
+    case S_IFREG: nil
+    case S_IFDIR: ("a folder", "the folder")
+    case S_IFIFO: ("a pipe", "the pipe")
+    case S_IFCHR, S_IFBLK: ("a device", "the device")
+    default: ("something other than a file", "it")
+    }
+  }
+
+  /// What is no file at a path where SQLite has one beside the database's own at `resolved`, and what to do about it. Nil where each
+  /// is a file, a link or not there. Asked before SQLite opens any of them, as it does not refuse each of these: a folder at `-shm` it
+  /// takes for a file that may not be written, and a pipe at `-wal` for an empty log, which its last close then deletes.
+  static func whatIsNoFile(beside resolved: [CChar]) -> String? {
+    let hindered = ["-wal", "-shm"].compactMap { suffix -> String? in
+      let file = path(suffix, beside: resolved)
+      var found = stat()
+      guard unsafe lstat(file, &found) == 0, found.st_mode & S_IFMT != S_IFLNK,
+        whatIsNoFile(found) != nil
+      else { return nil }
+      return hindrance(at: file, found)
+    }
+    return hindered.isEmpty ? nil : hindered.joined(separator: "; ")
+  }
+
+  /// What hinders SQLite to open what is at `file`, a path beside a database's own file, for reading and writing, and what to do
+  /// about it. Nil where nothing does. `found`: what the system says of it, of a link and not of its target. By questions alone: a
+  /// file opened and closed here would take the locks of this process from it.
+  private static func hindrance(at file: [CChar], _ found: stat) -> String? {
+    let name = "`\(text(of: file))`"
+    if found.st_mode & S_IFMT == S_IFLNK {
+      return
+        "a link is at \(name), and SQLite follows none there: the file itself has to be at that path"
+    }
+    if let (there, it) = whatIsNoFile(found) {
+      return "\(there) is at \(name), where SQLite has a file: move \(it) to another place"
+    }
+    if let reason = refusal(of: R_OK, at: file) {
+      return
+        "this process may not read \(name) (\(unsafe String(cString: strerror(reason)))): give it the right to read and write that file"
+    }
+    return refusal(of: W_OK, at: file).map {
+      "this process may read \(name) and not write it (\(unsafe String(cString: strerror($0)))): \(wayToWrite(found, refusedFor: $0))"
+    }
+  }
+
+  /// The system's reason why this process may not use what is at `path` so, as its effective user. Nil where it may.
+  private static func refusal(of use: Int32, at path: [CChar]) -> Int32? {
+    unsafe faccessat(AT_FDCWD, path, use, AT_EACCESS) == 0 ? nil : errno
+  }
+
+  /// Who may write the file, and what is to change so that this process may.
+  static func wayToWrite(_ found: stat, refusedFor reason: Int32) -> String {
+    if reason == EROFS { return wayToWriteOnADiskForReadingAlone }
+    let mode = String(found.st_mode & 0o7777, radix: 8)
+    return
+      "it belongs to the user \(user(found.st_uid)) and has the permissions 0\(mode), and this process runs as the user \(user(geteuid())): give this process the right to write it"
+  }
+
+  static func isOnADiskForReadingAlone(_ file: [CChar]) -> Bool {
+    refusal(of: W_OK, at: file) == EROFS
+  }
+
+  static let wayToWriteOnADiskForReadingAlone =
+    "its disk is mounted for reading alone: have it mounted so that files on it can be written"
+
+  /// The number, and the name before it where the system has one.
+  private static func user(_ id: uid_t) -> String {
+    var entry = unsafe passwd()
+    var found: UnsafeMutablePointer<passwd>?
+    var room = [CChar](repeating: 0, count: 4096)
+    guard unsafe getpwuid_r(id, &entry, &room, room.count, &found) == 0,
+      let name = unsafe found?.pointee.pw_name
+    else { return "\(id)" }
+    return "`\(unsafe String(cString: name))` (\(id))"
+  }
+
+  /// Why SQLite can write nothing to a database whose own file at `resolved` it may write, and what to do about it: it keeps each
+  /// write in the log, and says by the `-shm` file what is there.
+  static func whyNoneIsWritten(beside resolved: [CChar]) -> String {
+    let files = ["-wal", "-shm"].map { path($0, beside: resolved) }
+    let hindered = files.compactMap { file -> String? in
+      var found = stat()
+      return unsafe lstat(file, &found) == 0 ? hindrance(at: file, found) : nil
+    }
+    if !hindered.isEmpty { return hindered.joined(separator: "; ") }
+    let names = files.map { "`\(text(of: $0))`" }.joined(separator: " and ")
+    return
+      "SQLite does not tell which file it was, and nothing is seen to hinder it by now, so open the database again. Where that is refused so too, \(names) have each to be a file that this process may write, and each connection that this process has to the database since before it was given that right has to be closed, as SQLite keeps the -shm file as it was opened first"
+  }
+
   /// Why SQLite could not open or make a file beside the database's own at `resolved`, which it has open, and what to do about it.
-  /// SQLite does not say which file it was, so what hinders each is looked for, by questions alone: a file opened and closed here
-  /// would take the locks of this process from it. `reason` is the system's, or 0.
+  /// SQLite does not say which file it was, so what hinders each is looked for. `reason` is the system's, or 0.
   static func whyNoneIsOpened(beside resolved: [CChar], reason: Int32) -> String {
     if reason == EMFILE {
       return
@@ -81,37 +172,25 @@ package enum FileLayer {
     var missing: [String] = []
     for suffix in ["-wal", "-shm", "-journal"] {
       let file = path(suffix, beside: resolved)
-      let name = "`\(text(of: file))`"
       var found = stat()
       guard unsafe lstat(file, &found) == 0 else {
         // a database in WAL has no journal, so a missing one is a hindrance only where the log is missing too
-        if errno == ENOENT, suffix != "-journal" || missing.count == 2 { missing.append(name) }
+        if errno == ENOENT, suffix != "-journal" || missing.count == 2 {
+          missing.append("`\(text(of: file))`")
+        }
         continue
       }
-      switch found.st_mode & S_IFMT {
-      case S_IFDIR:
-        hindered.append(
-          "a folder is at \(name), where SQLite has a file: move the folder to another place")
-      case S_IFLNK:
-        hindered.append(
-          "a link is at \(name), and SQLite follows none there: the file itself has to be at that path"
-        )
-      default:
-        if unsafe faccessat(AT_FDCWD, file, R_OK, AT_EACCESS) != 0 {
-          let why = unsafe String(cString: strerror(errno))
-          hindered.append(
-            "this process may not read \(name) (\(why)): give it the right to read and write that file"
-          )
-        }
-      }
+      if let hindrance = hindrance(at: file, found) { hindered.append(hindrance) }
     }
     if !missing.isEmpty {
       let folder =
         Array(resolved.prefix(through: resolved.lastIndex(of: CChar(UInt8(ascii: "/"))) ?? 0)) + [0]
-      if unsafe faccessat(AT_FDCWD, folder, W_OK | X_OK, AT_EACCESS) != 0 {
-        let why = unsafe String(cString: strerror(errno))
+      if let reason = refusal(of: W_OK | X_OK, at: folder) {
+        let way =
+          reason == EROFS
+          ? wayToWriteOnADiskForReadingAlone : "give it the right to write in the folder"
         hindered.append(
-          "no file is at \(missing.joined(separator: " and at ")), and this process may not make one in that folder (\(why)): give it the right to write in the folder"
+          "no file is at \(missing.joined(separator: " and at ")), and this process may not make one in that folder (\(unsafe String(cString: strerror(reason)))): \(way)"
         )
       }
     }

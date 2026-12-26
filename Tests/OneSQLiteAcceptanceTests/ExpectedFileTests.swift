@@ -248,7 +248,7 @@ private func notADatabase(_ file: String) -> String {
   /// The words of a refused open where a file beside the database could not be opened: `why`, and what is safe. None is of the
   /// database's own file, which is there and sound: no advice for one that is missing or no database comes after them.
   private static func wordsOfAnOpen(of path: String, refusedAs why: String) -> String {
-    "SQLite cannot open `\(path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it: \(why). Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file"
+    "SQLite cannot open `\(path)` (14): unable to open database file: SQLite has the database's own file open, and could not open or make a file beside it. Put no other file at the path, and delete none beside it, as the -wal can have rows that are in no other file. What hinders it: \(why)"
   }
 
   /// A name of 251 bytes has room for the log, and none for a journal, of which a database in WAL mode has no need.

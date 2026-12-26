@@ -10,7 +10,7 @@ public struct SQLiteLostLog: Hashable, Sendable, CustomStringConvertible {
     case copiedInPart(pages: Int, copied: Int)
     /// None is in the database's file, or not all are. They are lost where no other program has that log open. The code and the
     /// words say why, and are one of these:
-    /// - SQLite's as it could not copy them, as where this process may read the file and not write it;
+    /// - SQLite's as it could not copy them, as on a full disk;
     /// - SQLite's of the file, SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), as this open read it with that log: the file is damaged or
     ///   no database, or the two do not go together, as a sound backup that was put beside the log of another. SQLite was not
     ///   asked to copy then, and this open has written nothing into the file, which may be the only one. It costs the writes of a

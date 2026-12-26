@@ -410,6 +410,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// README alone, under "A file that is no database", which the error's words link to. The package's words for what is no
   /// database name the log and the journal, which stand beside the target where a link is at `path`.
   ///
+  /// A database that this process may read and can write nothing to is refused too, as each write of it would fail: where its own
+  /// file may not be written, and where the log or the `-shm` file beside it may only be read, or what is at the path of one is no
+  /// file. The words name which it is, whose it is and its permissions, or what stands there. No row is changed by such an open, and
+  /// nothing deleted. Where another connection holds the write lock at that moment, the open does not wait for it and goes on. The
+  /// failure has no value for this: a program can do nothing else about it than about every open that the system refuses.
+  ///
   /// Three causes are not in the file, and the failure's step is `openCheck` for each. The system gave one of the five connections
   /// no thread (the code SQLITE_CANTOPEN): the words have the system's reason, and nothing stays open. Or another program put
   /// another file at the path while the open was under way, moved or deleted the one that was there, or pointed a link in the
