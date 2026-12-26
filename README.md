@@ -357,6 +357,10 @@ func openStore(at path: String, notedAt note: URL) async throws -> SQLiteDatabas
 - **An app that is in use already has no note at the first start of the version that brings it.** It cannot tell a loss at that
   one start: it opens the database that is there and writes the note, and where the database was lost it makes a new one, as it did
   before. Only a log with bytes, which was left alone, is refused then too, as `logWithoutDatabase`.
+- **After a loss each start throws for as long as the note is there.** Where the steps to which the error leads end in a new, empty
+  database, whoever takes them moves the note away right before the start that is to make it, and not earlier: a start without the
+  note makes a new database over what the steps can still save. Where they end in a database that was put back, the note stays, and the
+  next start opens that one.
 - The note is of the one database at that path, and belongs where it is removed and restored together with it:
   - *Both are removed*, as with the app or its data: the next start is a first one, and that is right. An app that deletes its
     database on purpose deletes the note first: ended between the two, it finds its database again, and tells no loss.
@@ -366,6 +370,13 @@ func openStore(at path: String, notedAt note: URL) async throws -> SQLiteDatabas
     loss that was none. Such a backup leaves the note out too.
   - *Both are lost at once*, as with their folder or while the disk of both is not mounted: that looks like a first start. Where
     the database is on a disk of its own, keep the note on that of the app.
+  - *The power is cut soon after the first start*, on a Mac or an iPhone. The note is written after the commit of the tables, but a
+    commit that returned can be gone there after a power cut, as "Use" above says, and the note be there all the same. Where the
+    file is gone too, or empty, each start tells a loss. It was none where nothing had been written into the database yet, and
+    is one of what had been. Where the file is there without its tables, no start tells a loss: the database opens, and the app's
+    first statement fails with "no such table". The app cannot tell either from another loss, so the steps are taken for both, and
+    the note is moved away as is said above. A later power cut can take the last writes alone, and no start tells that. On Linux the
+    commit is on the disk before the note is written, so the note alone can be gone, and the next start writes it again.
 - A place that gives nothing also where it could not be read tells a first start where there was none. So the code above reads a
   file, and throws where that fails for any other reason than that no file is there.
 
@@ -1425,6 +1436,11 @@ of this package is an open as `.madeIfMissing`. Do these things for it:
 - Give the program `F` itself as the path of its database, and not that of a link. Through a link to nothing an open as
   `.madeIfMissing` makes the database at the link's target, and one as `.mustBeNew` is refused, as is one as `.mustExist`:
   of a program that you did not write you do not know which it is.
+- Where the program keeps a note outside its database that says that the database was made once, as the code under "Tell a first
+  start from a lost database" above does, it makes none while the note is there: ask who wrote or runs the program whether it has
+  one, and where. Move the note to a new folder once all else here is done, right before the start that is to make the new
+  database, and not earlier, as from then on each start makes one, also over what could still be saved. The usual start of the
+  program is then its first one.
 - Once the database is there, end the program, and start it in its usual way, with its usual path.
 
 **Before step 1, and before you make a folder or put a file anywhere on the way to `F`, take "See that the disk of a

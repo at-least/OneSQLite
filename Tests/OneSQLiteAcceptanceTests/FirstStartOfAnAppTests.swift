@@ -121,6 +121,46 @@ import Testing
     }
   }
 
+  @Test func afterALossEachStartThrowsUntilTheNoteIsRemovedOrTheDatabaseIsPutBack() async throws {
+    try await withScratch { folder in
+      let places = Places(in: folder)
+      let first = try await textsAtAStart(places, writing: true)
+      #expect(first == [])
+      let kept = folder.appending(path: "kept.db").path
+      try FileManager.default.moveItem(atPath: places.path, toPath: kept)
+      for _ in 1...2 {
+        await #expect(throws: SQLiteError.self) { _ = try await places.start() }
+        #expect(!FileManager.default.fileExists(atPath: places.path))
+      }
+      try FileManager.default.copyItem(atPath: kept, toPath: places.path)
+      let putBack = try await textsAtAStart(places)
+      #expect(putBack == ["kept"])
+
+      try FileManager.default.removeItem(atPath: places.path)
+      try FileManager.default.removeItem(at: places.note)
+      let made = try await textsAtAStart(places)
+      #expect(made == [], "a new one with its tables")
+      #expect(places.isNoted)
+    }
+  }
+
+  /// As a power cut can leave it on an Apple system: the note is there, and the commit of the tables is gone.
+  @Test func aDatabaseWithoutItsTablesBesideTheNoteOpensAndIsMadeWholeOnceTheNoteIsRemoved()
+    async throws
+  {
+    try await withScratch { folder in
+      let places = Places(in: folder)
+      await (try SQLiteDatabase(path: places.path, file: .mustBeNew)).close()
+      try Data().write(to: places.note)
+      let refused = await #expect(throws: SQLiteError.self) { _ = try await textsAtAStart(places) }
+      guard case .failed(let failure) = refused else { throw try #require(refused) }
+      #expect(failure.message == "no such table: notes")
+      try FileManager.default.removeItem(at: places.note)
+      let made = try await textsAtAStart(places)
+      #expect(made == [])
+    }
+  }
+
   @Test func aNoteThatCannotBeReadIsNoFirstStart() async throws {
     try await withScratch { folder in
       let places = Places(in: folder)
