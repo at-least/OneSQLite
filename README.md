@@ -60,7 +60,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   where no file is or an empty one. An empty file can be what is left of a database: "An empty file without a log" below
   lists what it can be, and has the steps. The words of `.emptyFile` and of `.noFile` say what to do at once. So a program
   that catches it stops and tells its user: it does not delete the file, and opens it as `.madeIfMissing` by itself only
-  where it is sure that no database it needs was at that path. A new file has the permissions SQLite gives it, 0644 less the
+  where it is sure that no database it needs was at that path: "Tell a first start from a lost database" below says how an app
+  can be. A new file has the permissions SQLite gives it, 0644 less the
   process's umask. A journal (`-journal`) left beside a missing or an empty file is deleted where a database is made there,
   and otherwise left as it is, but for that of a first start that was cut short, as the documentation of
   `SQLiteError.emptyFile` says. An open throws `.cannotOpen` where another program puts another file at the path meanwhile,
@@ -300,6 +301,65 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   connection apart, and two reads may run on two connections.
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
+
+## Tell a first start from a lost database
+
+An app that makes its own database finds no file at its first start, and none after it has lost the database. The open cannot
+tell the two apart, as the file is missing in both, and says nothing of it: `.madeIfMissing` makes a new database without a word,
+and of a file that is there it does not say that a start was cut short before its tables were made. **A note does that the app
+keeps outside the database**, and that says that the database was made once:
+
+```swift
+import Foundation
+import OneSQLite
+
+/// Opens the database of an app, and makes it at the app's first start alone. `note` is a file outside the database that says that it
+/// was made once: where that is there, no file or an empty one at `path` is a lost database, and is thrown.
+func openStore(at path: String, notedAt note: URL) async throws -> SQLiteDatabase {
+  let wasMade: Bool
+  // a note that is there and cannot be read is thrown: it is no first start
+  do {
+    _ = try Data(contentsOf: note)
+    wasMade = true
+  } catch CocoaError.fileReadNoSuchFile { wasMade = false }
+  let db = try SQLiteDatabase(path: path, file: wasMade ? .mustExist : .madeIfMissing)
+  if wasMade { return db }
+  do {
+    try await db.write { tx in
+      let made: Int = try tx.oneValue("SELECT count(*) FROM \"sqlite_schema\"")
+      if made > 0 { return }
+      try tx.execute(
+        "CREATE TABLE \"notes\" (\"id\" INTEGER PRIMARY KEY, \"text\" TEXT NOT NULL) STRICT")
+    }
+    // once the write has returned, and not before: a note of a database that was never made tells a loss at each start
+    try Data().write(to: note)
+  } catch {
+    await db.close()
+    throw error
+  }
+  return db
+}
+```
+
+- *The note is there*: the database is opened as `.mustExist`, and `SQLiteError.noFile` and `.emptyFile` are a lost database. The
+  app makes none, and does as "Show an error to a person" below says of `.lost`.
+- *It is not there*: the database is opened as `.madeIfMissing`, its tables are made where the schema holds nothing, and the note
+  is written once that write has returned. An app that ends anywhere before the note finds its own database at the next
+  start, with its tables or without, and writes the note then.
+- **An app that is in use already has no note at the first start of the version that brings it.** It cannot tell a loss at that
+  one start: it opens the database that is there and writes the note, and where the database was lost it makes a new one, as it did
+  before. Only a log with bytes, which was left alone, is refused then too, as `logWithoutDatabase`.
+- The note is of the one database at that path, and belongs where it is removed and restored together with it:
+  - *Both are removed*, as with the app or its data: the next start is a first one, and that is right. An app that deletes its
+    database on purpose deletes the note first: ended between the two, it finds its database again, and tells no loss.
+  - *The note alone is lost, or the database alone is restored*: the next start opens the database that is there, and writes the
+    note again. Where the database is lost too before that start, the loss is not told.
+  - *The note is restored without the database*, as on a new device from a backup that leaves the database out: each start tells a
+    loss that was none. Such a backup leaves the note out too.
+  - *Both are lost at once*, as with their folder or while the disk of both is not mounted: that looks like a first start. Where
+    the database is on a disk of its own, keep the note on that of the app.
+- A place that gives nothing also where it could not be read tells a first start where there was none. So the code above reads a
+  file, and throws where that fails for any other reason than that no file is there.
 
 ## Show an error to a person
 
